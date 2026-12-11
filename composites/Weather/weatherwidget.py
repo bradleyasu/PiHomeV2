@@ -199,8 +199,20 @@ class WeatherWidget(Widget):
                 self.overlay_animate(opacity = 1, offset = 0)
             self.overlay_active = not self.overlay_active
             return True
-        # Allow touches through to child widgets (e.g. Hourly/Daily toggle)
-        return super(WeatherWidget, self).on_touch_down(touch)
+        # Pass touches to children (e.g. Hourly/Daily toggle), but never to a
+        # hidden layer: the closed overlay card and the empty alert carousel are
+        # still in the tree and would swallow taps meant for the Home strip.
+        hidden = []      # ids are weak proxies: compare the real widgets
+        if not self.overlay_active and 'overlay_card' in self.ids:
+            hidden.append(self.ids.overlay_card.__self__)
+        if self.alert_count <= 0 and 'alert_layer' in self.ids:
+            hidden.append(self.ids.alert_layer.__self__)
+        for child in self.children[:]:
+            if any(child is h for h in hidden):
+                continue
+            if child.dispatch('on_touch_down', touch):
+                return True
+        return False
     
     def _position_overlay(self, *args):
         """Anchor the expanded overlay to the top-right, below the pill.

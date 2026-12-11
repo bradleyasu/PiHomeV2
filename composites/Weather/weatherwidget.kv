@@ -4,8 +4,10 @@
     size: self.size
 
     # ── Alert carousel (centered on screen, behind overlay) ─────────────────
-    # Collapses to 0x0 when no alerts so it cannot intercept touches
+    # Collapses to 0x0 when no alerts. Its centred children still hang off
+    # (0, 0), so WeatherWidget.on_touch_down skips this layer when it's empty.
     FloatLayout:
+        id: alert_layer
         size_hint: None, None
         size: (root.parent.size if root.parent else (800, 480)) if root.alert_count > 0 else (0, 0)
         pos: (root.parent.pos if root.parent else (0, 0)) if root.alert_count > 0 else (0, 0)
