@@ -8,6 +8,16 @@
     "description": "Nearby transit departures with a live, interpolated bus-tracking map",
     "hidden": false,
     "requires_pin": false,
+    "widgets": [
+        {
+            "id": "transit.next",
+            "label": "Next departures",
+            "description": "Countdown for the nearest route, refreshed sparingly to protect the API budget",
+            "template": "stat",
+            "provider": "widgets.departures_widget",
+            "priority": 45
+        }
+    ],
     "index": 50,
     "icon": "./screens/Transit/icon.png",
     "settings": [
@@ -67,6 +77,13 @@
             "desc": "Maximum number of departure rows on the board (sorted soonest first). Default 12.",
             "section": "transit",
             "key": "max_routes"
+        },
+        {
+            "type": "numeric",
+            "title": "Home Widget Refresh (minutes)",
+            "desc": "How often the Home screen chip may fetch fresh departures while Home is showing (minimum 30, default 60; never overnight). Countdowns in between are free.",
+            "section": "transit",
+            "key": "home_widget_refresh_minutes"
         }
     ]
 }

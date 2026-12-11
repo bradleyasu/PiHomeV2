@@ -585,6 +585,9 @@ class StatusWidget(HomeWidgetProvider):
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in
   `on_visible` — a widget not on screen must cost nothing (Transit's API budget depends on it).
+- **Rate-limited APIs:** Home is visible most of the day, so never poll like the screen does.
+  Recompute from cached data on a cheap tick and fetch rarely, sharing the screen's cache and
+  budget — see `screens/Transit/widgets/departures_widget.py` (`should_fetch`, `shared_guard()`).
 - Loaded at startup by `util/homewidgets.py` `load_home_widgets()` after services; disabled
   manifests are skipped. A provider that raises shows as "Offline" and never breaks Home.
 - Placement: `services/homelayout/homelayout.py` reads `cache/home_layout.json`; with no

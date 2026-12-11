@@ -120,3 +120,21 @@ class BudgetGuard:
                 return 0.0
             oldest = min(self._recent)
             return max(0.0, 60.0 - (now - oldest))
+
+
+_SHARED = {}
+_SHARED_LOCK = threading.Lock()
+
+
+def shared_guard(path="cache/transit_budget.json"):
+    """The one BudgetGuard for ``path`` in this process.
+
+    The screen and the Home widget must spend from the same instance: each guard
+    keeps its counters in memory and rewrites the file, so two guards on one file
+    would undercount and overwrite each other.
+    """
+    with _SHARED_LOCK:
+        guard = _SHARED.get(path)
+        if guard is None:
+            guard = _SHARED[path] = BudgetGuard(path=path)
+        return guard

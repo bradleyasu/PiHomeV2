@@ -10,7 +10,6 @@ Design notes (see screens/Transit + the project plan):
 """
 
 import json
-import math
 import os
 import time
 from threading import Thread
@@ -29,8 +28,8 @@ from theme.theme import Theme
 from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 
-from screens.Transit import polyline
-from screens.Transit.budget import BudgetGuard
+from screens.Transit import board, polyline
+from screens.Transit.budget import shared_guard
 from screens.Transit.interpolate import VehicleInterpolator
 from screens.Transit.transitapi import (BudgetExceeded, TransitAPI, TransitError,
                                         TransitNotFound)
@@ -98,7 +97,7 @@ class TransitScreen(PiHomeScreen):
         super().__init__(**kwargs)
         self._apply_theme()
 
-        self._budget = BudgetGuard(path="cache/transit_budget.json")
+        self._budget = shared_guard()
         self._api = TransitAPI(budget=self._budget)
 
         # Runtime state
@@ -247,52 +246,11 @@ class TransitScreen(PiHomeScreen):
             container.add_widget(self._make_group_row(g, now))
 
     def _stop_distance(self, stop):
-        """Meters from home to a stop dict, or inf if unknown."""
-        lat, lon = stop.get("stop_lat"), stop.get("stop_lon")
-        if lat is None or lon is None or not self._home_lat or not self._home_lon:
-            return float("inf")
-        mlat = math.radians((self._home_lat + lat) / 2.0)
-        dx = math.radians(lon - self._home_lon) * math.cos(mlat) * 6371000.0
-        dy = math.radians(lat - self._home_lat) * 6371000.0
-        return math.hypot(dx, dy)
+        return board.stop_distance(stop, self._home_lat, self._home_lon)
 
     def _grouped_directions(self, now):
-        """Collapse nearby_routes (which can list the same route several times,
-        once per nearby stop) into one entry per (route, direction). Merges all
-        their departures and sorts strictly by distance from home, so only the
-        nearest routes lead the board."""
-        groups = {}
-        for route in self._routes:
-            rid = route.get("global_route_id")
-            for mi in route.get("merged_itineraries", []):
-                d = mi.get("direction_id", 0)
-                key = (rid, d)
-                g = groups.get(key)
-                if g is None:
-                    g = {"route": route, "direction_id": d,
-                         "headsign": self._headsign(mi, route),
-                         "stop_name": "", "stop_dist": float("inf"), "deps": {}}
-                    groups[key] = g
-                # Merge departures (dedupe by time; realtime wins).
-                for dep in self._collect_departures(mi):
-                    g["deps"][dep["t"]] = g["deps"].get(dep["t"], False) or dep["rt"]
-                # Distance from home to this direction's closest stop (the API's
-                # own `distance` field is often absent, so measure it ourselves).
-                cs = mi.get("closest_stop") or {}
-                dist = self._stop_distance(cs)
-                if dist < g["stop_dist"]:
-                    g["stop_dist"] = dist
-                    g["stop_name"] = cs.get("stop_name", g["stop_name"])
-        result = []
-        for g in groups.values():
-            deps = [{"t": t, "rt": rt} for t, rt in sorted(g["deps"].items())
-                    if t >= now - 60]
-            g["departures"] = deps
-            result.append(g)
-        # Order by distance (nearest stop first) so the board shows the routes
-        # actually near you — not the soonest-departing route anywhere in range.
-        result.sort(key=lambda g: g["stop_dist"])
-        return result
+        """One entry per (route, direction), nearest stop first (screens/Transit/board.py)."""
+        return board.grouped_directions(self._routes, self._home_lat, self._home_lon, now)
 
     def _hint(self, message):
         lbl = Label(text=message, font_name="Nunito", font_size="14sp",
@@ -370,48 +328,13 @@ class TransitScreen(PiHomeScreen):
         return row
 
     def _headsign(self, mi, route):
-        """Destination headsign for a direction, falling back gracefully."""
-        for itin in mi.get("itineraries", []):
-            for key in ("merged_headsign", "headsign", "direction_headsign"):
-                val = itin.get(key)
-                if val:
-                    return val
-        return (route.get("route_long_name")
-                or "Direction {}".format(mi.get("direction_id", 0)))
+        return board.headsign(mi, route)
 
     def _collect_departures(self, mi):
-        """Soonest upcoming departures for a direction, gathered from BOTH the
-        merged-level schedule_items and each itinerary's schedule_items (a
-        realtime trip can appear in one but not the other). Returns a sorted
-        list of {"t": epoch, "rt": is_real_time}."""
-        sources = [mi.get("schedule_items", [])]
-        for itin in mi.get("itineraries", []):
-            sources.append(itin.get("schedule_items", []))
-        by_time = {}
-        for items in sources:
-            for it in items:
-                if it.get("is_cancelled"):
-                    continue
-                dep = it.get("departure_time")
-                if not dep:
-                    continue
-                t = int(dep)
-                rt = bool(it.get("is_real_time"))
-                # Prefer the realtime flag if any source marks this time realtime.
-                by_time[t] = by_time.get(t, False) or rt
-        return [{"t": t, "rt": rt} for t, rt in sorted(by_time.items())]
+        return board.collect_departures(mi)
 
     def _countdown_text(self, departures, now):
-        deps = departures[:3]
-        if not deps:
-            return "--"
-        # Scheduled (non-realtime) times get a trailing '~' to match the app's
-        # realtime/scheduled distinction.
-        parts = []
-        for d in deps:
-            m = max(0, int((d["t"] - now) // 60))
-            parts.append(str(m) + ("" if d["rt"] else "~"))
-        return ", ".join(parts) + " min"
+        return board.countdown_text(departures, now)
 
     def _refresh_board(self, force=False):
         if not self._api_key:
