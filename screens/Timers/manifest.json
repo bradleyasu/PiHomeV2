@@ -7,5 +7,15 @@
     "description": "",
     "index": 2,
     "hidden": false,
-    "requires_pin": false
+    "requires_pin": false,
+    "widgets": [
+        {
+            "id": "timers.next",
+            "label": "Timers",
+            "description": "Countdown of the timer that finishes next",
+            "template": "progress",
+            "provider": "widgets.timer_widget",
+            "priority": 40
+        }
+    ]
 }

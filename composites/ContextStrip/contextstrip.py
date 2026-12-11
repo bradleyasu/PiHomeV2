@@ -52,7 +52,7 @@ class HomeChip(ButtonBehavior, BoxLayout):
     key_color = ColorProperty([1, 1, 1, 1])
 
     # The strip sits on a photo, so the glass stays dark in both themes.
-    fill_color = ColorProperty([0.08, 0.09, 0.10, 0.55])
+    fill_color = ColorProperty([0.08, 0.09, 0.10, 0.70])
     border_color = ColorProperty([1, 1, 1, 0.14])
     text_color = ColorProperty([1, 1, 1, 1])
 

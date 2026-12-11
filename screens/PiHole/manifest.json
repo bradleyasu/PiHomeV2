@@ -10,6 +10,16 @@
     "icon": "screens/PiHole/icon.png",
     "index": 8,
     "requires_pin": false,
+    "widgets": [
+        {
+            "id": "pihole.blocked",
+            "label": "Pi-hole blocked",
+            "description": "Queries Pi-hole has blocked today",
+            "template": "stat",
+            "provider": "widgets.blocked_widget",
+            "priority": 50
+        }
+    ],
     "settings": [
         {
             "type": "title",
