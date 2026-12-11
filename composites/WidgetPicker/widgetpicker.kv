@@ -1,0 +1,194 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<RailItem>:
+    size_hint_y: None
+    height: dp(40)
+    font_name: "Nunito"
+    font_size: sp(13)
+    bold: self.active
+    color: (1, 1, 1, 1) if self.active else (1, 1, 1, 0.65)
+    halign: "left"
+    valign: "middle"
+    padding: dp(14), 0
+    text_size: self.size
+    shorten: True
+    shorten_from: "right"
+    canvas.before:
+        Color:
+            rgba: (1, 1, 1, 0.10) if self.active else (1, 1, 1, (0.06 if self.state == "down" else 0))
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+        Color:
+            rgba: self.accent_color if self.active else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(10)
+            size: dp(3), self.height - dp(20)
+            radius: [dp(1.5)]
+
+<PickerCard>:
+    orientation: "vertical"
+    size_hint_y: None
+    height: dp(132)
+    padding: dp(8)
+    spacing: dp(4)
+    opacity: 1 if self.pickable else 0.45
+    canvas.before:
+        Color:
+            rgba: 1, 1, 1, (0.10 if self.state == "down" else 0.05)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.accent_color if self.focused else (1, 1, 1, 0.10)
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+            width: dp(1.6) if self.focused else 1
+
+    ChipPreview:
+        id: preview
+        size_hint: 1, None
+        height: dp(60)
+
+    Label:
+        text: root.name
+        font_name: "Nunito"
+        font_size: sp(13)
+        bold: True
+        color: 1, 1, 1, 1
+        size_hint_y: None
+        height: dp(18)
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+        shorten: True
+        shorten_from: "right"
+
+    BoxLayout:
+        size_hint_y: None
+        height: dp(16)
+        Label:
+            text: root.screen
+            font_name: "Nunito"
+            font_size: sp(11)
+            color: 1, 1, 1, 0.55
+            halign: "left"
+            valign: "middle"
+            text_size: self.size
+            shorten: True
+            shorten_from: "right"
+        Label:
+            text: root.state_text
+            font_name: "Nunito"
+            font_size: sp(11)
+            bold: True
+            color: root.accent_color if root.pickable else (1, 1, 1, 0.7)
+            halign: "right"
+            valign: "middle"
+            text_size: self.size
+            shorten: True
+            shorten_from: "left"
+
+<WidgetPicker>:
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, 0.55
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    BoxLayout:
+        id: sheet
+        orientation: "vertical"
+        size_hint: 1, None
+        height: min(dp(372), root.height - dp(70))
+        pos: root.x, root.y
+        padding: dp(16), dp(10), dp(16), dp(12)
+        spacing: dp(8)
+        canvas.before:
+            Color:
+                rgba: 0.09, 0.10, 0.11, 0.98
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(18), dp(18), 0, 0]
+            Color:
+                rgba: 1, 1, 1, 0.25
+            RoundedRectangle:
+                pos: self.center_x - dp(20), self.top - dp(8)
+                size: dp(40), dp(4)
+                radius: [dp(2)]
+
+        # Header: title + subtitle, close button
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40)
+            spacing: dp(8)
+            Label:
+                text: root.title
+                font_name: "Nunito"
+                font_size: sp(17)
+                bold: True
+                color: 1, 1, 1, 1
+                size_hint_x: None
+                width: self.texture_size[0]
+            Label:
+                text: root.subtitle
+                font_name: "Nunito"
+                font_size: sp(13)
+                color: 1, 1, 1, 0.55
+                halign: "left"
+                valign: "middle"
+                text_size: self.size
+                shorten: True
+                shorten_from: "right"
+            Button:
+                text: ""
+                font_name: "MaterialIcons"
+                font_size: sp(20)
+                color: 1, 1, 1, 0.8
+                size_hint: None, None
+                size: dp(40), dp(40)
+                background_normal: ""
+                background_down: ""
+                background_color: (1, 1, 1, 0.08) if self.state == "normal" else (1, 1, 1, 0.18)
+                canvas.after:
+                    Color:
+                        rgba: root.accent_color if root.close_focused else (0, 0, 0, 0)
+                    Line:
+                        rounded_rectangle: [self.x, self.y, self.width, self.height, dp(8)]
+                        width: dp(1.6)
+                on_release: root.close()
+
+        BoxLayout:
+            spacing: dp(12)
+
+            ScrollView:
+                size_hint_x: None
+                width: dp(150)
+                do_scroll_x: False
+                bar_width: dp(2)
+                BoxLayout:
+                    id: rail
+                    orientation: "vertical"
+                    size_hint_y: None
+                    height: self.minimum_height
+                    spacing: dp(4)
+
+            ScrollView:
+                id: scroll
+                do_scroll_x: False
+                bar_width: dp(3)
+                bar_color: root.accent_color
+                scroll_type: ["bars", "content"]
+                GridLayout:
+                    id: grid
+                    cols: 3
+                    size_hint_y: None
+                    height: self.minimum_height
+                    spacing: dp(10)
+                    padding: 0, 0, dp(6), dp(4)

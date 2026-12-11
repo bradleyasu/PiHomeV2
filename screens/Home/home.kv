@@ -8,6 +8,7 @@
             size: self.size
 
     FloatLayout:
+        id: home_root
         size_hint: 1, 1
         pos: root.pos
         size: root.size
@@ -45,7 +46,7 @@
             size_hint: None, None
             size: self.texture_size
             pos: dp(16), root.date_y + root.date_time_y_offset
-            opacity: root.date_time_opacity
+            opacity: root.date_time_opacity * (1 - 0.75 * root.edit_t)
 
         Label:
             id: home_time
@@ -57,7 +58,7 @@
             size_hint: None, None
             size: self.texture_size
             pos: dp(16), root.clock_y + root.date_time_y_offset
-            opacity: root.date_time_opacity
+            opacity: root.date_time_opacity * (1 - 0.75 * root.edit_t)
 
         # ── Audio wave visualizer — bottom edge ─────────────────────────────
         WaveVisualizer:
@@ -65,6 +66,17 @@
             size_hint: 1, None
             height: dp(60)
             pos: root.pos
+
+        # ── Edit-mode dim — below the strip so the chips stay bright ─────────
+        Widget:
+            size_hint: 1, 1
+            pos: root.pos
+            canvas:
+                Color:
+                    rgba: 0, 0, 0, 0.45 * root.edit_t
+                Rectangle:
+                    pos: self.pos
+                    size: self.size
 
         # ── Context strip — widget chips along the bottom edge ──────────────
         ContextStrip:
@@ -80,5 +92,5 @@
             size_hint: None, None
             size: root.width - dp(16), dp(52)
             pos: 0, root.height - dp(52)
-            opacity: root.weather_opacity
+            opacity: root.weather_opacity * (1 - root.edit_t)
 

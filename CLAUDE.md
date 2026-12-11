@@ -590,8 +590,13 @@ class StatusWidget(HomeWidgetProvider):
   budget — see `screens/Transit/widgets/departures_widget.py` (`should_fetch`, `shared_guard()`).
 - Loaded at startup by `util/homewidgets.py` `load_home_widgets()` after services; disabled
   manifests are skipped. A provider that raises shows as "Offline" and never breaks Home.
-- Placement: `services/homelayout/homelayout.py` reads `cache/home_layout.json`; with no
-  file, the first 4 registered widgets by `priority` that don't need setup are shown.
+- Placement: `services/homelayout/homelayout.py` (`HOME_LAYOUT`) owns `cache/home_layout.json`;
+  with no file, the first 4 registered widgets by `priority` that don't need setup are shown.
+  Users edit it on the touchscreen (long-press empty wallpaper -> edit mode -> picker) or via
+  the `home_widgets_list`, `home_layout_get`, `home_widget_add`/`_remove`/`_move` and
+  `home_layout_mode` events (`events/homelayoutevents.py`). Layouts are per mode
+  (default/morning/night, scheduled). A screen never writes the layout itself.
+- `sample()` is what the picker shows, so make it realistic and fully populated.
 - References: `screens/Calendar/widgets/next_event.py` (list),
   `screens/BambuLab/widgets/print_widget.py` (progress),
   `screens/EmporiumPower/widgets/power_widget.py` (stat).

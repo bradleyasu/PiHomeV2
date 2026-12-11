@@ -65,6 +65,9 @@ class HomeScreen(PiHomeScreen):
     # Context strip visibility multiplier (fades out while Now Playing covers it)
     strip_opacity = NumericProperty(1)
 
+    # Edit mode: 0 = off, 1 = on (animated; dims the clock, hides the weather pill)
+    edit_t = NumericProperty(0)
+
     is_first_run = True
 
     # ── HA favorites panel state ──────────────────────────────────────────────
@@ -135,8 +138,134 @@ class HomeScreen(PiHomeScreen):
             self._run_event = None
         self._stop_wave_visualizer()
         AIRPLAY.unregister_listener(self._on_airplay_update)
+        self.exit_edit_mode()
         self.ids.context_strip.on_home_hidden()
         return super().on_pre_leave(*args)
+
+    # ── Edit mode (long-press empty wallpaper) ────────────────────────────────
+
+    _LONG_PRESS = 0.8
+    _edit_bar = None
+    _picker = None
+    _long_press_evt = None
+    _done_focused = False
+
+    @property
+    def editing(self):
+        return self._edit_bar is not None
+
+    def touch_down(self, touch):
+        super().touch_down(touch)
+        self._cancel_long_press()
+        if self._can_start_edit(touch):
+            touch.ud["ph_home_lp"] = touch.pos
+            self._long_press_evt = Clock.schedule_once(
+                lambda _dt: self.enter_edit_mode(), self._LONG_PRESS)
+        return False
+
+    def touch_move(self, touch):
+        start = touch.ud.get("ph_home_lp")
+        if start and (abs(touch.x - start[0]) > dp(12) or abs(touch.y - start[1]) > dp(12)):
+            self._cancel_long_press()
+        return super().touch_move(touch)
+
+    def touch_up(self, touch):
+        self._cancel_long_press()
+        if self.editing:
+            return False      # no swipe gestures while editing
+        return super().touch_up(touch)
+
+    def _cancel_long_press(self):
+        if self._long_press_evt is not None:
+            self._long_press_evt.cancel()
+            self._long_press_evt = None
+
+    def _can_start_edit(self, touch):
+        """Only on bare wallpaper, once the splash is over and nothing else is up."""
+        if self.editing or self.date_time_opacity < 0.9:
+            return False
+        if self._ha_card is not None or self._now_playing is not None:
+            return False
+        try:
+            from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
+            if NOTIFICATION_CENTER.panel_open:
+                return False
+        except Exception:
+            pass
+        x, y = touch.pos
+        if x < dp(70) and y > self.height - dp(70):            # hamburger
+            return False
+        for wid in ("context_strip", "weather_widget"):
+            w = self.ids.get(wid)
+            if w is not None and w.collide_point(x, y):
+                return False
+        return True
+
+    def enter_edit_mode(self):
+        from composites.ContextStrip.editbar import EditBar
+        from services.homelayout.homelayout import HOME_LAYOUT
+        self._long_press_evt = None
+        if self.editing:
+            return
+        SFX.play("pop")
+        mode = HOME_LAYOUT.current_mode()
+        bar = EditBar(on_tab=self._edit_tab, on_done=self.exit_edit_mode,
+                      pos_hint={"top": 1, "x": 0})
+        bar.edit_mode = bar.live_mode = mode
+        self._edit_bar = bar
+        self._done_focused = False
+        self.ids.home_root.add_widget(bar)
+        self.locked = True       # hides the hamburger and blocks navigation while editing
+        Animation.cancel_all(self, "edit_t")
+        Animation(edit_t=1, t="out_cubic", d=0.25).start(self)
+        self.ids.context_strip.start_editing(mode, self._open_picker_add, self._open_picker_replace)
+
+    def exit_edit_mode(self):
+        if not self.editing:
+            return
+        self._close_picker()
+        self.ids.home_root.remove_widget(self._edit_bar)
+        self._edit_bar = None
+        self.ids.context_strip.stop_editing()
+        self.locked = False
+        Animation.cancel_all(self, "edit_t")
+        Animation(edit_t=0, t="out_cubic", d=0.25).start(self)
+
+    def _edit_tab(self, mode):
+        self._edit_bar.edit_mode = mode
+        self.ids.context_strip.show_mode(mode)
+
+    def _open_picker_add(self, _index):
+        self._open_picker(None)
+
+    def _open_picker_replace(self, widget_id):
+        self._open_picker(widget_id)
+
+    def _open_picker(self, replace):
+        from composites.WidgetPicker.widgetpicker import WidgetPicker
+        if self._picker is not None or not self.editing:
+            return
+        mode = self._edit_bar.edit_mode
+        strip = self.ids.context_strip
+
+        def pick(widget_id):
+            from services.homelayout.homelayout import HOME_LAYOUT, LayoutError
+            try:
+                HOME_LAYOUT.add(widget_id, mode=mode, replace=replace)
+            except LayoutError as e:
+                from util.helpers import toast
+                toast(e.message, "warning", 4)
+            self._close_picker()
+
+        self._picker = WidgetPicker(mode, strip.placed, on_pick=pick,
+                                    on_close=self._close_picker, replace=replace,
+                                    size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
+        self.ids.home_root.add_widget(self._picker)
+
+    def _close_picker(self):
+        if self._picker is not None:
+            self.ids.home_root.remove_widget(self._picker)
+            self._picker = None
 
     def _start_wave_visualizer(self):
         from util.configuration import CONFIG
@@ -217,6 +346,8 @@ class HomeScreen(PiHomeScreen):
     # ── Gestures ──────────────────────────────────────────────────────────────
 
     def handle_gesture(self, gesture):
+        if self.editing:
+            return
         if gesture == GESTURE_SWIPE_DOWN_FROM_TOP:
             self._handle_swipe_down()
         elif gesture == GESTURE_SWIPE_UP:
@@ -468,12 +599,27 @@ class HomeScreen(PiHomeScreen):
     # ── Rotary encoder ────────────────────────────────────────────────────────
 
     def on_rotary_pressed(self):
+        if self._picker is not None:
+            self._picker.knob_press()
+            return
+        if self.editing:
+            if self._done_focused:
+                self.exit_edit_mode()
+            else:
+                self.ids.context_strip.knob_press()
+            return
         if self._ha_card is not None:
             self._ha_card.do_toggle()
             return
         WALLPAPER_SERVICE.shuffle()
 
     def on_rotary_turn(self, direction, pressed):
+        if self._picker is not None:
+            self._picker.knob_turn(direction)
+            return
+        if self.editing:
+            self._edit_knob_turn(direction)
+            return
         if self._ha_card is not None:
             self._ha_card.adjust_brightness(direction * 5.0)
             return
@@ -482,3 +628,15 @@ class HomeScreen(PiHomeScreen):
         elif direction == -1:
             WALLPAPER_SERVICE.previous()
 
+    def _edit_knob_turn(self, direction):
+        """Knob in edit mode: move over the slots; past the last one focuses Done."""
+        strip = self.ids.context_strip
+        if self._done_focused:
+            if direction < 0:
+                self._done_focused = False
+                self._edit_bar.focus_done(False)
+                strip.select(99)          # back onto the last slot
+            return
+        if not strip.knob_turn(direction):
+            self._done_focused = True
+            self._edit_bar.focus_done(True)

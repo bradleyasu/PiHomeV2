@@ -9,20 +9,20 @@
 <HomeChip>:
     orientation: "vertical"
     size_hint_x: None
-    padding: dp(12), dp(9), dp(12), dp(11)
+    padding: dp(12), dp(9), (dp(34) if self.editing else dp(12)), dp(11)
     spacing: dp(1)
     canvas.before:
         Color:
-            rgba: self.fill_color[0], self.fill_color[1], self.fill_color[2], (self.fill_color[3] + 0.2 if self.state == "down" else self.fill_color[3])
+            rgba: self.fill_color[0], self.fill_color[1], self.fill_color[2], (min(1, self.fill_color[3] + 0.2) if (self.state == "down" or self.lifted) else self.fill_color[3])
         RoundedRectangle:
             pos: self.pos
             size: self.size
             radius: [dp(14)]
         Color:
-            rgba: self.border_color
+            rgba: self.accent_color if (self.selected or self.lifted) else self.border_color
         Line:
             rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
-            width: 1
+            width: dp(1.6) if (self.selected or self.lifted) else 1
     canvas.after:
         # Progress bar along the bottom edge (progress template only)
         Color:
@@ -31,6 +31,35 @@
             pos: self.x + dp(12), self.y + dp(5)
             size: max(0, (self.width - dp(24)) * max(self.progress, 0)), dp(3)
             radius: [dp(1.5)]
+        # Edit mode: remove badge (top-right); its 44dp hit area is in remove_hit()
+        Color:
+            rgba: 1, 1, 1, (0.18 if self.editing else 0)
+        Ellipse:
+            pos: self.right - dp(28), self.top - dp(28)
+            size: dp(20), dp(20)
+        Color:
+            rgba: 1, 1, 1, (0.9 if self.editing else 0)
+        Line:
+            points: [self.right - dp(22), self.top - dp(22), self.right - dp(14), self.top - dp(14)]
+            width: dp(1.2)
+        Line:
+            points: [self.right - dp(22), self.top - dp(14), self.right - dp(14), self.top - dp(22)]
+            width: dp(1.2)
+        # Edit mode: grip dots (bottom-right) to hint that the chip can be dragged
+        Color:
+            rgba: 1, 1, 1, (0.45 if self.editing else 0)
+        Ellipse:
+            pos: self.right - dp(24), self.y + dp(14)
+            size: dp(3), dp(3)
+        Ellipse:
+            pos: self.right - dp(17), self.y + dp(14)
+            size: dp(3), dp(3)
+        Ellipse:
+            pos: self.right - dp(24), self.y + dp(21)
+            size: dp(3), dp(3)
+        Ellipse:
+            pos: self.right - dp(17), self.y + dp(21)
+            size: dp(3), dp(3)
 
     Label:
         text: root.key_text
@@ -57,3 +86,45 @@
         text_size: self.size
         shorten: True
         shorten_from: "right"
+
+<AddSlot>:
+    size_hint_x: None
+    canvas.before:
+        Color:
+            rgba: 1, 1, 1, (0.16 if (self.state == "down" or self.selected) else 0.06)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.accent_color if self.selected else (1, 1, 1, 0.45)
+        Line:
+            rounded_rectangle: [self.x + 1, self.y + 1, self.width - 2, self.height - 2, dp(14)]
+            dash_length: 6
+            dash_offset: 4
+            width: 1
+
+    Label:
+        text: ""
+        font_name: "MaterialIcons"
+        font_size: sp(18)
+        color: 1, 1, 1, 0.85
+        size_hint: None, None
+        size: dp(22), dp(22)
+        pos: root.center_x - dp(52), root.center_y - dp(11)
+        halign: "center"
+        valign: "middle"
+        text_size: self.size
+
+    Label:
+        text: "Add widget"
+        font_name: "Nunito"
+        font_size: sp(13)
+        bold: True
+        color: 1, 1, 1, 0.85
+        size_hint: None, None
+        size: dp(84), dp(22)
+        pos: root.center_x - dp(28), root.center_y - dp(11)
+        halign: "left"
+        valign: "middle"
+        text_size: self.size

@@ -1,0 +1,92 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<EditTab>:
+    size_hint_x: None
+    width: dp(92)
+    font_name: "Nunito"
+    font_size: sp(13)
+    bold: True
+    color: (0.08, 0.09, 0.10, 1) if self.mode == self.edit_mode else (1, 1, 1, 0.85)
+    halign: "center"
+    valign: "middle"
+    text_size: self.size
+    canvas.before:
+        Color:
+            rgba: self.accent_color if self.mode == self.edit_mode else (1, 1, 1, (0.16 if self.state == "down" else 0.08))
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+    canvas.after:
+        # Dot = the mode that is on screen right now
+        Color:
+            rgba: (0.08, 0.09, 0.10, 0.9) if self.mode == self.edit_mode else self.accent_color
+        Ellipse:
+            pos: self.x + dp(10), self.center_y - dp(3)
+            size: (dp(6), dp(6)) if self.mode == self.live_mode else (0, 0)
+
+<EditDone>:
+    size_hint_x: None
+    width: dp(96)
+    text: "Done"
+    font_name: "Nunito"
+    font_size: sp(14)
+    bold: True
+    color: 0.08, 0.09, 0.10, 1
+    halign: "center"
+    valign: "middle"
+    text_size: self.size
+    canvas.before:
+        Color:
+            rgba: self.accent_color[0], self.accent_color[1], self.accent_color[2], (0.75 if self.state == "down" else 1)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+    canvas.after:
+        Color:
+            rgba: 1, 1, 1, (0.95 if self.focused else 0)
+        Line:
+            rounded_rectangle: [self.x - dp(3), self.y - dp(3), self.width + dp(6), self.height + dp(6), self.height / 2 + dp(3)]
+            width: dp(1.5)
+
+<EditBar>:
+    orientation: "horizontal"
+    size_hint: 1, None
+    height: dp(60)
+    padding: dp(12), dp(12), dp(12), dp(12)
+    spacing: dp(12)
+    canvas.before:
+        Color:
+            rgba: 0.06, 0.07, 0.08, 0.82
+        Rectangle:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: 1, 1, 1, 0.08
+        Rectangle:
+            pos: self.x, self.y
+            size: self.width, dp(1)
+
+    BoxLayout:
+        id: tabs
+        orientation: "horizontal"
+        size_hint_x: None
+        width: dp(92) * 3 + dp(8) * 2
+        spacing: dp(8)
+
+    Label:
+        text: root.hint
+        font_name: "Nunito"
+        font_size: sp(12)
+        color: 1, 1, 1, 0.6
+        halign: "center"
+        valign: "middle"
+        text_size: self.size
+        shorten: True
+        shorten_from: "right"
+
+    EditDone:
+        id: done

@@ -97,10 +97,10 @@ class WidgetEntry:
     """One registered widget: its manifest declaration plus its provider."""
 
     __slots__ = ("id", "label", "description", "template", "priority", "tap",
-                 "screen_dir", "provider")
+                 "screen_dir", "screen_label", "provider")
 
     def __init__(self, id, label, template, provider, description="", priority=100,
-                 tap=None, screen_dir=""):
+                 tap=None, screen_dir="", screen_label=""):
         self.id = id
         self.label = label
         self.description = description
@@ -108,6 +108,7 @@ class WidgetEntry:
         self.priority = priority
         self.tap = tap
         self.screen_dir = screen_dir
+        self.screen_label = screen_label or screen_dir
         self.provider = provider
 
     def to_dict(self):
@@ -119,6 +120,7 @@ class WidgetEntry:
             "priority": self.priority,
             "tap": self.tap,
             "screen": self.screen_dir,
+            "screen_label": self.screen_label,
         }
 
 
@@ -473,6 +475,7 @@ def load_home_widgets(pattern=_MANIFEST_GLOB, registry=None):
                 priority=priority,
                 tap=tap,
                 screen_dir=screen_dir,
+                screen_label=str(manifest.get("label") or screen_dir),
                 provider=provider,
             )
             if registry.register(entry):
