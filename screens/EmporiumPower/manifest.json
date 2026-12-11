@@ -12,6 +12,16 @@
     "icon": "screens/EmporiumPower/icon.png",
     "dependencies": ["pyemvue==0.18.7"],
     "services": ["emporia_service"],
+    "widgets": [
+        {
+            "id": "emporia.power",
+            "label": "Power now",
+            "description": "Whole-home power draw from your Emporia monitor",
+            "template": "stat",
+            "provider": "widgets.power_widget",
+            "priority": 30
+        }
+    ],
     "settings": [
         {
             "type": "title",

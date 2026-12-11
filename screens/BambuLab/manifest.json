@@ -12,6 +12,16 @@
     "icon": "screens/BambuLab/icon.png",
     "dependencies": ["paho-mqtt==1.6.1"],
     "services": ["bambu_service"],
+    "widgets": [
+        {
+            "id": "bambu.print",
+            "label": "Print progress",
+            "description": "Printer state, progress and time left",
+            "template": "progress",
+            "provider": "widgets.print_widget",
+            "priority": 20
+        }
+    ],
     "settings": [
         {
             "type": "title",

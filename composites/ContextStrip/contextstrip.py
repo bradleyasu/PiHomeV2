@@ -76,9 +76,17 @@ class ContextStrip(BoxLayout):
     # ── Layout ──
 
     def _resize(self, *_):
+        """Chips share the strip's width, but none grows past two slots.
+
+        Four chips get a quarter each; one chip is two slots wide instead of a
+        lone quarter-width chip in the corner; two or three fill the strip.
+        """
         slot = (self.width - self.spacing * (MAX_SLOTS - 1)) / MAX_SLOTS
+        count = max(1, len(self._placed))
+        share = (self.width - self.spacing * (count - 1)) / count
+        width = max(0, min(share, slot * 2 + self.spacing))
         for chip in self._chips:
-            chip.width = max(0, slot)
+            chip.width = width
 
     def refresh_layout(self):
         """Re-read which widgets are placed; rebind chips only if that changed."""
@@ -93,6 +101,7 @@ class ContextStrip(BoxLayout):
                 chip.widget_id = wid
                 self.add_widget(chip)
             self._placed = ids
+            self._resize()
             if self._visible:
                 HOME_WIDGETS.set_visible(ids)
         for wid in self._placed:

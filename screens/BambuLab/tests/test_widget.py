@@ -1,0 +1,54 @@
+"""Headless tests for the Bambu home widget mapping.
+
+Run:  venv/bin/python -m unittest screens.BambuLab.tests.test_widget
+"""
+
+import unittest
+
+from screens.BambuLab.bambustate import new_snapshot
+from screens.BambuLab.widgets.print_widget import print_chip
+from util.homewidgets import STATUS_OK, chip_content
+
+
+def snap(**kw):
+    s = new_snapshot()
+    s.update(connected=True, connection_state="connected")
+    s.update(kw)
+    return s
+
+
+class TestPrintChip(unittest.TestCase):
+    def test_offline(self):
+        c = print_chip(new_snapshot())
+        self.assertEqual((c["caption"], c["tone"]), ("Printer offline", "default"))
+
+    def test_running_with_eta(self):
+        c = print_chip(snap(gcode_state="RUNNING", progress=72, eta_minutes=38))
+        self.assertEqual((c["key"], c["percent"], c["caption"]), ("PRINTING", 72, "72% - 38 min left"))
+        c = print_chip(snap(gcode_state="RUNNING", progress=10, eta_minutes=125))
+        self.assertEqual(c["caption"], "10% - 2h 5m left")
+        c = print_chip(snap(gcode_state="RUNNING", progress=10, eta_minutes=0))
+        self.assertEqual(c["caption"], "10%")
+
+    def test_states(self):
+        self.assertEqual(print_chip(snap(gcode_state="PAUSE", progress=45))["caption"], "Paused at 45%")
+        done = print_chip(snap(gcode_state="FINISH", progress=99))
+        self.assertEqual((done["percent"], done["tone"]), (100, "good"))
+        self.assertEqual(print_chip(snap(gcode_state="FAILED"))["tone"], "danger")
+        self.assertEqual(print_chip(snap(gcode_state="SLICING"))["caption"], "Preparing")
+        self.assertEqual(print_chip(snap(gcode_state="IDLE"))["caption"], "Idle")
+
+    def test_alert_wins(self):
+        c = print_chip(snap(gcode_state="RUNNING", progress=50, alert_active=True, alert_text="Filament runout"))
+        self.assertEqual((c["caption"], c["tone"]), ("Filament runout", "danger"))
+
+    def test_bad_progress(self):
+        self.assertEqual(print_chip(snap(gcode_state="RUNNING", progress="x"))["percent"], 0)
+
+    def test_renders_through_template(self):
+        c = chip_content("progress", STATUS_OK, print_chip(snap(gcode_state="RUNNING", progress=72, eta_minutes=38)))
+        self.assertEqual((c["key"], c["value"], c["progress"]), ("PRINTING", "72% - 38 min left", 0.72))
+
+
+if __name__ == "__main__":
+    unittest.main()

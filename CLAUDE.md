@@ -539,6 +539,60 @@ Aggregated **read** across every store is already provided by the global `automa
 event; you don't write one. Note there is currently **no** event for enable/disable — that
 toggle exists only on the Automations screen.
 
+**Home screen widgets — declare them in the manifest, never edit Home:**
+
+A screen can put a chip on the Home context strip (up to 4 chips along the bottom edge).
+Declare it in `manifest.json` and supply values from a small provider; Home draws it with
+its own templates, so the screen never sends colours, fonts or sizes:
+
+```json
+"widgets": [
+    {
+        "id": "myscreen.status",          // globally unique, prefixed with the screen
+        "label": "My status",             // picker name + "Set up in Settings" chip label
+        "description": "What it shows",
+        "template": "stat",               // stat | progress | list
+        "provider": "widgets.status_widget",   // module under screens/MyScreen/
+        "priority": 50                    // default-layout order, lower first
+        // "tap": {"screen": "_other"} or {"event": {...}}; defaults to this screen's id
+    }
+]
+```
+
+```python
+# screens/MyScreen/widgets/status_widget.py
+from util.homewidgets import HomeWidgetProvider, STATUS_NEEDS_SETUP, STATUS_OK
+
+class StatusWidget(HomeWidgetProvider):
+    def status(self):        # "ok" | "needs_setup" | "offline"
+        return STATUS_OK if configured() else STATUS_NEEDS_SETUP
+    def snapshot(self):      # cheap, main thread: read cached service state only
+        return {"key": "STATUS", "value": "42", "unit": "items", "tone": "accent"}
+    def sample(self):        # fixed values for picker previews
+        return {"key": "STATUS", "value": "42", "unit": "items"}
+    def on_visible(self):    # placed on Home AND Home showing: subscribe / start polling
+        MY_SERVICE.add_listener(self._changed); self.publish()
+    def on_hidden(self):     # stop polling here
+        MY_SERVICE.remove_listener(self._changed)
+    def _changed(self, *_):
+        self.publish()       # thread-safe; bursts coalesce, unchanged values don't redraw
+```
+
+- Payloads: `stat` = `key`, `value`, `unit`?; `progress` = `key`, `percent`, `caption`?;
+  `list` = `key`, `rows` (first row shown; string or `{"label","value"}`), `empty`?.
+  `tone` ∈ `default|accent|good|warn|danger`. Text is forced to ASCII (Nunito).
+- Keep the mapping from service state to payload a **pure function** and unit-test it
+  (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
+- Import the screen's service **lazily inside methods** (`_service()`), and only poll in
+  `on_visible` — a widget not on screen must cost nothing (Transit's API budget depends on it).
+- Loaded at startup by `util/homewidgets.py` `load_home_widgets()` after services; disabled
+  manifests are skipped. A provider that raises shows as "Offline" and never breaks Home.
+- Placement: `services/homelayout/homelayout.py` reads `cache/home_layout.json`; with no
+  file, the first 4 registered widgets by `priority` that don't need setup are shown.
+- References: `screens/Calendar/widgets/next_event.py` (list),
+  `screens/BambuLab/widgets/print_widget.py` (progress),
+  `screens/EmporiumPower/widgets/power_widget.py` (stat).
+
 **Boolean config values** are stored as strings in `base.ini`:
 ```python
 enabled = CONFIG.get("section", "key", "0").strip().lower() in ("1", "true")

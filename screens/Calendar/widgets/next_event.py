@@ -13,7 +13,7 @@ from util.configuration import CONFIG
 from util.homewidgets import HomeWidgetProvider, STATUS_NEEDS_SETUP, STATUS_OK
 
 LOOKAHEAD_DAYS = 7
-EMPTY_TEXT = "Nothing in the next 7 days"
+EMPTY_TEXT = "No events this week"
 
 
 def _parse(value, tz):
