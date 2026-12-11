@@ -1,0 +1,72 @@
+{
+    "module": "Transit.transit",
+    "name": "TransitScreen",
+    "id": "_transit",
+    "label": "Transit",
+    "settingsLabel": "Transit",
+    "settingsIndex": 50,
+    "description": "Nearby transit departures with a live, interpolated bus-tracking map",
+    "hidden": false,
+    "requires_pin": false,
+    "index": 50,
+    "icon": "./screens/Transit/icon.png",
+    "settings": [
+        {
+            "type": "title",
+            "title": "Transit API"
+        },
+        {
+            "type": "string",
+            "title": "API Key",
+            "desc": "Your Transit developer API key (sent as the 'apiKey' header). Request one at transitapp.com/partners/apis",
+            "section": "transit",
+            "key": "api_key"
+        },
+        {
+            "type": "string",
+            "title": "Home Latitude",
+            "desc": "Latitude used as the 'nearby' center, e.g. 45.5017 (Pi has no GPS)",
+            "section": "transit",
+            "key": "home_lat"
+        },
+        {
+            "type": "string",
+            "title": "Home Longitude",
+            "desc": "Longitude used as the 'nearby' center, e.g. -73.5673",
+            "section": "transit",
+            "key": "home_lon"
+        },
+        {
+            "type": "title",
+            "title": "Budget & Refresh"
+        },
+        {
+            "type": "numeric",
+            "title": "Vehicle Poll Interval (seconds)",
+            "desc": "How often to fetch real bus positions while watching a route. Lower = fresher but uses more of your monthly quota. Minimum 60.",
+            "section": "transit",
+            "key": "vehicle_poll_interval"
+        },
+        {
+            "type": "numeric",
+            "title": "Board Refresh (minutes)",
+            "desc": "How long nearby-departures data is reused before refetching while the board is open. Lower = fresher ETAs but more API calls. Default 2.",
+            "section": "transit",
+            "key": "board_refresh_minutes"
+        },
+        {
+            "type": "numeric",
+            "title": "Search Radius (meters)",
+            "desc": "Radius for nearby routes (150-1500). Default 1000.",
+            "section": "transit",
+            "key": "search_radius"
+        },
+        {
+            "type": "numeric",
+            "title": "Max Routes Shown",
+            "desc": "Maximum number of departure rows on the board (sorted soonest first). Default 12.",
+            "section": "transit",
+            "key": "max_routes"
+        }
+    ]
+}
