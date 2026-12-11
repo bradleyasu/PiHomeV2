@@ -66,12 +66,14 @@ class ContextStrip(BoxLayout):
             chip.bind(on_release=self._on_chip_release)
             self._chips.append(chip)
         self._placed = []
+        self._mode = None          # set while edit mode shows a specific tab
         self._visible = False
         self._tick = None
         self._tones = _tone_colors()
         self._layout_trigger = Clock.create_trigger(lambda _dt: self.refresh_layout(), 0)
         self.bind(size=self._resize)
         HOME_WIDGETS.add_listener(self._on_registry)
+        HOME_LAYOUT.add_listener(self._layout_trigger)
 
     # ── Layout ──
 
@@ -91,7 +93,7 @@ class ContextStrip(BoxLayout):
     def refresh_layout(self):
         """Re-read which widgets are placed; rebind chips only if that changed."""
         try:
-            ids = HOME_LAYOUT.placed_ids()
+            ids = HOME_LAYOUT.placed_ids(self._mode)
         except Exception as e:
             PIHOME_LOGGER.error(f"ContextStrip: layout read failed: {e}")
             ids = []
@@ -147,7 +149,21 @@ class ContextStrip(BoxLayout):
         self.refresh_layout()
         HOME_WIDGETS.set_visible(self._placed)
         if self._tick is None:
-            self._tick = Clock.schedule_interval(lambda _dt: HOME_WIDGETS.refresh_visible(), _TICK_SECONDS)
+            self._tick = Clock.schedule_interval(self._on_tick, _TICK_SECONDS)
+
+    def _on_tick(self, _dt):
+        # Picks up a scheduled mode change (cheap: the layout file is cached).
+        self.refresh_layout()
+        HOME_WIDGETS.refresh_visible()
+
+    def show_mode(self, mode):
+        """Show *mode*'s layout (edit mode tabs), or None for the current mode."""
+        self._mode = mode
+        self.refresh_layout()
+
+    @property
+    def placed(self):
+        return list(self._placed)
 
     def on_home_hidden(self):
         self._visible = False
