@@ -18,6 +18,7 @@ press picks a chip up (turning then moves it) or opens the picker on an Add slot
 All changes go through ``HOME_LAYOUT`` for the mode being edited.
 """
 
+from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
@@ -26,6 +27,7 @@ from kivy.properties import (BooleanProperty, ColorProperty, NumericProperty,
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.widget import Widget
 
 from services.homelayout.homelayout import HOME_LAYOUT, MAX_SLOTS, LayoutError
 from theme.theme import Theme
@@ -37,8 +39,11 @@ Builder.load_file("./composites/ContextStrip/contextstrip.kv")
 # Seconds between re-reads of visible widgets, for time-dependent text
 # ("in 12 min", "Now: ..."). Unchanged values cause no redraw.
 _TICK_SECONDS = 30
-_DRAG_START = dp(10)       # finger travel before a press on a chip becomes a drag
-_REMOVE_HIT = dp(44)       # square hit area for the remove badge (top-right)
+_DRAG_START = dp(16)       # finger travel before a press on a chip becomes a drag
+_REMOVE_HIT = dp(40)       # square hit area for the remove badge (top-right)
+_HIT_ABOVE = dp(18)        # edit mode: touches this far above/below a chip still hit it
+_HIT_BELOW = dp(12)
+_SLIDE = 0.14              # seconds for chips to slide aside / settle
 
 
 def _tone_colors():
@@ -84,7 +89,7 @@ class HomeChip(ButtonBehavior, BoxLayout):
     lifted = BooleanProperty(False)         # picked up by the knob or a finger
 
     def remove_hit(self, x, y):
-        return self.editing and x >= self.right - _REMOVE_HIT and y >= self.top - _REMOVE_HIT
+        return self.editing and x >= self.right - _REMOVE_HIT and y >= self.top - _REMOVE_HIT + dp(4)
 
 
 class AddSlot(ButtonBehavior, FloatLayout):
@@ -95,7 +100,12 @@ class AddSlot(ButtonBehavior, FloatLayout):
     accent_color = ColorProperty(_accent())
 
 
-class ContextStrip(BoxLayout):
+class ContextStrip(Widget):
+    """Lays its chips out itself (not a BoxLayout) so a dragged chip can float on
+    top while the others slide aside to show where it will land."""
+
+    spacing = NumericProperty(dp(8))
+
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._chips = []
@@ -109,6 +119,7 @@ class ContextStrip(BoxLayout):
             slot.bind(on_release=lambda s: self._request_add(s.index))
             self._adds.append(slot)
         self._placed = []
+        self._order = []           # widgets left to right (chips, then Add slots)
         self._mode = None          # set while edit mode shows a specific tab
         self._visible = False
         self._tick = None
@@ -118,12 +129,12 @@ class ContextStrip(BoxLayout):
         self.editing = False
         self._on_add = None        # callback(index) -> open picker to add
         self._on_replace = None    # callback(widget_id) -> open picker to replace
-        self._sel = -1             # knob selection: slot index, -1 = none
+        self._sel = -1             # selection: slot index, -1 = none shown
         self._lifted = None        # widget id picked up with the knob
-        self._drag = None          # {"chip", "touch_x", "chip_x", "moved"}
+        self._drag = None          # {"chip", "touch_x", "chip_x", "moved", "from", "to"}
 
         self._layout_trigger = Clock.create_trigger(lambda _dt: self.refresh_layout(), 0)
-        self.bind(size=self._resize)
+        self.bind(size=self._relayout, pos=self._relayout)
         HOME_WIDGETS.add_listener(self._on_registry)
         HOME_LAYOUT.add_listener(self._layout_trigger)
 
@@ -131,6 +142,13 @@ class ContextStrip(BoxLayout):
 
     def _slot_width(self):
         return max(0, (self.width - self.spacing * (MAX_SLOTS - 1)) / MAX_SLOTS)
+
+    def _slot_x(self, index):
+        return self.x + index * (self._slot_width() + self.spacing)
+
+    def _relayout(self, *_):
+        self._resize()
+        self._place()
 
     def _resize(self, *_):
         """Chips share the strip's width, but none grows past two slots.
@@ -146,10 +164,23 @@ class ContextStrip(BoxLayout):
             count = max(1, len(self._placed))
             share = (self.width - self.spacing * (count - 1)) / count
             width = max(0, min(share, slot * 2 + self.spacing))
-        for chip in self._chips:
-            chip.width = width
-        for add in self._adds:
-            add.width = slot
+        for w in self._chips + self._adds:
+            w.size_hint = (None, None)
+            w.width = slot if isinstance(w, AddSlot) else width
+            w.height = self.height
+            w.y = self.y
+
+    def _place(self, order=None, animate=False, skip=None):
+        """Put widgets in *order* (default: the current order) left to right."""
+        x = self.x
+        for w in (order if order is not None else self._order):
+            if w is not None and w is not skip:
+                Animation.cancel_all(w, "x")
+                if animate:
+                    Animation(x=x, t="out_quad", d=_SLIDE).start(w)
+                else:
+                    w.x = x
+            x += (w.width if w is not None else self._slot_width()) + self.spacing
 
     def refresh_layout(self, force=False):
         """Re-read which widgets are placed; rebind chips only if that changed."""
@@ -162,17 +193,22 @@ class ContextStrip(BoxLayout):
         if force or ids != self._placed:
             self._drag = None
             self.clear_widgets()
+            order = []
             for chip, wid in zip(self._chips, ids):
                 chip.widget_id = wid
                 chip.editing = self.editing
                 chip.lifted = (wid == self._lifted)
-                self.add_widget(chip)
+                order.append(chip)
             if self.editing:
-                for add in self._adds[: max(0, slots - len(ids))]:
-                    add.index = len(ids) + self._adds.index(add)
-                    self.add_widget(add)
+                for n, add in enumerate(self._adds[: max(0, slots - len(ids))]):
+                    add.index = len(ids) + n
+                    order.append(add)
+            for w in order:
+                self.add_widget(w)
+            self._order = order
             self._placed = ids
             self._resize()
+            self._place()
             self._apply_selection()
             if self._visible:
                 HOME_WIDGETS.set_visible(ids)
@@ -250,7 +286,7 @@ class ContextStrip(BoxLayout):
         self.editing = True
         self._mode = mode
         self._on_add, self._on_replace = on_add, on_replace
-        self._sel, self._lifted = 0, None
+        self._sel, self._lifted = -1, None      # no highlight until knob or touch
         self.refresh_layout(force=True)
 
     def stop_editing(self):
@@ -260,8 +296,8 @@ class ContextStrip(BoxLayout):
         self.refresh_layout(force=True)
 
     def _slots(self):
-        """Children left to right (Kivy keeps them in reverse order)."""
-        return list(reversed(self.children))
+        """Widgets left to right."""
+        return list(self._order)
 
     def _apply_selection(self):
         slots = self._slots()
@@ -282,6 +318,9 @@ class ContextStrip(BoxLayout):
             if 0 <= index < len(self._placed):
                 self._sel = index
                 self._layout_op(HOME_LAYOUT.move, self._lifted, index, mode=self._mode)
+            return True
+        if self._sel < 0:                       # first turn shows the selection
+            self.select(0)
             return True
         if self._sel + direction >= len(self._slots()):
             self.select(-1)
@@ -329,61 +368,97 @@ class ContextStrip(BoxLayout):
         if self.editing and self._on_add:
             self._on_add(index)
 
-    # ── Touch ──
+    # ── Touch (edit mode) ──
+
+    def _hit(self, touch):
+        """The slot widget under *touch* in edit mode, with a forgiving margin."""
+        x, y = touch.pos
+        if not (self.x <= x <= self.right and self.y - _HIT_BELOW <= y <= self.top + _HIT_ABOVE):
+            return None
+        step = self._slot_width() + self.spacing
+        index = int((x - self.x) // step) if step > 0 else 0
+        if 0 <= index < len(self._order):
+            return self._order[index]
+        return None
 
     def on_touch_down(self, touch):
         # Hidden (e.g. while Now Playing covers the bottom edge): let touches through.
         if self.opacity < 0.05:
             return False
-        if self.editing and self.collide_point(*touch.pos):
-            for chip in self._chips[: len(self._placed)]:
-                if chip.collide_point(*touch.pos):
-                    if chip.remove_hit(*touch.pos):
-                        self._layout_op(HOME_LAYOUT.remove, chip.widget_id, mode=self._mode)
-                        return True
-                    touch.grab(self)
-                    touch.ud["ph_control_touch"] = True     # not a screen swipe
-                    self._drag = {"chip": chip, "touch_x": touch.x,
-                                  "chip_x": chip.x, "moved": False}
-                    return True
-        return super().on_touch_down(touch)
+        if not self.editing:
+            return super().on_touch_down(touch)
+        target = self._hit(touch)
+        if target is None:
+            return False
+        self.select(self._order.index(target))   # highlight follows the finger
+        if isinstance(target, AddSlot):
+            self._request_add(target.index)
+            return True
+        if target.remove_hit(*touch.pos):
+            self._layout_op(HOME_LAYOUT.remove, target.widget_id, mode=self._mode)
+            return True
+        touch.grab(self)
+        touch.ud["ph_control_touch"] = True       # not a screen swipe
+        start = self._placed.index(target.widget_id)
+        self._drag = {"chip": target, "touch_x": touch.x, "chip_x": target.x,
+                      "moved": False, "from": start, "to": start}
+        return True
+
+    def _preview(self, d):
+        """Order with the dragged chip removed and a gap (None) where it would land."""
+        chips = [c for c in self._order if isinstance(c, HomeChip) and c is not d["chip"]]
+        chips.insert(d["to"], None)
+        return chips + [w for w in self._order if isinstance(w, AddSlot)]
 
     def on_touch_move(self, touch):
-        if touch.grab_current is self and self._drag:
-            d = self._drag
-            dx = touch.x - d["touch_x"]
-            if not d["moved"] and abs(dx) < _DRAG_START:
-                return True
-            if not d["moved"]:
-                d["moved"] = True
-                d["chip"].lifted = True
-            d["chip"].x = max(self.x, min(self.right - d["chip"].width, d["chip_x"] + dx))
+        if touch.grab_current is not self:
+            return super().on_touch_move(touch) if not self.editing else False
+        d = self._drag
+        if not d:
             return True
-        return super().on_touch_move(touch)
+        dx = touch.x - d["touch_x"]
+        if not d["moved"]:
+            if abs(dx) < _DRAG_START:
+                return True
+            d["moved"] = True
+            d["chip"].lifted = True
+            self.remove_widget(d["chip"])          # re-add so it draws on top
+            self.add_widget(d["chip"])
+        chip = d["chip"]
+        last = self._slot_x(len(self._placed) - 1)
+        chip.x = max(self.x, min(last, d["chip_x"] + dx))
+        centers = [self._slot_x(i) + self._slot_width() / 2 for i in range(len(self._placed))]
+        to = drop_index(centers, chip.center_x)
+        if to != d["to"]:
+            d["to"] = to
+            self._place(self._preview(d), animate=True, skip=chip)
+        return True
 
     def on_touch_up(self, touch):
-        if touch.grab_current is self:
-            touch.ungrab(self)
-            d, self._drag = self._drag, None
-            if not d:
-                return True
-            chip = d["chip"]
-            chip.lifted = False
-            if not d["moved"]:
-                if self._on_replace:
-                    self._on_replace(chip.widget_id)
-                return True
-            slot = self._slot_width()
-            centers = [self.x + slot / 2 + i * (slot + self.spacing)
-                       for i in range(len(self._placed))]
-            index = drop_index(centers, chip.center_x)
-            if index != self._placed.index(chip.widget_id):
-                self._sel = index
-                self._layout_op(HOME_LAYOUT.move, chip.widget_id, index, mode=self._mode)
-            else:
-                self._trigger_layout()      # snap back into its slot
+        if touch.grab_current is not self:
+            return super().on_touch_up(touch) if not self.editing else False
+        touch.ungrab(self)
+        d, self._drag = self._drag, None
+        if not d:
             return True
-        return super().on_touch_up(touch)
+        chip = d["chip"]
+        if not d["moved"]:
+            if self._on_replace:
+                self._on_replace(chip.widget_id)
+            return True
+        self._sel = d["to"]
+
+        def settle(*_):
+            chip.lifted = False
+            if d["to"] != d["from"]:
+                self._layout_op(HOME_LAYOUT.move, chip.widget_id, d["to"], mode=self._mode)
+            else:
+                self._place()
+            self._apply_selection()
+        anim = Animation(x=self._slot_x(d["to"]), t="out_quad", d=_SLIDE)
+        anim.bind(on_complete=settle)
+        anim.start(chip)
+        return True
 
     # ── Taps ──
 

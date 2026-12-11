@@ -31,7 +31,7 @@ class EditDone(ButtonBehavior, Label):
 class EditBar(BoxLayout):
     edit_mode = StringProperty("default")
     live_mode = StringProperty("default")
-    hint = StringProperty("Drag to reorder  -  tap a chip to swap it")
+    hint = StringProperty("Drag a chip to move it  -  tap it to swap")
     accent_color = ColorProperty(Theme().get_color(Theme().ACCENT_PRIMARY))
 
     def __init__(self, on_tab, on_done, **kwargs):
