@@ -1,0 +1,347 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<WeatherPill>:
+    orientation: "horizontal"
+    size_hint: None, None
+    height: dp(44)
+    width: self.minimum_width
+    padding: dp(14), 0, dp(16), 0
+    spacing: dp(8)
+    canvas.before:
+        Color:
+            rgba: self.fill_color[0], self.fill_color[1], self.fill_color[2], min(1, self.fill_color[3] + 0.2 * self.pressed_t)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+        Color:
+            rgba: self.border_color if not self.dashed else (0, 0, 0, 0)
+        Line:
+            width: dp(1)
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2]
+        Color:
+            rgba: self.border_color if self.dashed else (0, 0, 0, 0)
+        Line:
+            width: 1
+            dash_length: dp(4)
+            dash_offset: dp(3)
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2]
+
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(22)
+        color: root.icon_color
+        size_hint_x: None
+        width: dp(22)
+    Label:
+        text: root.temp
+        font_name: "NunitoExtraBold"
+        font_size: sp(18)
+        color: 1, 1, 1, 1
+        size_hint_x: None
+        width: self.texture_size[0]
+    Widget:
+        size_hint: None, None
+        size: dp(1), dp(18)
+        pos_hint: {"center_y": 0.5}
+        canvas:
+            Color:
+                rgba: 1, 1, 1, 0.3
+            Rectangle:
+                pos: self.pos
+                size: self.size
+    Label:
+        text: root.note
+        font_name: "NunitoSemiBold"
+        font_size: sp(15)
+        color: root.note_color
+        size_hint_x: None
+        width: self.texture_size[0]
+
+
+# ── Panel ─────────────────────────────────────────────────────────────────
+
+<HourColumn>:
+    orientation: "vertical"
+    spacing: dp(2)
+    Label:
+        text: root.label
+        font_name: "NunitoSemiBold"
+        font_size: sp(11)
+        color: root.muted_color
+        size_hint_y: None
+        height: dp(14)
+    Widget:
+        size_hint_y: None
+        height: dp(48)
+        canvas:
+            Color:
+                rgba: root.bar_color
+            RoundedRectangle:
+                pos: self.center_x - dp(7), self.y
+                size: dp(14), max(dp(3), self.height * root.pop / 100.0)
+                radius: [dp(4), dp(4), 0, 0]
+    Label:
+        text: root.temp
+        font_name: "NunitoExtraBold"
+        font_size: sp(14)
+        color: root.text_color
+        size_hint_y: None
+        height: dp(18)
+
+<DayRow>:
+    orientation: "horizontal"
+    size_hint_y: None
+    height: dp(30)
+    spacing: dp(10)
+    Label:
+        text: root.name
+        font_name: "NunitoExtraBold"
+        font_size: sp(13)
+        color: root.text_color
+        size_hint_x: None
+        width: dp(40)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+    Label:
+        text: root.cond
+        font_name: "Nunito"
+        font_size: sp(13)
+        color: root.muted_color
+        size_hint_x: None
+        width: dp(92)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.lo_text
+        font_name: "Nunito"
+        font_size: sp(13)
+        color: root.muted_color
+        size_hint_x: None
+        width: dp(32)
+        text_size: self.size
+        halign: "right"
+        valign: "middle"
+    Widget:
+        canvas:
+            Color:
+                rgba: root.track_color
+            RoundedRectangle:
+                pos: self.x, self.center_y - dp(3)
+                size: self.width, dp(6)
+                radius: [dp(3)]
+            Color:
+                rgba: root.accent_color
+            RoundedRectangle:
+                pos: self.x + self.width * root.lo_frac, self.center_y - dp(3)
+                size: max(dp(6), self.width * (root.hi_frac - root.lo_frac)), dp(6)
+                radius: [dp(3)]
+    Label:
+        text: root.hi_text
+        font_name: "NunitoExtraBold"
+        font_size: sp(13)
+        color: root.text_color
+        size_hint_x: None
+        width: dp(32)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+
+<StatTile>:
+    orientation: "vertical"
+    padding: dp(8), dp(6)
+    canvas.before:
+        Color:
+            rgba: root.tile_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(10)]
+    Label:
+        text: root.key
+        font_name: "NunitoExtraBold"
+        font_size: sp(10)
+        color: root.muted_color
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+    Label:
+        text: root.value
+        font_name: "NunitoExtraBold"
+        font_size: sp(14)
+        color: root.text_color
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+
+<AlertBar>:
+    orientation: "horizontal"
+    size_hint_y: None
+    height: dp(40)
+    padding: dp(12), 0
+    spacing: dp(8)
+    canvas.before:
+        Color:
+            rgba: 0.227, 0.173, 0.078, 1
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+        Color:
+            rgba: 0.753, 0.541, 0.165, 1
+        Line:
+            width: dp(1)
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(12)]
+    Label:
+        text: ""
+        font_name: "MaterialIcons"
+        font_size: sp(18)
+        color: 0.969, 0.835, 0.541, 1
+        size_hint_x: None
+        width: dp(18)
+    Label:
+        text: root.text
+        font_name: "NunitoExtraBold"
+        font_size: sp(14)
+        color: 0.969, 0.835, 0.541, 1
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+    Label:
+        text: root.count_text
+        font_name: "Nunito"
+        font_size: sp(12)
+        color: 0.91, 0.776, 0.502, 1
+        size_hint_x: None
+        width: self.texture_size[0]
+
+<PanelClose>:
+    size_hint: None, None
+    size: dp(44), dp(44)
+    canvas.before:
+        Color:
+            rgba: root.tile_color
+        Ellipse:
+            pos: self.pos
+            size: self.size
+    Label:
+        text: ""
+        font_name: "MaterialIcons"
+        font_size: sp(22)
+        color: root.text_color
+        pos: root.pos
+        size: root.size
+
+<WeatherPanel>:
+    size_hint: 1, 1
+    canvas.before:
+        Color:
+            rgba: 0.04, 0.05, 0.06, 0.5 * self.opacity
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    BoxLayout:
+        id: sheet
+        orientation: "vertical"
+        size_hint: None, None
+        width: dp(440)
+        height: root.height - dp(16)
+        x: root.right - self.width - dp(8) + root.sheet_x
+        y: root.y + dp(8)
+        padding: dp(16), dp(14)
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: root.sheet_color[0], root.sheet_color[1], root.sheet_color[2], 1
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(20)]
+            Color:
+                rgba: root.border_color
+            Line:
+                width: dp(1)
+                rounded_rectangle: [self.x, self.y, self.width, self.height, dp(20)]
+
+        # Header: temperature, condition, close
+        BoxLayout:
+            size_hint_y: None
+            height: dp(44)
+            spacing: dp(10)
+            Label:
+                text: root.temp
+                font_name: "NunitoExtraBold"
+                font_size: sp(38)
+                color: root.text_color
+                size_hint_x: None
+                width: self.texture_size[0]
+            BoxLayout:
+                orientation: "vertical"
+                Label:
+                    text: root.cond_line
+                    font_name: "NunitoExtraBold"
+                    font_size: sp(15)
+                    color: root.text_color
+                    text_size: self.size
+                    halign: "left"
+                    valign: "bottom"
+                    shorten: True
+                Label:
+                    text: root.range_line
+                    font_name: "Nunito"
+                    font_size: sp(13)
+                    color: root.muted_color
+                    text_size: self.size
+                    halign: "left"
+                    valign: "top"
+            PanelClose:
+                tile_color: root.tile_color
+                text_color: root.text_color
+                on_release: root.close()
+
+        AlertBar:
+            text: root.alert_text
+            count_text: root.alert_count
+            opacity: 1 if root.has_alert else 0
+            height: dp(40) if root.has_alert else 0
+            on_release: root.next_alert()
+
+        Label:
+            text: root.status or root.summary
+            font_name: "Nunito"
+            font_size: sp(14)
+            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.85
+            size_hint_y: None
+            height: self.texture_size[1]
+            text_size: self.width, None
+            halign: "left"
+
+        BoxLayout:
+            id: hours
+            size_hint_y: None
+            height: dp(86)
+            spacing: dp(4)
+
+        BoxLayout:
+            id: days
+            orientation: "vertical"
+            size_hint_y: None
+            height: self.minimum_height
+
+        Widget:
+
+        BoxLayout:
+            id: stats
+            size_hint_y: None
+            height: dp(46)
+            spacing: dp(6)

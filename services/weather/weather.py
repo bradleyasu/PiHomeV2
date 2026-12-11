@@ -60,6 +60,7 @@ class Weather:
     future_daily = []
 
     insights = []
+    updated_at = None   # epoch seconds of the last successful forecast
 
     def __init__(self, **kwargs):
         super(Weather, self).__init__(**kwargs)
@@ -90,6 +91,7 @@ class Weather:
                 self.future = value["intervals"]
             if value["timestep"] == 'current':
                 self.proc_current(value)
+        self.updated_at = time.time()
 
     def update_insights(self, insight_data):
         self.insights = Insight.from_response(insight_data)

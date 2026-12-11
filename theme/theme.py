@@ -54,6 +54,11 @@ class Theme():
         self.theme  = Configuration(THEME_FILE)
         self.mode = Configuration(CONF_FILE).get_int('theme', 'dark_mode', 0)
         LabelBase.register(name='Nunito',        fn_regular=_os.path.join(_FONT_DIR, 'Nunito-Regular.ttf'))
+        # Real weights for display type (the clock, chip keys). Separate names so
+        # existing `bold: True` labels keep their metrics. Nunito is OFL-licensed:
+        # theme/fonts/Nunito-OFL.txt.
+        LabelBase.register(name='NunitoSemiBold',  fn_regular=_os.path.join(_FONT_DIR, 'Nunito-SemiBold.ttf'))
+        LabelBase.register(name='NunitoExtraBold', fn_regular=_os.path.join(_FONT_DIR, 'Nunito-ExtraBold.ttf'))
         LabelBase.register(name='ArialUnicode',   fn_regular=_os.path.join(_FONT_DIR, 'arial-unicode-ms.ttf'))
         LabelBase.register(name='MaterialIcons',  fn_regular=_os.path.join(_FONT_DIR, 'MaterialIcons-Regular.ttf'))
 

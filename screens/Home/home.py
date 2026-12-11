@@ -14,7 +14,7 @@ from kivy.properties import ColorProperty, StringProperty,ObjectProperty, Numeri
 
 from components.Button.circlebutton import CircleButton
 from components.SmartLight.smartlight import SmartLight
-from composites.Weather.weatherwidget import WeatherWidget
+from composites.WeatherPill.weatherpill import WeatherPill, WeatherPanel, weather_enabled
 from composites.WaveVisualizer.wavevisualizer import WaveVisualizer
 from composites.ContextStrip.contextstrip import ContextStrip  # noqa: F401 - registers the KV class
 from interface.pihomescreen import PiHomeScreen
@@ -41,8 +41,9 @@ Builder.load_file("./screens/Home/home.kv")
 class HomeScreen(PiHomeScreen):
     theme = Theme()
     color = ColorProperty()
-    time = StringProperty("--:-- -M")
-    date = StringProperty("Saturday July 29, 2022")
+    time = StringProperty("--:--")
+    ampm = StringProperty("")
+    date = StringProperty("")
     text_color = ColorProperty(theme.get_color(theme.TEXT_PRIMARY))
     background = ColorProperty(theme.get_color(theme.BACKGROUND_PRIMARY, 0.3))
 
@@ -57,10 +58,15 @@ class HomeScreen(PiHomeScreen):
     weather_code = StringProperty("--")
 
     # ── Clock sizing (animated for Now Playing) ────────────────────────────────
-    clock_font_size = NumericProperty(sp(80))
-    clock_y = NumericProperty(dp(96))
+    # Clock geometry (boards B / N1): 96sp ExtraBold time whose baseline sits
+    # 128dp up (32dp clear of the strip), 18sp date 2dp above it, 28sp AM/PM.
+    clock_font_size = NumericProperty(sp(96))
+    clock_y = NumericProperty(dp(128) - 0.353 * sp(96))
+    ampm_font_size = NumericProperty(sp(28))
     date_font_size = NumericProperty(sp(18))
-    date_y = NumericProperty(dp(202))
+    date_y = NumericProperty(dp(128) - 0.353 * sp(96) + 1.364 * sp(96) - 0.182 * sp(96) + dp(2))
+    shadow_alpha = NumericProperty(1)
+    weather_on = BooleanProperty(weather_enabled())
 
     # Context strip visibility multiplier (fades out while Now Playing covers it)
     strip_opacity = NumericProperty(1)
@@ -118,6 +124,7 @@ class HomeScreen(PiHomeScreen):
         self._start_wave_visualizer()
         AIRPLAY.register_listener(self._on_airplay_update)
         self.ids.context_strip.on_home_visible()
+        self.ids.weather_widget.start()
         return super().on_enter(*args)
 
     def _logo_intro(self):
@@ -139,8 +146,39 @@ class HomeScreen(PiHomeScreen):
         self._stop_wave_visualizer()
         AIRPLAY.unregister_listener(self._on_airplay_update)
         self.exit_edit_mode()
+        self.close_weather_panel(animate=False)
         self.ids.context_strip.on_home_hidden()
+        self.ids.weather_widget.stop()
         return super().on_pre_leave(*args)
+
+    # ── Weather pill / panel ──────────────────────────────────────────────────
+
+    _weather_panel = None
+
+    def on_weather_pill(self):
+        if self.editing or self.weather_opacity < 0.5:
+            return
+        from util.configuration import CONFIG
+        if not CONFIG.get("weather", "api_key", "").strip():
+            try:
+                self.manager.current = "_settings"
+            except Exception:
+                pass
+            return
+        if self._weather_panel is None:
+            self._weather_panel = WeatherPanel(on_close=lambda: self.close_weather_panel(animate=False))
+            self.ids.home_root.add_widget(self._weather_panel)
+
+    def close_weather_panel(self, animate=True):
+        panel = self._weather_panel
+        if panel is None:
+            return
+        if animate:
+            panel.close()          # calls back here with animate=False when done
+            return
+        self._weather_panel = None
+        if panel.parent is not None:
+            panel.parent.remove_widget(panel)
 
     # ── Edit mode (long-press empty wallpaper) ────────────────────────────────
 
@@ -185,6 +223,8 @@ class HomeScreen(PiHomeScreen):
         if self.editing or self.date_time_opacity < 0.9:
             return False
         if self._ha_card is not None or self._now_playing is not None:
+            return False
+        if self._weather_panel is not None:
             return False
         try:
             from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
@@ -338,8 +378,9 @@ class HomeScreen(PiHomeScreen):
 
     def run(self):
         time.ctime()
-        self.time = time.strftime("%-I:%M%p")
-        self.date = time.strftime("%A %B %d, %Y")
+        self.time = time.strftime("%-I:%M")
+        self.ampm = time.strftime("%p")
+        self.date = time.strftime("%A, %B %-d")
 
         self.weather_code = str(WEATHER.weather_code)
 
@@ -594,11 +635,15 @@ class HomeScreen(PiHomeScreen):
             self._now_playing.update_theme()
         if self.is_open:
             self._start_wave_visualizer()
+        self.weather_on = weather_enabled()
         super().on_config_update(config)
 
     # ── Rotary encoder ────────────────────────────────────────────────────────
 
     def on_rotary_pressed(self):
+        if self._weather_panel is not None:
+            self.close_weather_panel()
+            return
         if self._picker is not None:
             self._picker.knob_press()
             return
@@ -614,6 +659,8 @@ class HomeScreen(PiHomeScreen):
         WALLPAPER_SERVICE.shuffle()
 
     def on_rotary_turn(self, direction, pressed):
+        if self._weather_panel is not None:
+            return
         if self._picker is not None:
             self._picker.knob_turn(direction)
             return

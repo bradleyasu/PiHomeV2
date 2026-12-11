@@ -37,28 +37,68 @@
                 PopMatrix
 
         # ── Date / Time — lower-left, slides up on startup ────────────────────
+        # Real Nunito weights (SemiBold date, ExtraBold time) with a small AM/PM on
+        # the time's baseline. A faint offset copy of each texture is the shadow
+        # that keeps them legible on bright wallpapers.
         Label:
             id: home_date
-            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.6
+            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.9
             text: root.date
             font_size: root.date_font_size
-            font_name: 'Nunito'
+            font_name: 'NunitoSemiBold'
             size_hint: None, None
             size: self.texture_size
-            pos: dp(16), root.date_y + root.date_time_y_offset
-            opacity: root.date_time_opacity * (1 - 0.75 * root.edit_t)
+            pos: dp(24), root.date_y + root.date_time_y_offset
+            opacity: root.date_time_opacity * (1 - 0.55 * root.edit_t)
+            canvas.before:
+                Color:
+                    rgba: 0, 0, 0, 0.30 * root.shadow_alpha
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x + dp(1), self.y - dp(1.5)
+                    size: self.texture_size
 
         Label:
             id: home_time
             color: root.text_color
             text: root.time
             font_size: root.clock_font_size
-            font_name: 'Nunito'
-            bold: True
+            font_name: 'NunitoExtraBold'
             size_hint: None, None
             size: self.texture_size
-            pos: dp(16), root.clock_y + root.date_time_y_offset
-            opacity: root.date_time_opacity * (1 - 0.75 * root.edit_t)
+            pos: dp(24), root.clock_y + root.date_time_y_offset
+            opacity: root.date_time_opacity * (1 - 0.55 * root.edit_t)
+            canvas.before:
+                Color:
+                    rgba: 0, 0, 0, 0.16 * root.shadow_alpha
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x + dp(1), self.y - dp(3)
+                    size: self.texture_size
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x + dp(2), self.y - dp(2)
+                    size: self.texture_size
+
+        Label:
+            id: home_ampm
+            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.8
+            text: root.ampm
+            font_size: root.ampm_font_size
+            font_name: 'NunitoExtraBold'
+            size_hint: None, None
+            size: self.texture_size
+            # Share the time's baseline: each label's bottom sits one descent
+            # (0.353 em for Nunito) below its baseline.
+            pos: home_time.right + dp(6), home_time.y + 0.353 * (root.clock_font_size - root.ampm_font_size)
+            opacity: home_time.opacity
+            canvas.before:
+                Color:
+                    rgba: 0, 0, 0, 0.30 * root.shadow_alpha
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x + dp(1), self.y - dp(1.5)
+                    size: self.texture_size
 
         # ── Audio wave visualizer — bottom edge ─────────────────────────────
         WaveVisualizer:
@@ -87,10 +127,9 @@
             opacity: root.date_time_opacity * root.strip_opacity
 
         # ── Weather pill — top-right, hidden until splash finishes ────────────
-        WeatherWidget:
+        WeatherPill:
             id: weather_widget
-            size_hint: None, None
-            size: root.width - dp(16), dp(52)
-            pos: 0, root.height - dp(52)
-            opacity: root.weather_opacity * (1 - root.edit_t)
+            pos: root.width - self.width - dp(16), root.height - self.height - dp(14)
+            opacity: root.weather_opacity * (1 - root.edit_t) * (1 if root.weather_on else 0)
+            on_release: root.on_weather_pill()
 
