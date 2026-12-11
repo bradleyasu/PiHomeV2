@@ -24,7 +24,6 @@ from services.airplay.airplay import AIRPLAY
 from services.audio.sfx import SFX
 from services.wallpaper.wallpaper import WALLPAPER_SERVICE
 from services.weather.weather import WEATHER
-from composites.NowPlaying.nowplaying import NowPlayingWidget
 from theme.theme import Theme
 from kivy.factory import Factory
 from util.helpers import appmenu_open, get_app
@@ -82,7 +81,7 @@ class HomeScreen(PiHomeScreen):
     _ha_idx       = -1     # index into _ha_favorites of the displayed card (-1 = none shown)
 
     # ── Now Playing state ─────────────────────────────────────────────────────
-    _now_playing = None          # NowPlayingWidget instance, or None
+    _now_playing = None          # True while the strip shows the media chip
     _now_playing_art_hash = None # track cover art changes
 
 
@@ -222,7 +221,7 @@ class HomeScreen(PiHomeScreen):
         """Only on bare wallpaper, once the splash is over and nothing else is up."""
         if self.editing or self.date_time_opacity < 0.9:
             return False
-        if self._ha_card is not None or self._now_playing is not None:
+        if self._ha_card is not None:
             return False
         if self._weather_panel is not None:
             return False
@@ -550,89 +549,31 @@ class HomeScreen(PiHomeScreen):
 
         Animation(x=target_x, opacity=1, t='out_quad', d=0.28).start(card)
 
-    # ── Now Playing ─────────────────────────────────────────────────────────
+    # ── Now Playing (board N1: a two-slot chip at the start of the strip) ──
 
     def _on_airplay_update(self, airplay):
         """Listener callback from AIRPLAY service (runs on main thread)."""
+        from composites.ContextStrip.contextstrip import cover_texture
+        strip = self.ids.context_strip
         if airplay.is_playing and airplay.title:
-            if self._now_playing is None:
-                self._show_now_playing(airplay)
-            else:
-                self._update_now_playing(airplay)
-        else:
-            if self._now_playing is not None:
-                self._hide_now_playing()
-
-    def _show_now_playing(self, airplay):
-        """Create the Now Playing card and animate it in, shrinking the clock."""
-        card = NowPlayingWidget()
-        card.update_data(airplay)
-        card.set_cover_art(airplay.cover_art_bytes)
-        self._now_playing_art_hash = id(airplay.cover_art_bytes)
-
-        card.pos = (dp(16), dp(16))
-        card.opacity = 0
-        self._now_playing = card
-        self.add_widget(card, index=1)
-
-        # Shrink clock and slide it up
-        clock_anim = Animation(
-            clock_font_size=sp(50), clock_y=dp(110),
-            date_font_size=sp(13), date_y=dp(170),
-            strip_opacity=0,
-            t='out_cubic', d=0.3,
-        )
-        clock_anim.start(self)
-
-        # Fade card in with slight upward slide
-        card.y = dp(6)
-        Animation(y=dp(16), opacity=1, t='out_cubic', d=0.3).start(card)
-
-    def _update_now_playing(self, airplay):
-        """Update the existing Now Playing card with new metadata."""
-        if self._now_playing is None:
-            return
-        self._now_playing.update_data(airplay)
-        # Only rebuild texture if cover art actually changed
-        art_id = id(airplay.cover_art_bytes)
-        if art_id != self._now_playing_art_hash:
-            self._now_playing_art_hash = art_id
-            self._now_playing.set_cover_art(airplay.cover_art_bytes)
-
-    def _hide_now_playing(self):
-        """Fade out the Now Playing card and restore the clock."""
-        card = self._now_playing
-        if card is None:
-            return
-        self._now_playing = None
-        self._now_playing_art_hash = None
-
-        # Restore clock size
-        clock_anim = Animation(
-            clock_font_size=sp(80), clock_y=dp(96),
-            date_font_size=sp(18), date_y=dp(202),
-            strip_opacity=1,
-            t='out_cubic', d=0.3,
-        )
-        clock_anim.start(self)
-
-        # Fade card out
-        fade = Animation(y=dp(6), opacity=0, t='in_cubic', d=0.3)
-
-        def _on_done(anim, widget):
-            if widget.parent:
-                self.remove_widget(widget)
-
-        fade.bind(on_complete=_on_done)
-        fade.start(card)
+            art_id = id(airplay.cover_art_bytes)
+            texture = None
+            if art_id != self._now_playing_art_hash:     # decode only on change
+                self._now_playing_art_hash = art_id
+                texture = cover_texture(airplay.cover_art_bytes)
+                strip.set_media_art(texture)
+            strip.show_media(airplay.title, airplay.artist, texture)
+            self._now_playing = True
+        elif self._now_playing:
+            self._now_playing = None
+            self._now_playing_art_hash = None
+            strip.hide_media()
 
     # ── Config / lifecycle ────────────────────────────────────────────────────
 
     def on_config_update(self, config):
         # weather_widget re-themes via the base-class child cascade in
         # super().on_config_update(); only handle hooks the cascade can't reach.
-        if self._now_playing is not None:
-            self._now_playing.update_theme()
         if self.is_open:
             self._start_wave_visualizer()
         self.weather_on = weather_enabled()

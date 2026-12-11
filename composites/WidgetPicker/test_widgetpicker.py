@@ -6,7 +6,7 @@ Run:  venv/bin/python -m unittest composites.WidgetPicker.test_widgetpicker
 
 import unittest
 
-from composites.ContextStrip.contextstrip import drop_index
+from composites.ContextStrip.contextstrip import drop_index, shown_ids
 from composites.WidgetPicker.widgetpicker import picker_cards
 from util.homewidgets import STATUS_NEEDS_SETUP, STATUS_OK
 
@@ -32,6 +32,16 @@ class TestPickerCards(unittest.TestCase):
         cards = picker_cards(ENTRIES, ["cal", "print"], STATUS, replace="print")
         self.assertEqual([(c["id"], c["state"]) for c in cards],
                          [("cal", "placed"), ("power", "replace"), ("hole", "setup")])
+
+
+class TestShownIds(unittest.TestCase):
+    def test_media_takes_two_slots(self):
+        self.assertEqual(shown_ids(["a", "b", "c", "d"], media=True, editing=False), ["a", "b"])
+        self.assertEqual(shown_ids(["a"], media=True, editing=False), ["a"])
+
+    def test_no_media_or_editing_shows_all(self):
+        self.assertEqual(shown_ids(["a", "b", "c", "d"], media=False, editing=False), ["a", "b", "c", "d"])
+        self.assertEqual(shown_ids(["a", "b", "c", "d"], media=True, editing=True), ["a", "b", "c", "d"])
 
 
 class TestDropIndex(unittest.TestCase):

@@ -23,7 +23,7 @@ from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
 from kivy.properties import (BooleanProperty, ColorProperty, NumericProperty,
-                             StringProperty)
+                             ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
@@ -92,6 +92,44 @@ class HomeChip(ButtonBehavior, BoxLayout):
         return self.editing and x >= self.right - _REMOVE_HIT and y >= self.top - _REMOVE_HIT + dp(4)
 
 
+MEDIA_SLOTS = 2          # the Now Playing chip is two slots wide
+
+
+def shown_ids(placed, media, editing):
+    """Placed widget ids that get a chip. While media plays (outside edit mode)
+    the media chip takes two slots, so only the first ones still fit."""
+    if media and not editing:
+        return list(placed[: max(0, MAX_SLOTS - MEDIA_SLOTS)])
+    return list(placed)
+
+
+def cover_texture(raw_bytes):
+    """Decode AirPlay cover art bytes to a Kivy texture (None on failure)."""
+    if not raw_bytes:
+        return None
+    from io import BytesIO
+    from kivy.core.image import Image as CoreImage
+    buf = BytesIO(raw_bytes)
+    try:
+        return CoreImage(buf, ext="jpg").texture
+    except Exception as e:
+        PIHOME_LOGGER.error(f"ContextStrip: cover art decode failed: {e}")
+        return None
+    finally:
+        buf.close()
+
+
+class MediaChip(ButtonBehavior, BoxLayout):
+    """Now Playing (board N1): cover art, source, title and artist."""
+
+    source_text = StringProperty("AIRPLAY")
+    title = StringProperty("")
+    artist = StringProperty("")
+    art_texture = ObjectProperty(None, allownone=True)
+    fill_color = ColorProperty([0.08, 0.09, 0.10, 0.62])
+    accent_color = ColorProperty(_accent())
+
+
 class AddSlot(ButtonBehavior, FloatLayout):
     """A dashed empty slot shown in edit mode; opens the widget picker."""
 
@@ -119,6 +157,10 @@ class ContextStrip(Widget):
             slot.bind(on_release=lambda s: self._request_add(s.index))
             self._adds.append(slot)
         self._placed = []
+        self._shown = []           # placed ids that currently have a chip
+        self._media = False        # Now Playing chip showing
+        self._media_chip = MediaChip()
+        self._media_chip.bind(on_release=self._on_media_release)
         self._order = []           # widgets left to right (chips, then Add slots)
         self._mode = None          # set while edit mode shows a specific tab
         self._visible = False
@@ -158,7 +200,12 @@ class ContextStrip(Widget):
         edit mode every slot is a quarter, so positions don't jump while editing.
         """
         slot = self._slot_width()
-        if self.editing:
+        media = self._media and not self.editing
+        self._media_chip.size_hint = (None, None)
+        self._media_chip.width = slot * MEDIA_SLOTS + self.spacing * (MEDIA_SLOTS - 1)
+        self._media_chip.height = self.height
+        self._media_chip.y = self.y
+        if self.editing or media:
             width = slot
         else:
             count = max(1, len(self._placed))
@@ -190,11 +237,12 @@ class ContextStrip(Widget):
         except Exception as e:
             PIHOME_LOGGER.error(f"ContextStrip: layout read failed: {e}")
             ids, slots = [], MAX_SLOTS
-        if force or ids != self._placed:
+        shown = shown_ids(ids, self._media, self.editing)
+        if force or ids != self._placed or shown != self._shown:
             self._drag = None
             self.clear_widgets()
-            order = []
-            for chip, wid in zip(self._chips, ids):
+            order = [self._media_chip] if (self._media and not self.editing) else []
+            for chip, wid in zip(self._chips, shown):
                 chip.widget_id = wid
                 chip.editing = self.editing
                 chip.lifted = (wid == self._lifted)
@@ -207,16 +255,17 @@ class ContextStrip(Widget):
                 self.add_widget(w)
             self._order = order
             self._placed = ids
+            self._shown = shown
             self._resize()
             self._place()
             self._apply_selection()
             if self._visible:
-                HOME_WIDGETS.set_visible(ids)
-        for wid in self._placed:
+                HOME_WIDGETS.set_visible(shown)
+        for wid in self._shown:
             self._draw(wid)
 
     def _chip_for(self, widget_id):
-        for chip in self._chips[: len(self._placed)]:
+        for chip in self._chips[: len(self._shown)]:
             if chip.widget_id == widget_id:
                 return chip
         return None
@@ -241,7 +290,7 @@ class ContextStrip(Widget):
             self._layout_trigger()
             return
         for wid in ids:
-            if wid in self._placed:
+            if wid in self._shown:
                 self._draw(wid)
         # With no saved layout the default fill depends on status (a widget that
         # finishes setup should appear), so re-derive it.
@@ -253,7 +302,7 @@ class ContextStrip(Widget):
     def on_home_visible(self):
         self._visible = True
         self.refresh_layout()
-        HOME_WIDGETS.set_visible(self._placed)
+        HOME_WIDGETS.set_visible(self._shown)
         if self._tick is None:
             self._tick = Clock.schedule_interval(self._on_tick, _TICK_SECONDS)
 
@@ -462,6 +511,35 @@ class ContextStrip(Widget):
 
     # ── Taps ──
 
+    # ── Now Playing (driven by Home from the AirPlay service) ──
+
+    def show_media(self, title, artist, texture=None, source="AIRPLAY"):
+        mc = self._media_chip
+        mc.title, mc.artist, mc.source_text = title or "Unknown title", artist or "", source
+        if texture is not None or not self._media:
+            mc.art_texture = texture
+        if not self._media:
+            self._media = True
+            self.refresh_layout(force=True)
+
+    def set_media_art(self, texture):
+        self._media_chip.art_texture = texture
+
+    def hide_media(self):
+        if self._media:
+            self._media = False
+            self._media_chip.art_texture = None
+            self.refresh_layout(force=True)
+
+    def _on_media_release(self, *_):
+        if self.editing:
+            return
+        try:
+            from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
+            PIHOME_SCREEN_MANAGER.goto("_speakers")
+        except Exception as e:
+            PIHOME_LOGGER.error(f"ContextStrip: media tap failed: {e}")
+
     def _on_chip_release(self, chip):
         if self.editing:
             return
@@ -492,7 +570,7 @@ class ContextStrip(Widget):
     def on_config_update(self, config):
         self._tones = _tone_colors()
         accent = _accent()
-        for w in self._chips + self._adds:
+        for w in self._chips + self._adds + [self._media_chip]:
             w.accent_color = accent
-        for wid in self._placed:
+        for wid in self._shown:
             self._draw(wid)
