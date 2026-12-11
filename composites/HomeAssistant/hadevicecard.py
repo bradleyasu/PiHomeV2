@@ -53,6 +53,13 @@ def save_ha_favorites(favs: set):
             json.dump(sorted(favs), f)
     except Exception as e:
         PIHOME_LOGGER.error(f"Could not save HA favorites: {e}")
+        return
+    # Keep the Home strip's per-favourite chips in step with the stars.
+    try:
+        from composites.HomeAssistant.favwidgets import sync
+        Clock.schedule_once(lambda _dt, f=set(favs): sync(f), 0)
+    except Exception as e:
+        PIHOME_LOGGER.error(f"Could not sync HA favourite widgets: {e}")
 
 
 # ── Domain → MaterialIcons glyph (codepoints verified against the bundled

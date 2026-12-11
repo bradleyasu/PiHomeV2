@@ -38,15 +38,15 @@ _FAMILY = {
 }
 
 # MaterialIcons codepoints (all verified present in the bundled font)
-GLYPH_SUN = ""        # wb_sunny
-GLYPH_MOON = ""       # bedtime
-GLYPH_PARTLY = ""     # wb_cloudy
-GLYPH_CLOUD = ""      # cloud
-GLYPH_FOG = ""        # foggy
-GLYPH_RAIN = ""       # water_drop
-GLYPH_SNOW = ""       # ac_unit
-GLYPH_STORM = ""      # thunderstorm
-GLYPH_ALERT = ""      # warning
+GLYPH_SUN = "\ue430"        # wb_sunny
+GLYPH_MOON = "\uef44"       # bedtime
+GLYPH_PARTLY = "\ue42d"     # wb_cloudy
+GLYPH_CLOUD = "\ue2bd"      # cloud
+GLYPH_FOG = "\ue818"        # foggy
+GLYPH_RAIN = "\ue798"       # water_drop
+GLYPH_SNOW = "\ueb3b"       # ac_unit
+GLYPH_STORM = "\uebdb"      # thunderstorm
+GLYPH_ALERT = "\ue002"      # warning
 
 TONE_DEFAULT = "default"
 TONE_CHANGE = "change"      # something is coming: accent note

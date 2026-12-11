@@ -286,7 +286,7 @@ class ContextStrip(Widget):
     # ── Registry events (main thread) ──
 
     def _on_registry(self, kind, ids):
-        if kind == "registered":
+        if kind in ("registered", "unregistered"):
             self._layout_trigger()
             return
         for wid in ids:

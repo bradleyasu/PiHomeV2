@@ -133,9 +133,10 @@ def _kivy_scheduler(fn):
 class HomeWidgetRegistry:
     """Registered widgets, their last-drawn content, and who is visible.
 
-    Listeners are called on the main thread as ``listener(kind, ids)`` where
-    *kind* is ``"registered"`` (new widgets exist) or ``"updated"`` (these widgets'
-    content or status changed).
+    Listeners are called as ``listener(kind, ids)`` where *kind* is
+    ``"registered"`` (new widgets exist), ``"unregistered"`` (these are gone) or
+    ``"updated"`` (these widgets' content or status changed). Call register and
+    unregister on the main thread; updates are always delivered there.
     """
 
     def __init__(self, scheduler=None):
@@ -171,6 +172,7 @@ class HomeWidgetRegistry:
             self._safe_call(entry, "on_hidden")
         self._last.pop(widget_id, None)
         entry.provider._registry = None
+        self._notify("unregistered", [widget_id])
 
     def get(self, widget_id):
         return self._entries.get(widget_id)

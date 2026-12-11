@@ -1,7 +1,5 @@
 import subprocess
 
-from composites.HomeAssistant.hadevicecard import make_ha_card, load_ha_favorites  # noqa — also loads hadevicecard.kv
-from services.homeassistant.homeassistant import HOME_ASSISTANT
 import requests
 import time
 from kivy.app import App
@@ -27,6 +25,7 @@ from services.weather.weather import WEATHER
 from theme.theme import Theme
 from kivy.factory import Factory
 from util.helpers import appmenu_open, get_app
+from util.phlog import PIHOME_LOGGER
 from kivy.clock import Clock
 from kivy.animation import Animation
 from util.const import (
@@ -76,9 +75,7 @@ class HomeScreen(PiHomeScreen):
     is_first_run = True
 
     # ── HA favorites panel state ──────────────────────────────────────────────
-    _ha_card      = None   # currently displayed HADeviceCard widget, or None
-    _ha_favorites = []     # ordered list of favorited entity_ids
-    _ha_idx       = -1     # index into _ha_favorites of the displayed card (-1 = none shown)
+    _quick        = None   # QuickControls sheet while open
 
     # ── Now Playing state ─────────────────────────────────────────────────────
     _now_playing = None          # True while the strip shows the media chip
@@ -146,6 +143,7 @@ class HomeScreen(PiHomeScreen):
         AIRPLAY.unregister_listener(self._on_airplay_update)
         self.exit_edit_mode()
         self.close_weather_panel(animate=False)
+        self.close_quick_controls(animate=False)
         self.ids.context_strip.on_home_hidden()
         self.ids.weather_widget.stop()
         return super().on_pre_leave(*args)
@@ -164,7 +162,7 @@ class HomeScreen(PiHomeScreen):
             except Exception:
                 pass
             return
-        if self._weather_panel is None:
+        if self._weather_panel is None and self._quick is None:
             self._weather_panel = WeatherPanel(on_close=lambda: self.close_weather_panel(animate=False))
             self.ids.home_root.add_widget(self._weather_panel)
 
@@ -221,7 +219,7 @@ class HomeScreen(PiHomeScreen):
         """Only on bare wallpaper, once the splash is over and nothing else is up."""
         if self.editing or self.date_time_opacity < 0.9:
             return False
-        if self._ha_card is not None:
+        if self._quick is not None:
             return False
         if self._weather_panel is not None:
             return False
@@ -389,165 +387,37 @@ class HomeScreen(PiHomeScreen):
         if self.editing:
             return
         if gesture == GESTURE_SWIPE_DOWN_FROM_TOP:
-            self._handle_swipe_down()
+            self.open_quick_controls()
         elif gesture == GESTURE_SWIPE_UP:
-            self._handle_swipe_up()
-        elif gesture == GESTURE_SWIPE_LEFT_TO_RIGHT:
-            self._ha_step(-1)   # swipe right → previous favorite
-        elif gesture == GESTURE_SWIPE_RIGHT_TO_LEFT:
-            self._ha_step(+1)   # swipe left  → next favorite
+            self.close_quick_controls()
 
-    def _handle_swipe_down(self):
-        """Swipe down: show the first HA favorite (or nothing if none)."""
-        if self._ha_card is not None:
-            return  # card already visible — ignore
-        favs = sorted(load_ha_favorites())
-        if not favs:
+    # ── Home Assistant quick controls (board H1: sheet from the top) ─────────
+
+    def open_quick_controls(self):
+        if self._quick is not None or self._weather_panel is not None:
             return
-        self._ha_favorites = favs
-        self._show_ha_card(0)
+        from composites.HomeAssistant.quickcontrols import QuickControls
+        self._quick = QuickControls(on_close=self._quick_closed, on_edit=self._edit_ha_favorites)
+        self.ids.home_root.add_widget(self._quick)
 
-    def _handle_swipe_up(self):
-        """Swipe up: dismiss the current HA card."""
-        if self._ha_card is not None:
-            self._dismiss_ha_card_animated()
-
-    def _ha_step(self, delta):
-        """Cycle through favorites by *delta* (+1 = next, -1 = previous)."""
-        favs = sorted(load_ha_favorites())
-        if not favs:
+    def close_quick_controls(self, animate=True):
+        if self._quick is None:
             return
-        self._ha_favorites = favs
-        if self._ha_card is None:
-            return  # card not visible — only swipe-down should show it
+        if animate:
+            self._quick.close()            # calls _quick_closed when done
         else:
-            new_idx = (self._ha_idx + delta) % len(favs)
-            # Slide current card out in the swipe direction, new card in from the opposite edge
-            self._slide_ha_card_out(delta, then=lambda: self._slide_ha_card_in(new_idx, delta))
+            self._quick_closed()
 
-    # ── HA card animation ─────────────────────────────────────────────────────
+    def _quick_closed(self):
+        q, self._quick = self._quick, None
+        if q is not None and q.parent is not None:
+            q.parent.remove_widget(q)
 
-    def _show_ha_card(self, idx):
-        """Create the HA device card for favorites[idx] and slide it down into view."""
-        if not self._ha_favorites or idx < 0 or idx >= len(self._ha_favorites):
-            return
-
-        eid = self._ha_favorites[idx]
-        state_dict = HOME_ASSISTANT.current_states.get(eid)
-        if state_dict is None:
-            return
-
-        card = make_ha_card(eid, state_dict)
-        if card is None:
-            return
-
-        card.size_hint = (None, None)
-        card.width  = min(dp(360), self.width - dp(32))
-        card.height = dp(150)
-
-        target_x = (self.width  - card.width)  / 2.0
-        target_y = self.height * 0.72 - card.height / 2.0
-
-        card.opacity = 0
-        card.pos = (target_x, target_y + dp(60))
-
-        self._ha_card = card
-        self._ha_idx  = idx
-        self.add_widget(card, index=1)
-
-        Animation(y=target_y, opacity=1, t='out_quad', d=0.35).start(card)
-
-    def _dismiss_ha_card_animated(self, then=None):
-        """Slide the HA card upward and fade it out, then optionally call *then*."""
-        card = self._ha_card
-        if card is None:
-            if then:
-                then()
-            return
-
-        self._ha_card = None  # detach immediately so rotary reverts
-        self._ha_idx  = -1
-        card.pos_hint = {}
-        card.pos = card.pos  # lock absolute position
-
-        anim = Animation(y=card.y + dp(80), opacity=0, t='out_quad', d=0.35)
-
-        def _on_complete(anim, widget):
-            if widget.parent:
-                self.remove_widget(widget)
-            if then:
-                then()
-
-        anim.bind(on_complete=_on_complete)
-        anim.start(card)
-
-    def _slide_ha_card_out(self, direction, then=None):
-        """Slide the current HA card out horizontally.
-        direction=+1 (next): exits to the left.
-        direction=-1 (prev): exits to the right.
-        """
-        card = self._ha_card
-        if card is None:
-            if then:
-                then()
-            return
-
-        self._ha_card = None
-        self._ha_idx  = -1
-        card.pos_hint = {}
-        card.pos = card.pos  # lock absolute position
-
-        exit_x = (card.x - card.width - dp(32)
-                  if direction > 0
-                  else card.x + card.width + dp(32))
-        anim = Animation(x=exit_x, opacity=0, t='out_quad', d=0.28)
-
-        def _on_complete(anim, widget):
-            if widget.parent:
-                self.remove_widget(widget)
-            if then:
-                then()
-
-        anim.bind(on_complete=_on_complete)
-        anim.start(card)
-
-    def _slide_ha_card_in(self, idx, from_direction):
-        """Create the HA card for favorites[idx] and slide it in horizontally.
-        from_direction=+1 (next): enters from the right.
-        from_direction=-1 (prev): enters from the left.
-        """
-        if not self._ha_favorites or idx < 0 or idx >= len(self._ha_favorites):
-            return
-
-        eid = self._ha_favorites[idx]
-        state_dict = HOME_ASSISTANT.current_states.get(eid)
-        if state_dict is None:
-            return
-
-        card = make_ha_card(eid, state_dict)
-        if card is None:
-            return
-
-        card.size_hint = (None, None)
-        card.width  = min(dp(360), self.width - dp(32))
-        card.height = dp(150)
-
-        target_x = (self.width - card.width) / 2.0
-        target_y  = self.height * 0.72 - card.height / 2.0
-
-        # Start off-screen on the opposite edge to the swipe direction
-        start_x = (target_x + card.width + dp(32)
-                   if from_direction > 0
-                   else target_x - card.width - dp(32))
-
-        card.opacity = 0
-        card.pos = (start_x, target_y)
-
-        self._ha_card = card
-        self._ha_idx  = idx
-        self.add_widget(card, index=1)
-
-        Animation(x=target_x, opacity=1, t='out_quad', d=0.28).start(card)
+    def _edit_ha_favorites(self):
+        try:
+            self.manager.current = "_home_assistant_screen"
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Home: cannot open Home Assistant screen: {e}")
 
     # ── Now Playing (board N1: a two-slot chip at the start of the strip) ──
 
@@ -594,8 +464,8 @@ class HomeScreen(PiHomeScreen):
             else:
                 self.ids.context_strip.knob_press()
             return
-        if self._ha_card is not None:
-            self._ha_card.do_toggle()
+        if self._quick is not None:
+            self._quick.knob_press()
             return
         WALLPAPER_SERVICE.shuffle()
 
@@ -608,8 +478,8 @@ class HomeScreen(PiHomeScreen):
         if self.editing:
             self._edit_knob_turn(direction)
             return
-        if self._ha_card is not None:
-            self._ha_card.adjust_brightness(direction * 5.0)
+        if self._quick is not None:
+            self._quick.knob_turn(direction)
             return
         if direction == 1:
             WALLPAPER_SERVICE.next()

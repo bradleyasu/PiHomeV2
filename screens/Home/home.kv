@@ -42,7 +42,7 @@
         # that keeps them legible on bright wallpapers.
         Label:
             id: home_date
-            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.9
+            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.95
             text: root.date
             font_size: root.date_font_size
             font_name: 'NunitoSemiBold'
@@ -50,9 +50,25 @@
             size: self.texture_size
             pos: dp(24), root.date_y + root.date_time_y_offset
             opacity: root.date_time_opacity * (1 - 0.55 * root.edit_t)
+            # The date is thin and small, so a lone drop shadow vanishes on bright
+            # wallpaper: ring it with a faint halo, then a firmer drop below.
             canvas.before:
                 Color:
-                    rgba: 0, 0, 0, 0.30 * root.shadow_alpha
+                    rgba: 0, 0, 0, 0.18 * root.shadow_alpha
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x - dp(1), self.y
+                    size: self.texture_size
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x + dp(1), self.y
+                    size: self.texture_size
+                Rectangle:
+                    texture: self.texture
+                    pos: self.x, self.y + dp(1)
+                    size: self.texture_size
+                Color:
+                    rgba: 0, 0, 0, 0.45 * root.shadow_alpha
                 Rectangle:
                     texture: self.texture
                     pos: self.x + dp(1), self.y - dp(1.5)
