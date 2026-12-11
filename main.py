@@ -373,6 +373,11 @@ class PiHome(App):
         from util.screen_services import load_screen_services
         load_screen_services()
 
+        # Register the Home-screen widgets screens declare in their manifests
+        # ("widgets"). After services, so providers share their started singletons.
+        from util.homewidgets import load_home_widgets
+        load_home_widgets()
+
     def _init_mqtt(self):
         h = CONFIG.get('mqtt', 'host', "")
         u = CONFIG.get('mqtt', 'user_id', "")

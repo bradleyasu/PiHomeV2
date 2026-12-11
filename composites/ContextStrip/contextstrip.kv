@@ -1,0 +1,59 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<ContextStrip>:
+    orientation: "horizontal"
+    spacing: dp(8)
+
+<HomeChip>:
+    orientation: "vertical"
+    size_hint_x: None
+    padding: dp(12), dp(9), dp(12), dp(11)
+    spacing: dp(1)
+    canvas.before:
+        Color:
+            rgba: self.fill_color[0], self.fill_color[1], self.fill_color[2], (self.fill_color[3] + 0.2 if self.state == "down" else self.fill_color[3])
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.border_color
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+            width: 1
+    canvas.after:
+        # Progress bar along the bottom edge (progress template only)
+        Color:
+            rgba: self.key_color[0], self.key_color[1], self.key_color[2], (0.9 if self.progress >= 0 else 0)
+        RoundedRectangle:
+            pos: self.x + dp(12), self.y + dp(5)
+            size: max(0, (self.width - dp(24)) * max(self.progress, 0)), dp(3)
+            radius: [dp(1.5)]
+
+    Label:
+        text: root.key_text
+        font_name: "Nunito"
+        font_size: sp(11)
+        bold: True
+        color: root.key_color
+        size_hint_y: None
+        height: dp(16)
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+        shorten: True
+        shorten_from: "right"
+
+    Label:
+        text: root.value_text
+        font_name: "Nunito"
+        font_size: sp(15)
+        bold: True
+        color: root.text_color
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+        shorten: True
+        shorten_from: "right"

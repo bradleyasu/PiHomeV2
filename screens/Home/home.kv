@@ -66,6 +66,14 @@
             height: dp(60)
             pos: root.pos
 
+        # ── Context strip — widget chips along the bottom edge ──────────────
+        ContextStrip:
+            id: context_strip
+            size_hint: None, None
+            size: root.width - dp(32), dp(64)
+            pos: root.x + dp(16), root.y + dp(16)
+            opacity: root.date_time_opacity * root.strip_opacity
+
         # ── Weather pill — top-right, hidden until splash finishes ────────────
         WeatherWidget:
             id: weather_widget

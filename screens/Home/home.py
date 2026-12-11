@@ -16,6 +16,7 @@ from components.Button.circlebutton import CircleButton
 from components.SmartLight.smartlight import SmartLight
 from composites.Weather.weatherwidget import WeatherWidget
 from composites.WaveVisualizer.wavevisualizer import WaveVisualizer
+from composites.ContextStrip.contextstrip import ContextStrip  # noqa: F401 - registers the KV class
 from interface.pihomescreen import PiHomeScreen
 from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
 from listeners.ConfigurationUpdateListener import ConfigurationUpdateListener
@@ -57,9 +58,12 @@ class HomeScreen(PiHomeScreen):
 
     # ── Clock sizing (animated for Now Playing) ────────────────────────────────
     clock_font_size = NumericProperty(sp(80))
-    clock_y = NumericProperty(dp(16))
+    clock_y = NumericProperty(dp(96))
     date_font_size = NumericProperty(sp(18))
-    date_y = NumericProperty(dp(122))
+    date_y = NumericProperty(dp(202))
+
+    # Context strip visibility multiplier (fades out while Now Playing covers it)
+    strip_opacity = NumericProperty(1)
 
     is_first_run = True
 
@@ -110,6 +114,7 @@ class HomeScreen(PiHomeScreen):
             self._run_event = Clock.schedule_interval(lambda _: self.run(), 1)
         self._start_wave_visualizer()
         AIRPLAY.register_listener(self._on_airplay_update)
+        self.ids.context_strip.on_home_visible()
         return super().on_enter(*args)
 
     def _logo_intro(self):
@@ -130,6 +135,7 @@ class HomeScreen(PiHomeScreen):
             self._run_event = None
         self._stop_wave_visualizer()
         AIRPLAY.unregister_listener(self._on_airplay_update)
+        self.ids.context_strip.on_home_hidden()
         return super().on_pre_leave(*args)
 
     def _start_wave_visualizer(self):
@@ -401,6 +407,7 @@ class HomeScreen(PiHomeScreen):
         clock_anim = Animation(
             clock_font_size=sp(50), clock_y=dp(110),
             date_font_size=sp(13), date_y=dp(170),
+            strip_opacity=0,
             t='out_cubic', d=0.3,
         )
         clock_anim.start(self)
@@ -430,8 +437,9 @@ class HomeScreen(PiHomeScreen):
 
         # Restore clock size
         clock_anim = Animation(
-            clock_font_size=sp(80), clock_y=dp(16),
-            date_font_size=sp(18), date_y=dp(122),
+            clock_font_size=sp(80), clock_y=dp(96),
+            date_font_size=sp(18), date_y=dp(202),
+            strip_opacity=1,
             t='out_cubic', d=0.3,
         )
         clock_anim.start(self)

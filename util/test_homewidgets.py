@@ -1,0 +1,276 @@
+"""Headless unit tests for util.homewidgets (registry, templates, discovery).
+
+No Kivy: the registry gets an immediate scheduler instead of Kivy's Clock.
+
+Run:  venv/bin/python -m unittest util.test_homewidgets
+"""
+
+import json
+import os
+import shutil
+import sys
+import tempfile
+import threading
+import unittest
+
+from util.homewidgets import (
+    HomeWidgetProvider, HomeWidgetRegistry, WidgetEntry,
+    STATUS_NEEDS_SETUP, STATUS_OFFLINE, STATUS_OK,
+    ascii_text, chip_content, load_home_widgets, validate_declaration,
+)
+
+
+class FakeProvider(HomeWidgetProvider):
+    def __init__(self, payload=None, status=STATUS_OK):
+        self.payload = payload if payload is not None else {"key": "x", "value": "1"}
+        self._status = status
+        self.calls = []
+
+    def snapshot(self):
+        return self.payload
+
+    def status(self):
+        return self._status
+
+    def on_visible(self):
+        self.calls.append("visible")
+
+    def on_hidden(self):
+        self.calls.append("hidden")
+
+
+class Broken(HomeWidgetProvider):
+    def snapshot(self):
+        raise RuntimeError("boom")
+
+
+def entry(wid, provider=None, priority=100, template="stat"):
+    return WidgetEntry(id=wid, label=wid.title(), template=template,
+                       provider=provider or FakeProvider(), priority=priority)
+
+
+class RegistryTestCase(unittest.TestCase):
+    def setUp(self):
+        self.scheduled = []
+        # Deferred scheduler: lets a test count how many flushes were queued.
+        self.reg = HomeWidgetRegistry(scheduler=self.scheduled.append)
+        self.events = []
+        self.reg.add_listener(lambda kind, ids: self.events.append((kind, ids)))
+
+    def run_scheduled(self):
+        jobs, self.scheduled[:] = list(self.scheduled), []
+        for job in jobs:
+            job()
+
+
+class TestRegistration(RegistryTestCase):
+    def test_register_notifies_and_lists_by_priority(self):
+        self.reg.register(entry("b", priority=20))
+        self.reg.register(entry("a", priority=20))
+        self.reg.register(entry("c", priority=5))
+        self.assertEqual([e.id for e in self.reg.list()], ["c", "a", "b"])
+        self.assertEqual(self.events[0], ("registered", ["b"]))
+
+    def test_duplicate_id_rejected(self):
+        self.assertTrue(self.reg.register(entry("a")))
+        self.assertFalse(self.reg.register(entry("a")))
+        self.assertEqual(len(self.reg.list()), 1)
+
+    def test_provider_gets_its_id(self):
+        p = FakeProvider()
+        self.reg.register(entry("cal.next", p))
+        self.assertEqual(p.widget_id, "cal.next")
+
+
+class TestReading(RegistryTestCase):
+    def test_broken_snapshot_is_offline(self):
+        self.reg.register(entry("bad", Broken()))
+        self.assertEqual(self.reg.read("bad"), (STATUS_OFFLINE, None))
+
+    def test_non_ok_status_has_no_payload(self):
+        self.reg.register(entry("s", FakeProvider(status=STATUS_NEEDS_SETUP)))
+        self.assertEqual(self.reg.read("s"), (STATUS_NEEDS_SETUP, None))
+
+    def test_unknown_status_is_offline(self):
+        self.reg.register(entry("s", FakeProvider(status="weird")))
+        self.assertEqual(self.reg.status_of("s"), STATUS_OFFLINE)
+
+    def test_non_dict_snapshot_is_offline(self):
+        self.reg.register(entry("s", FakeProvider(payload=["nope"])))
+        self.assertEqual(self.reg.read("s")[0], STATUS_OFFLINE)
+
+
+class TestPublish(RegistryTestCase):
+    def test_burst_coalesces_into_one_flush(self):
+        p = FakeProvider()
+        self.reg.register(entry("a", p))
+        for _ in range(5):
+            p.publish()
+        self.assertEqual(len(self.scheduled), 1)
+        self.run_scheduled()
+        self.assertEqual(self.events[-1], ("updated", ["a"]))
+
+    def test_unchanged_snapshot_is_silent(self):
+        p = FakeProvider()
+        self.reg.register(entry("a", p))
+        p.publish(); self.run_scheduled()
+        count = len(self.events)
+        p.publish(); self.run_scheduled()
+        self.assertEqual(len(self.events), count)
+        p.payload = {"key": "x", "value": "2"}
+        p.publish(); self.run_scheduled()
+        self.assertEqual(self.events[-1], ("updated", ["a"]))
+
+    def test_remember_suppresses_first_identical_flush(self):
+        p = FakeProvider()
+        self.reg.register(entry("a", p))
+        self.reg.remember("a", self.reg.read("a"))
+        p.publish(); self.run_scheduled()
+        self.assertNotIn(("updated", ["a"]), self.events)
+
+    def test_publish_from_threads(self):
+        p = FakeProvider()
+        self.reg.register(entry("a", p))
+        threads = [threading.Thread(target=p.publish) for _ in range(20)]
+        for t in threads: t.start()
+        for t in threads: t.join()
+        self.assertEqual(len(self.scheduled), 1)
+
+    def test_unregistered_provider_publish_is_noop(self):
+        FakeProvider().publish()  # no registry: must not raise
+
+
+class TestVisibility(RegistryTestCase):
+    def test_visible_and_hidden_calls(self):
+        a, b = FakeProvider(), FakeProvider()
+        self.reg.register(entry("a", a))
+        self.reg.register(entry("b", b))
+        self.reg.set_visible(["a", "b", "ghost"])
+        self.assertEqual(self.reg.visible, {"a", "b"})
+        self.reg.set_visible(["b"])
+        self.assertEqual(a.calls, ["visible", "hidden"])
+        self.assertEqual(b.calls, ["visible"])
+        self.reg.set_visible([])
+        self.assertEqual(b.calls, ["visible", "hidden"])
+
+    def test_refresh_visible_marks_only_visible(self):
+        self.reg.register(entry("a"))
+        self.reg.register(entry("b"))
+        self.reg.set_visible(["a"])
+        self.reg.refresh_visible()
+        self.assertEqual(self.reg._dirty, {"a"})
+
+
+class TestChipContent(unittest.TestCase):
+    def test_stat(self):
+        c = chip_content("stat", STATUS_OK, {"key": "power", "value": "1.2", "unit": "kW"})
+        self.assertEqual((c["key"], c["value"], c["progress"]), ("POWER", "1.2 kW", None))
+
+    def test_progress_clamps_and_captions(self):
+        c = chip_content("progress", STATUS_OK, {"key": "printer", "percent": 150, "caption": "38 min left"})
+        self.assertEqual(c["progress"], 1.0)
+        self.assertEqual(c["value"], "38 min left")
+        c = chip_content("progress", STATUS_OK, {"key": "p", "percent": "42"})
+        self.assertEqual(c["value"], "42%")
+
+    def test_list_uses_first_row(self):
+        c = chip_content("list", STATUS_OK, {"key": "bus", "rows": [{"label": "71C", "value": "4 min"}, "x"]})
+        self.assertEqual(c["value"], "71C - 4 min")
+        c = chip_content("list", STATUS_OK, {"key": "next", "rows": [], "empty": "Nothing scheduled"})
+        self.assertEqual(c["value"], "Nothing scheduled")
+
+    def test_setup_and_offline_use_label(self):
+        c = chip_content("stat", STATUS_NEEDS_SETUP, None, label="Power now")
+        self.assertEqual((c["key"], c["value"], c["tone"]), ("POWER NOW", "Set up in Settings", "warn"))
+        self.assertEqual(chip_content("stat", STATUS_OFFLINE, None, label="x")["value"], "Offline")
+
+    def test_bad_tone_falls_back(self):
+        self.assertEqual(chip_content("stat", STATUS_OK, {"value": 1, "tone": "neon"})["tone"], "accent")
+
+    def test_ascii_text(self):
+        self.assertEqual(ascii_text("34° · Snow… ☃"), "34 - Snow...")
+
+
+class TestValidation(unittest.TestCase):
+    def good(self, **kw):
+        d = {"id": "a.b", "label": "A", "template": "stat", "provider": "widgets.a"}
+        d.update(kw)
+        return d
+
+    def test_good(self):
+        self.assertIsNone(validate_declaration(self.good()))
+        self.assertIsNone(validate_declaration(self.good(tap={"event": {"type": "toast"}})))
+
+    def test_bad(self):
+        self.assertIn("provider", validate_declaration(self.good(provider="")))
+        self.assertIn("not available", validate_declaration(self.good(template="custom")))
+        self.assertIn("unknown", validate_declaration(self.good(template="pie")))
+        self.assertIn("tap", validate_declaration(self.good(tap="screen")))
+        self.assertIsNotNone(validate_declaration("nope"))
+
+
+class TestDiscovery(unittest.TestCase):
+    """Builds a throwaway screens/ package on sys.path and loads it."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp()
+        self.pkg = f"hwtest_{os.getpid()}"
+        sys.path.insert(0, self.root)
+        self.reg = HomeWidgetRegistry(scheduler=lambda fn: fn())
+
+    def tearDown(self):
+        sys.path.remove(self.root)
+        for name in list(sys.modules):
+            if name == "screens" or name.startswith("screens."):
+                if getattr(sys.modules[name], "__file__", "") and sys.modules[name].__file__.startswith(self.root):
+                    del sys.modules[name]
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def make_screen(self, name, manifest, provider_src=None):
+        d = os.path.join(self.root, "screens", name)
+        os.makedirs(os.path.join(d, "widgets"), exist_ok=True)
+        with open(os.path.join(d, "manifest.json"), "w") as f:
+            json.dump(manifest, f)
+        if provider_src is not None:
+            with open(os.path.join(d, "widgets", "w.py"), "w") as f:
+                f.write(provider_src)
+
+    def load(self):
+        # Make sure our temp tree, not the real project, answers "screens.*".
+        for name in list(sys.modules):
+            if name == "screens" or name.startswith("screens."):
+                del sys.modules[name]
+        return load_home_widgets(os.path.join(self.root, "screens", "*", "manifest.json"), self.reg)
+
+    SRC = ("from util.homewidgets import HomeWidgetProvider\n"
+           "class W(HomeWidgetProvider):\n"
+           "    def snapshot(self):\n"
+           "        return {'key': 'k', 'value': 'v'}\n")
+
+    def test_loads_enabled_and_skips_disabled(self):
+        decl = {"id": "one.w", "label": "W", "template": "stat", "provider": "widgets.w"}
+        self.make_screen("One", {"id": "_one", "widgets": [decl]}, self.SRC)
+        decl2 = dict(decl, id="two.w")
+        self.make_screen("Two", {"id": "_two", "disabled": True, "widgets": [decl2]}, self.SRC)
+        ids = self.load()
+        self.assertEqual(ids, ["one.w"])
+        e = self.reg.get("one.w")
+        self.assertEqual(e.tap, {"screen": "_one"})
+        self.assertEqual(self.reg.read("one.w"), (STATUS_OK, {"key": "k", "value": "v"}))
+
+    def test_bad_provider_does_not_stop_others(self):
+        good = {"id": "a.w", "label": "W", "template": "stat", "provider": "widgets.w"}
+        bad = {"id": "a.missing", "label": "M", "template": "stat", "provider": "widgets.missing"}
+        self.make_screen("A", {"id": "_a", "widgets": [bad, good]}, self.SRC)
+        self.assertEqual(self.load(), ["a.w"])
+
+    def test_module_level_provider_instance(self):
+        src = self.SRC + "PROVIDER = W()\n"
+        decl = {"id": "p.w", "label": "W", "template": "stat", "provider": "widgets.w", "tap": {"screen": "_x"}}
+        self.make_screen("P", {"id": "_p", "widgets": [decl]}, src)
+        self.assertEqual(self.load(), ["p.w"])
+        self.assertEqual(self.reg.get("p.w").tap, {"screen": "_x"})
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -12,6 +12,16 @@
     "icon": "screens/Calendar/icon.png",
     "dependencies": ["icalendar", "recurring-ical-events"],
     "services": ["calendar_service"],
+    "widgets": [
+        {
+            "id": "calendar.next",
+            "label": "Next event",
+            "description": "Your next calendar event, or the one happening now",
+            "template": "list",
+            "provider": "widgets.next_event",
+            "priority": 10
+        }
+    ],
     "settings": [
         {
             "type": "title",

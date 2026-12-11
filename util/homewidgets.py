@@ -1,0 +1,481 @@
+"""Home screen widgets: the contract between screens and the Home context strip.
+
+A screen declares widgets in its ``manifest.json``::
+
+    "widgets": [
+        {
+            "id": "calendar.next",              # globally unique, prefixed with the screen
+            "label": "Next event",              # shown in the picker / setup chip
+            "description": "Your next calendar event",
+            "template": "list",                 # stat | progress | list
+            "provider": "widgets.next_event",   # module under screens/<Dir>/
+            "priority": 10,                     # default-layout order, lower first
+            "tap": {"screen": "_calendar"}      # optional; defaults to the screen's id
+        }
+    ]
+
+The provider module exposes either a module-level ``PROVIDER`` instance or exactly
+one :class:`HomeWidgetProvider` subclass (instantiated with no arguments). It
+supplies *values only*; the Home screen owns every colour, font and size through
+its templates (see :func:`chip_content`).
+
+At startup :func:`load_home_widgets` (called from ``main.py`` right after
+``load_screen_services()``) scans every non-disabled manifest, imports providers by
+package path (``screens.<Dir>.<provider>``, so they share singletons with the
+screen's own service) and registers them in :data:`HOME_WIDGETS`.
+
+Data flow: a provider calls :meth:`HomeWidgetProvider.publish` from any thread when
+its values change. The registry coalesces bursts into one refresh on the Kivy main
+thread, re-reads ``snapshot()`` and notifies listeners only for widgets whose
+content actually changed.
+
+This module is Kivy-free at module scope (the default scheduler imports Kivy's
+Clock lazily) so it can be unit-tested headlessly: ``util/test_homewidgets.py``.
+"""
+
+import glob
+import importlib
+import inspect
+import json
+import threading
+
+from util.phlog import PIHOME_LOGGER
+
+_MANIFEST_GLOB = "./screens/*/manifest.json"
+
+# Templates the Home strip can draw today. "media" (Now Playing) and "custom"
+# (screen-drawn widgets) are reserved names for later milestones.
+TEMPLATES = ("stat", "progress", "list")
+RESERVED_TEMPLATES = ("media", "custom")
+
+STATUS_OK = "ok"
+STATUS_NEEDS_SETUP = "needs_setup"
+STATUS_OFFLINE = "offline"
+STATUSES = (STATUS_OK, STATUS_NEEDS_SETUP, STATUS_OFFLINE)
+
+TONES = ("default", "accent", "good", "warn", "danger")
+
+
+class HomeWidgetProvider:
+    """Base class for a screen's home widget.
+
+    Override :meth:`snapshot` (and usually :meth:`sample` and :meth:`status`).
+    ``snapshot()`` is called on the main thread and must be cheap: read cached
+    state only, never block on the network or disk-heavy work.
+    """
+
+    # Set by the registry when the provider is registered.
+    widget_id = None
+    _registry = None
+
+    def snapshot(self):
+        """Current values as a template payload dict, or ``None`` to hide."""
+        return None
+
+    def sample(self):
+        """Fixed example values, used for picker previews."""
+        return {}
+
+    def status(self):
+        """One of ``ok``, ``needs_setup`` or ``offline``."""
+        return STATUS_OK
+
+    def on_visible(self):
+        """The widget is placed on Home and Home is showing. Start polling here."""
+
+    def on_hidden(self):
+        """The widget left the screen. Stop polling here."""
+
+    def publish(self):
+        """Tell Home this widget's values changed. Safe from any thread."""
+        reg = self._registry
+        if reg is not None and self.widget_id:
+            reg.mark_dirty(self.widget_id)
+
+
+class WidgetEntry:
+    """One registered widget: its manifest declaration plus its provider."""
+
+    __slots__ = ("id", "label", "description", "template", "priority", "tap",
+                 "screen_dir", "provider")
+
+    def __init__(self, id, label, template, provider, description="", priority=100,
+                 tap=None, screen_dir=""):
+        self.id = id
+        self.label = label
+        self.description = description
+        self.template = template
+        self.priority = priority
+        self.tap = tap
+        self.screen_dir = screen_dir
+        self.provider = provider
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "label": self.label,
+            "description": self.description,
+            "template": self.template,
+            "priority": self.priority,
+            "tap": self.tap,
+            "screen": self.screen_dir,
+        }
+
+
+def _kivy_scheduler(fn):
+    """Run *fn* on the Kivy main thread at the next frame."""
+    from kivy.clock import Clock
+    Clock.schedule_once(lambda _dt: fn(), 0)
+
+
+class HomeWidgetRegistry:
+    """Registered widgets, their last-drawn content, and who is visible.
+
+    Listeners are called on the main thread as ``listener(kind, ids)`` where
+    *kind* is ``"registered"`` (new widgets exist) or ``"updated"`` (these widgets'
+    content or status changed).
+    """
+
+    def __init__(self, scheduler=None):
+        self._entries = {}
+        self._listeners = []
+        self._lock = threading.Lock()
+        self._dirty = set()
+        self._flush_pending = False
+        self._last = {}            # id -> (status, payload) last reported to listeners
+        self._visible = set()
+        self._broken = set()       # ids already logged as raising, to log once
+        self._scheduler = scheduler or _kivy_scheduler
+
+    # ── Registration ──
+
+    def register(self, entry):
+        """Add *entry*. Returns False (and logs) if its id is already taken."""
+        if entry.id in self._entries:
+            PIHOME_LOGGER.error(f"HomeWidgets: duplicate widget id '{entry.id}' - skipped")
+            return False
+        entry.provider.widget_id = entry.id
+        entry.provider._registry = self
+        self._entries[entry.id] = entry
+        self._notify("registered", [entry.id])
+        return True
+
+    def unregister(self, widget_id):
+        entry = self._entries.pop(widget_id, None)
+        if entry is None:
+            return
+        if widget_id in self._visible:
+            self._visible.discard(widget_id)
+            self._safe_call(entry, "on_hidden")
+        self._last.pop(widget_id, None)
+        entry.provider._registry = None
+
+    def get(self, widget_id):
+        return self._entries.get(widget_id)
+
+    def list(self):
+        """All entries, ordered by priority then id."""
+        return sorted(self._entries.values(), key=lambda e: (e.priority, e.id))
+
+    def __contains__(self, widget_id):
+        return widget_id in self._entries
+
+    # ── Listeners ──
+
+    def add_listener(self, cb):
+        if cb not in self._listeners:
+            self._listeners.append(cb)
+
+    def remove_listener(self, cb):
+        if cb in self._listeners:
+            self._listeners.remove(cb)
+
+    def _notify(self, kind, ids):
+        for cb in list(self._listeners):
+            try:
+                cb(kind, list(ids))
+            except Exception as e:
+                PIHOME_LOGGER.error(f"HomeWidgets: listener error: {e}")
+
+    # ── Reading values ──
+
+    def status_of(self, widget_id):
+        entry = self._entries.get(widget_id)
+        if entry is None:
+            return STATUS_OFFLINE
+        try:
+            status = entry.provider.status()
+        except Exception as e:
+            self._log_broken(widget_id, "status", e)
+            return STATUS_OFFLINE
+        return status if status in STATUSES else STATUS_OFFLINE
+
+    def read(self, widget_id):
+        """Return ``(status, payload)``. Never raises; a broken provider is offline."""
+        status = self.status_of(widget_id)
+        if status != STATUS_OK:
+            return status, None
+        entry = self._entries[widget_id]
+        try:
+            payload = entry.provider.snapshot()
+        except Exception as e:
+            self._log_broken(widget_id, "snapshot", e)
+            return STATUS_OFFLINE, None
+        if payload is not None and not isinstance(payload, dict):
+            self._log_broken(widget_id, "snapshot", TypeError("snapshot() must return a dict or None"))
+            return STATUS_OFFLINE, None
+        self._broken.discard(widget_id)
+        return STATUS_OK, payload
+
+    def sample(self, widget_id):
+        entry = self._entries.get(widget_id)
+        if entry is None:
+            return {}
+        try:
+            return entry.provider.sample() or {}
+        except Exception as e:
+            self._log_broken(widget_id, "sample", e)
+            return {}
+
+    def _log_broken(self, widget_id, method, err):
+        if widget_id not in self._broken:
+            self._broken.add(widget_id)
+            PIHOME_LOGGER.error(f"HomeWidgets: '{widget_id}' {method}() failed: {err}")
+
+    # ── Change propagation ──
+
+    def mark_dirty(self, widget_id):
+        """Queue *widget_id* for a refresh. Safe from any thread; bursts coalesce."""
+        with self._lock:
+            self._dirty.add(widget_id)
+            if self._flush_pending:
+                return
+            self._flush_pending = True
+        self._scheduler(self.flush)
+
+    def refresh_visible(self):
+        """Re-read every visible widget (for time-dependent text like countdowns)."""
+        for wid in list(self._visible):
+            self.mark_dirty(wid)
+
+    def flush(self):
+        """Re-read dirty widgets and notify listeners about the ones that changed."""
+        with self._lock:
+            dirty = self._dirty
+            self._dirty = set()
+            self._flush_pending = False
+        changed = []
+        for wid in sorted(dirty):
+            if wid not in self._entries:
+                continue
+            current = self.read(wid)
+            if self._last.get(wid) != current:
+                self._last[wid] = current
+                changed.append(wid)
+        if changed:
+            self._notify("updated", changed)
+        return changed
+
+    def remember(self, widget_id, content):
+        """Record *content* as already drawn, so an identical flush stays silent."""
+        self._last[widget_id] = content
+
+    # ── Visibility ──
+
+    def set_visible(self, ids):
+        """Make exactly *ids* the visible set, calling on_visible / on_hidden."""
+        wanted = {i for i in ids if i in self._entries}
+        for wid in sorted(self._visible - wanted):
+            self._safe_call(self._entries.get(wid), "on_hidden")
+        for wid in sorted(wanted - self._visible):
+            self._safe_call(self._entries.get(wid), "on_visible")
+        self._visible = wanted
+
+    @property
+    def visible(self):
+        return set(self._visible)
+
+    def _safe_call(self, entry, method):
+        if entry is None:
+            return
+        try:
+            getattr(entry.provider, method)()
+        except Exception as e:
+            self._log_broken(entry.id, method, e)
+
+
+HOME_WIDGETS = HomeWidgetRegistry()
+
+
+# ── Template content (pure) ──────────────────────────────────────────────────
+
+# Nunito covers ASCII only; anything else renders as a tofu square.
+_ASCII_MAP = {
+    "—": "-", "–": "-", "‒": "-", "−": "-",
+    "·": "-", "•": "*", "…": "...", "°": "",
+    "‘": "'", "’": "'", "“": '"', "”": '"',
+    " ": " ", "→": "->", "←": "<-", "×": "x",
+}
+
+
+def ascii_text(value):
+    """Make *value* safe for a Nunito label: map common symbols, drop the rest."""
+    if value is None:
+        return ""
+    text = str(value)
+    out = []
+    for ch in text:
+        if ord(ch) < 128:
+            out.append(ch)
+        elif ch in _ASCII_MAP:
+            out.append(_ASCII_MAP[ch])
+    return "".join(out).strip()
+
+
+def _row_text(row):
+    if isinstance(row, dict):
+        label = ascii_text(row.get("label", ""))
+        value = ascii_text(row.get("value", ""))
+        return f"{label} - {value}" if label and value else (label or value)
+    return ascii_text(row)
+
+
+def chip_content(template, status, payload, label=""):
+    """Turn a widget's status + payload into what a chip draws.
+
+    Returns a dict: ``key`` (small label line), ``value`` (main line),
+    ``progress`` (0..1 or None) and ``tone``. Pure, so it is unit-tested.
+    """
+    fallback_key = ascii_text(label).upper()
+    if status == STATUS_NEEDS_SETUP:
+        return {"key": fallback_key, "value": "Set up in Settings", "progress": None, "tone": "warn"}
+    if status != STATUS_OK:
+        return {"key": fallback_key, "value": "Offline", "progress": None, "tone": "default"}
+
+    payload = payload or {}
+    key = ascii_text(payload.get("key", "")).upper() or fallback_key
+    tone = payload.get("tone", "accent")
+    if tone not in TONES:
+        tone = "accent"
+    progress = None
+
+    if template == "stat":
+        value = ascii_text(payload.get("value", ""))
+        unit = ascii_text(payload.get("unit", ""))
+        text = f"{value} {unit}".strip() if value else "--"
+    elif template == "progress":
+        try:
+            pct = float(payload.get("percent", 0))
+        except (TypeError, ValueError):
+            pct = 0.0
+        pct = max(0.0, min(100.0, pct))
+        progress = pct / 100.0
+        text = ascii_text(payload.get("caption", "")) or f"{int(round(pct))}%"
+    elif template == "list":
+        rows = payload.get("rows") or []
+        text = _row_text(rows[0]) if rows else ascii_text(payload.get("empty", "")) or "--"
+    else:
+        text = "--"
+
+    return {"key": key, "value": text, "progress": progress, "tone": tone}
+
+
+# ── Discovery ────────────────────────────────────────────────────────────────
+
+def _iter_manifests(pattern):
+    for path in sorted(glob.glob(pattern)):
+        try:
+            with open(path, "r") as f:
+                manifest = json.load(f)
+        except Exception as e:
+            PIHOME_LOGGER.error(f"HomeWidgets: failed to read {path}: {e}")
+            continue
+        if manifest.get("disabled"):
+            continue
+        screen_dir = path.replace("\\", "/").split("/")[-2]
+        yield screen_dir, manifest
+
+
+def _find_provider(module):
+    provider = getattr(module, "PROVIDER", None)
+    if isinstance(provider, HomeWidgetProvider):
+        return provider
+    classes = [
+        obj for _, obj in inspect.getmembers(module, inspect.isclass)
+        if issubclass(obj, HomeWidgetProvider) and obj is not HomeWidgetProvider
+        and obj.__module__ == module.__name__
+    ]
+    if len(classes) == 1:
+        return classes[0]()
+    raise LookupError(
+        "expected a PROVIDER instance or exactly one HomeWidgetProvider subclass, "
+        f"found {len(classes)} subclasses"
+    )
+
+
+def validate_declaration(decl):
+    """Return an error string for a bad manifest widget entry, or None."""
+    if not isinstance(decl, dict):
+        return "entry is not an object"
+    for field in ("id", "label", "template", "provider"):
+        if not isinstance(decl.get(field), str) or not decl.get(field).strip():
+            return f"missing '{field}'"
+    if decl["template"] in RESERVED_TEMPLATES:
+        return f"template '{decl['template']}' is not available yet"
+    if decl["template"] not in TEMPLATES:
+        return f"unknown template '{decl['template']}'"
+    tap = decl.get("tap")
+    if tap is not None and not (isinstance(tap, dict) and ("screen" in tap or "event" in tap)):
+        return "'tap' must be {\"screen\": ...} or {\"event\": {...}}"
+    return None
+
+
+def load_home_widgets(pattern=_MANIFEST_GLOB, registry=None):
+    """Register every widget declared by a non-disabled screen manifest.
+
+    A bad declaration or a provider that fails to import is logged and skipped;
+    it never aborts startup. Returns the list of registered ids.
+    """
+    registry = registry if registry is not None else HOME_WIDGETS
+    registered = []
+    for screen_dir, manifest in _iter_manifests(pattern):
+        widgets = manifest.get("widgets") or []
+        if not isinstance(widgets, list):
+            PIHOME_LOGGER.error(f"HomeWidgets: '{screen_dir}' manifest 'widgets' is not a list - skipping")
+            continue
+        for decl in widgets:
+            err = validate_declaration(decl)
+            if err:
+                PIHOME_LOGGER.error(f"HomeWidgets: '{screen_dir}' widget skipped: {err}")
+                continue
+            if decl["id"] in registry:
+                PIHOME_LOGGER.error(f"HomeWidgets: duplicate widget id '{decl['id']}' - skipped")
+                continue
+            dotted = f"screens.{screen_dir}.{decl['provider']}"
+            try:
+                module = importlib.import_module(dotted)
+                provider = _find_provider(module)
+            except Exception as e:
+                PIHOME_LOGGER.error(f"HomeWidgets: failed to load {dotted}: {e}")
+                continue
+            try:
+                priority = int(decl.get("priority", 100))
+            except (TypeError, ValueError):
+                priority = 100
+            tap = decl.get("tap")
+            if tap is None and manifest.get("id"):
+                tap = {"screen": manifest["id"]}
+            entry = WidgetEntry(
+                id=decl["id"],
+                label=decl["label"],
+                description=decl.get("description", ""),
+                template=decl["template"],
+                priority=priority,
+                tap=tap,
+                screen_dir=screen_dir,
+                provider=provider,
+            )
+            if registry.register(entry):
+                registered.append(entry.id)
+                PIHOME_LOGGER.info(f"HomeWidgets: registered {entry.id} ({dotted})")
+    return registered
