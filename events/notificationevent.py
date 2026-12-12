@@ -11,14 +11,15 @@ class NotificationEvent(PihomeEvent):
 
     Unlike a toast (which auto-dismisses) a notification lingers until the user
     taps it (firing the optional attached event, then auto-dismissing) or clears
-    it. Notifications appear as an app-wide bell badge and open into a slide-in
-    panel.
+    it. A new one slides in as a banner on any screen, then lives behind the
+    bell on Home, which opens a popover stack. ``action`` labels the button
+    that fires ``event`` (default "Open").
     """
 
     type = "notification"
 
     def __init__(self, title, description="", icon=None, event=None,
-                 level="info", id=None, **kwargs):
+                 level="info", id=None, action=None, **kwargs):
         super().__init__()
         self.title = title
         self.description = description or ""
@@ -26,6 +27,7 @@ class NotificationEvent(PihomeEvent):
         self.event = event              # nested PiHome event dict fired on tap (optional)
         self.level = level if level in _LEVELS else "info"
         self.id = id                    # optional; same id replaces an existing notification
+        self.action = action            # optional button label for `event` ("Lock it")
 
     def execute(self):
         if not self.title:
@@ -44,6 +46,7 @@ class NotificationEvent(PihomeEvent):
                 "icon": self.icon,
                 "event": self.event,
                 "level": self.level,
+                "action": self.action,
             })
         except Exception as e:
             PIHOME_LOGGER.error("NotificationEvent: failed to add notification: {}".format(e))
@@ -65,6 +68,7 @@ class NotificationEvent(PihomeEvent):
             "event": self.event,
             "level": self.level,
             "id": self.id,
+            "action": self.action,
         })
 
     def to_definition(self):
@@ -76,4 +80,5 @@ class NotificationEvent(PihomeEvent):
             "level": self.type_def("option", required=False, description="Notification level (sets default icon + accent color)", options=_LEVELS),
             "event": self.type_def("event", required=False, description="PiHome event to fire when the notification is tapped"),
             "id": self.type_def("string", required=False, description="Optional id; sending the same id again updates the existing notification"),
+            "action": self.type_def("string", required=False, description="Label for the button that fires the event (default \"Open\")"),
         }

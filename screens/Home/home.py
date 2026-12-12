@@ -148,6 +148,9 @@ class HomeScreen(PiHomeScreen):
         self.exit_edit_mode()
         self.close_weather_panel(animate=False)
         self.close_quick_controls(animate=False)
+        pop = self._notif_popover()
+        if pop is not None:
+            pop.close_panel()
         self.ids.context_strip.on_home_hidden()
         self.ids.weather_widget.stop()
         return super().on_pre_leave(*args)
@@ -467,7 +470,15 @@ class HomeScreen(PiHomeScreen):
 
     # ── Rotary encoder ────────────────────────────────────────────────────────
 
+    def _notif_popover(self):
+        from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
+        return NOTIFICATION_CENTER if NOTIFICATION_CENTER.panel_open else None
+
     def on_rotary_pressed(self):
+        pop = self._notif_popover()
+        if pop is not None:
+            pop.knob_press()
+            return
         if self._weather_panel is not None:
             self.close_weather_panel()
             return
@@ -486,6 +497,10 @@ class HomeScreen(PiHomeScreen):
         WALLPAPER_SERVICE.shuffle()
 
     def on_rotary_turn(self, direction, pressed):
+        pop = self._notif_popover()
+        if pop is not None:
+            pop.knob_turn(direction)
+            return
         if self._weather_panel is not None:
             return
         if self._picker is not None:
