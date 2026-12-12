@@ -1,8 +1,9 @@
 #:kivy 2.0.0
 #:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 
 # ─────────────────────────────────────────────────────────────────────────────
-# HaListenerRow — single row for the Listeners tab
+# HaListenerRow — single row for the Listeners view
 # ─────────────────────────────────────────────────────────────────────────────
 <HaListenerRow>:
     orientation: 'horizontal'
@@ -48,7 +49,6 @@
                 size_hint_y: None
                 height: dp(14)
 
-            # Action row: MaterialIcons arrow + Nunito event-type text
             BoxLayout:
                 orientation: 'horizontal'
                 spacing: dp(3)
@@ -56,7 +56,7 @@
                 height: dp(14)
 
                 Label:
-                    text: '\ue315'
+                    text: ''
                     font_name: 'MaterialIcons'
                     font_size: '12sp'
                     color: root.accent_color
@@ -79,7 +79,7 @@
             id: delete_lbl
             size_hint: None, 1
             width: dp(44)
-            text: '\ue872'
+            text: ''
             font_name: 'MaterialIcons'
             font_size: '20sp'
             color: root.muted_color
@@ -89,148 +89,357 @@
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# HomeAssistantScreen — device control dashboard
+# HaRailButton — one room in the left rail
+# ─────────────────────────────────────────────────────────────────────────────
+<HaRailButton>:
+    size_hint_y: None
+    height: dp(44)
+    padding: dp(12), 0, dp(12), 0
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: self.fill
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+    Label:
+        text: root.glyph
+        font_name: 'MaterialIcons'
+        font_size: sp(18)
+        color: root.fg
+        size_hint_x: None
+        width: dp(20)
+    Label:
+        text: root.text
+        font_name: 'Nunito'
+        font_size: sp(14)
+        bold: True
+        color: root.fg
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+    Label:
+        text: root.count
+        font_name: 'Nunito'
+        font_size: sp(12)
+        bold: True
+        color: root.accent
+        size_hint_x: None
+        width: self.texture_size[0]
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HaRow — one recycled list row (device or "speaker settings"). Everything but
+# the four labels is drawn on the canvas, so a row is cheap to build and reuse.
+# ─────────────────────────────────────────────────────────────────────────────
+<HaRow>:
+    opacity: self.dim
+    canvas.before:
+        Color:
+            rgba: self.row_bg
+        RoundedRectangle:
+            pos: self.x + self.indent, self.y + dp(3)
+            size: self.width - self.indent, self.height - dp(6)
+            radius: [dp(14)]
+        Color:
+            rgba: self.row_border
+        Line:
+            rounded_rectangle: [self.x + self.indent, self.y + dp(3), self.width - self.indent, self.height - dp(6), dp(14)]
+            width: dp(1.6) if self.focused else dp(1)
+        # Icon tile
+        Color:
+            rgba: self.icon_bg
+        RoundedRectangle:
+            pos: self.x + self.indent + dp(12), self.top - dp(28) - dp(18)
+            size: dp(36), dp(36)
+            radius: [dp(11)]
+        # Switch track + knob
+        # (Hidden shapes go transparent: a RoundedRectangle smaller than its
+        # radius draws a blob, so never shrink one to zero.)
+        Color:
+            rgba: (self.track_on if self.switch_on else self.track_off) if self.show_switch else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.right - dp(60), self.top - dp(28) - dp(13)
+            size: dp(46), dp(26)
+            radius: [dp(13)]
+        Color:
+            rgba: self.text_color if self.show_switch else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.right - dp(60) + (dp(23) if self.switch_on else dp(3)), self.top - dp(28) - dp(10)
+            size: dp(20), dp(20)
+        # "Run" pill for scenes and scripts
+        Color:
+            rgba: self.pill_bg if self.show_pill else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.right - dp(78), self.top - dp(28) - dp(16)
+            size: dp(64), dp(32)
+            radius: [dp(16)]
+        # Level slider (expanded rows)
+        Color:
+            rgba: self.track_off if self.expanded else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + self.indent + dp(60), self.y + dp(24)
+            size: max(0, self.width - self.indent - dp(84)), dp(8)
+            radius: [dp(4)]
+        Color:
+            rgba: self.accent if self.expanded and self.level > 0.01 else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + self.indent + dp(60), self.y + dp(24)
+            size: max(dp(8), (self.width - self.indent - dp(84)) * self.level), dp(8)
+            radius: [dp(4)]
+        Color:
+            rgba: self.text_color if self.expanded else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.x + self.indent + dp(60) + (self.width - self.indent - dp(84)) * self.level - dp(11), self.y + dp(17)
+            size: dp(22), dp(22)
+
+    Label:
+        text: root.glyph
+        font_name: 'MaterialIcons'
+        font_size: sp(20)
+        color: root.icon_fg
+        size_hint: None, None
+        size: dp(36), dp(36)
+        pos: root.x + root.indent + dp(12), root.top - dp(28) - dp(18)
+    Label:
+        text: root.name
+        font_name: 'Nunito'
+        font_size: sp(16)
+        bold: True
+        color: root.text_color
+        size_hint: None, None
+        size: max(0, root.width - root.indent - dp(60) - root.right_w), dp(22)
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+        shorten: True
+        shorten_from: 'right'
+        pos: root.x + root.indent + dp(60), root.top - dp(28) - (dp(11) if not root.sub else dp(1))
+    Label:
+        text: root.sub
+        font_name: 'Nunito'
+        font_size: sp(12)
+        color: root.muted_color
+        size_hint: None, None
+        size: max(0, root.width - root.indent - dp(60) - root.right_w), dp(16)
+        text_size: self.size
+        halign: 'left'
+        valign: 'middle'
+        shorten: True
+        shorten_from: 'right'
+        opacity: 1 if root.sub else 0
+        pos: root.x + root.indent + dp(60), root.top - dp(28) - dp(18)
+    Label:
+        text: root.state_text
+        markup: True
+        font_name: 'Nunito'
+        font_size: sp(14)
+        bold: True
+        color: root.state_fg
+        size_hint: None, None
+        size: dp(120), dp(32)
+        text_size: self.size
+        halign: 'center' if root.show_pill else 'right'
+        valign: 'middle'
+        pos: (root.right - dp(78) + dp(32) - dp(60), root.top - dp(28) - dp(16)) if root.show_pill else (root.right - (dp(72) if root.show_switch else dp(14)) - dp(120), root.top - dp(28) - dp(16))
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HaDetailHolder — solid backing for the full device card shown on hold
+# ─────────────────────────────────────────────────────────────────────────────
+<HaDetailHolder>:
+    padding: dp(4)
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, 0.55
+        Rectangle:
+            pos: self.parent.pos if self.parent else self.pos
+            size: self.parent.size if self.parent else self.size
+        Color:
+            rgba: self.sheet_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(18)]
+        Color:
+            rgba: self.border_color
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(18)]
+            width: dp(1)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# HomeAssistantScreen — room rail + recycled device list (board D)
 # ─────────────────────────────────────────────────────────────────────────────
 <HomeAssistantScreen>:
     canvas.before:
         Color:
-            rgba: root.bg_color[0], root.bg_color[1], root.bg_color[2], 0.72
+            rgba: root.bg_color
         Rectangle:
-            pos:  self.pos
+            pos: self.pos
             size: self.size
 
     BoxLayout:
-        orientation: 'vertical'
-        size_hint: 1, 1
-        spacing: 0
+        orientation: 'horizontal'
 
-        # ── Header bar ───────────────────────────────────────────────────────
+        # ── Room rail ────────────────────────────────────────────────────────
         BoxLayout:
-            orientation: 'horizontal'
-            size_hint_y: None
-            height: dp(52)
-            padding: [dp(68), dp(8), dp(14), dp(8)]
-            spacing: dp(10)
-
+            orientation: 'vertical'
+            size_hint_x: None
+            width: dp(208)
+            padding: dp(8), dp(64), dp(8), dp(8)
+            spacing: dp(4)
             canvas.before:
                 Color:
                     rgba: root.header_color
                 Rectangle:
-                    pos:  self.pos
+                    pos: self.pos
                     size: self.size
-
-            Label:
-                text: 'Home Assistant'
-                font_name: 'Nunito'
-                font_size: '18sp'
-                bold: True
-                color: root.text_color
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.width, None
-                size_hint_x: 1
-
-            # Refresh button — only relevant on Devices tab
-            BoxLayout:
-                id: refresh_btn
-                size_hint: None, None
-                size: dp(36), dp(36)
-                pos_hint: {'center_y': 0.5}
-                padding: dp(4)
-                opacity: 1 if root.view_mode == 'devices' else 0
-                canvas.before:
-                    Color:
-                        rgba: 1, 1, 1, 0.07
-                    RoundedRectangle:
-                        pos:  self.pos
-                        size: self.size
-                        radius: [dp(9)]
-                on_touch_down:
-                    if self.collide_point(*args[1].pos) and root.view_mode == 'devices': root.refresh()
-                Label:
-                    text: '\u21bb'
-                    color: root.text_color
-                    font_name: 'ArialUnicode'
-                    font_size: '20sp'
-
-        # ── Tab strip ────────────────────────────────────────────────────────
-        BoxLayout:
-            orientation: 'horizontal'
-            size_hint_y: None
-            height: dp(36)
-            spacing: 0
-
-            canvas.before:
                 Color:
-                    rgba: root.header_color
+                    rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.06
                 Rectangle:
-                    pos:  self.pos
-                    size: self.size
+                    pos: self.right - dp(1), self.y
+                    size: dp(1), self.height
 
-            # Devices tab
-            BoxLayout:
-                id: tab_devices
-                size_hint_x: 0.5
-                padding: [dp(0), dp(4), dp(0), dp(0)]
-                on_touch_down:
-                    if self.collide_point(*args[1].pos): root.on_tab_devices()
+            ScrollView:
+                do_scroll_x: False
+                bar_width: dp(2)
+                bar_color: root.accent_color
+                scroll_type: ['bars', 'content']
+                BoxLayout:
+                    id: rail
+                    orientation: 'vertical'
+                    size_hint_y: None
+                    height: self.minimum_height
+                    spacing: dp(2)
 
-                canvas.after:
-                    Color:
-                        rgba: root.accent_color if root.view_mode == 'devices' else (1, 1, 1, 0.12)
-                    Rectangle:
-                        pos:  self.x, self.y
-                        size: self.width, dp(2)
+            HaRailButton:
+                id: listeners_btn
+                glyph: ''
+                text: 'Listeners'
+                on_release: root.show_listeners()
 
-                Label:
-                    text: 'DEVICES'
-                    font_name: 'Nunito'
-                    font_size: '11sp'
-                    bold: True
-                    color: root.accent_color if root.view_mode == 'devices' else (root.text_color[0], root.text_color[1], root.text_color[2], 0.4)
-                    halign: 'center'
-                    valign: 'middle'
-                    text_size: self.size
-
-            # Listeners tab
-            BoxLayout:
-                id: tab_listeners
-                size_hint_x: 0.5
-                padding: [dp(0), dp(4), dp(0), dp(0)]
-                on_touch_down:
-                    if self.collide_point(*args[1].pos): root.on_tab_listeners()
-
-                canvas.after:
-                    Color:
-                        rgba: root.accent_color if root.view_mode == 'listeners' else (1, 1, 1, 0.12)
-                    Rectangle:
-                        pos:  self.x, self.y
-                        size: self.width, dp(2)
-
-                Label:
-                    text: 'LISTENERS'
-                    font_name: 'Nunito'
-                    font_size: '11sp'
-                    bold: True
-                    color: root.accent_color if root.view_mode == 'listeners' else (root.text_color[0], root.text_color[1], root.text_color[2], 0.4)
-                    halign: 'center'
-                    valign: 'middle'
-                    text_size: self.size
-
-        # ── Scrollable content (shared by both tabs) ──────────────────────────
-        ScrollView:
-            id: scroll_view
-            size_hint: 1, 1
-            do_scroll_x: False
-            bar_width: dp(3)
-            bar_color: root.accent_color
-            bar_inactive_color: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.25
-            scroll_type: ['bars', 'content']
+        # ── Room pane ────────────────────────────────────────────────────────
+        BoxLayout:
+            orientation: 'vertical'
+            padding: dp(16), 0, dp(16), 0
+            spacing: dp(4)
 
             BoxLayout:
-                id: scroll_content
-                orientation: 'vertical'
                 size_hint_y: None
-                height: self.minimum_height
-                padding: [dp(16), dp(8), dp(16), dp(16)]
-                spacing: dp(4)
+                height: dp(60)
+                spacing: dp(10)
+                padding: dp(6), 0, 0, 0
+                Label:
+                    text: root.room_title
+                    font_name: 'Nunito'
+                    font_size: sp(22)
+                    bold: True
+                    color: root.text_color
+                    size_hint_x: None
+                    width: self.texture_size[0]
+                Label:
+                    text: root.room_summary
+                    font_name: 'Nunito'
+                    font_size: sp(14)
+                    color: root.muted_color
+                    halign: 'left'
+                    valign: 'middle'
+                    text_size: self.size
+                Button:
+                    id: all_off
+                    text: 'All off'
+                    font_name: 'Nunito'
+                    font_size: sp(14)
+                    bold: True
+                    color: root.text_color
+                    background_normal: ''
+                    background_down: ''
+                    background_color: 0, 0, 0, 0
+                    size_hint: None, None
+                    size: (dp(92), dp(40)) if root.can_all_off else (0, 0)
+                    opacity: 1 if root.can_all_off else 0
+                    pos_hint: {'center_y': 0.5}
+                    on_release: root.all_off()
+                    canvas.before:
+                        Color:
+                            rgba: root.text_color[0], root.text_color[1], root.text_color[2], (0.14 if self.state == 'down' else 0.07)
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(20)]
+                Button:
+                    text: ''
+                    font_name: 'MaterialIcons'
+                    font_size: sp(20)
+                    color: root.muted_color
+                    background_normal: ''
+                    background_down: ''
+                    background_color: 0, 0, 0, 0
+                    size_hint: None, None
+                    size: dp(40), dp(40)
+                    pos_hint: {'center_y': 0.5}
+                    on_release: root.refresh(force_meta=True)
+                    canvas.before:
+                        Color:
+                            rgba: root.text_color[0], root.text_color[1], root.text_color[2], (0.14 if self.state == 'down' else 0.07)
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(20)]
+
+            FloatLayout:
+                RecycleView:
+                    id: rv
+                    viewclass: 'HaRow'
+                    pos: self.parent.pos
+                    size: self.parent.size
+                    do_scroll_x: False
+                    bar_width: dp(3)
+                    bar_color: root.accent_color
+                    bar_inactive_color: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.25
+                    scroll_type: ['bars', 'content']
+                    opacity: 1 if root.view_mode == 'devices' and not root.message else 0
+                    RecycleBoxLayout:
+                        orientation: 'vertical'
+                        default_size: None, dp(56)
+                        default_size_hint: 1, None
+                        key_size: 'row_size'
+                        size_hint_y: None
+                        height: self.minimum_height
+                        spacing: dp(6)
+                        padding: 0, 0, 0, dp(12)
+
+                ScrollView:
+                    id: listeners_view
+                    # Sized to nothing while hidden, or it would eat the list's touches.
+                    size_hint: None, None
+                    pos: self.parent.pos
+                    size: self.parent.size if root.view_mode == 'listeners' else (0, 0)
+                    opacity: 1 if root.view_mode == 'listeners' else 0
+                    do_scroll_x: False
+                    bar_width: dp(3)
+                    bar_color: root.accent_color
+                    scroll_type: ['bars', 'content']
+                    BoxLayout:
+                        id: listeners_content
+                        orientation: 'vertical'
+                        size_hint_y: None
+                        height: self.minimum_height
+                        spacing: dp(4)
+
+                Label:
+                    text: root.message
+                    markup: True
+                    font_name: 'Nunito'
+                    font_size: sp(15)
+                    color: root.muted_color
+                    halign: 'center'
+                    valign: 'middle'
+                    text_size: self.width - dp(40), None
+                    pos: self.parent.pos
+                    size: self.parent.size
+                    opacity: 1 if root.message and root.view_mode == 'devices' else 0

@@ -1,590 +1,764 @@
+"""Home Assistant screen (board D): a room rail and a knob-first device list.
+
+Fast by construction:
+- The list is a RecycleView, so only the rows on screen exist (about seven),
+  whatever the number of entities. Switching rooms just swaps its data.
+- A row is one widget with four labels; switches, sliders and tiles are drawn
+  on its canvas. Full controls (the old device cards) are built only when a row
+  is held.
+- Rooms come from Home Assistant areas, fetched once in the background and
+  cached in ``cache/ha_entity_meta.json``; until then rows group by kind.
+- Taps update the row at once (optimistic) and call HA on a thread.
+
+Knob: turn moves the focus, hold + turn changes the focused row's level
+(brightness, temperature, volume), press toggles it. Rows and rooms are built
+by ``hamodel.py`` (unit-tested headlessly).
+"""
+
+import json
+import os
+import time
+from collections import ChainMap
 from threading import Thread
 
 from kivy.clock import Clock
 from kivy.graphics import Color, Rectangle
 from kivy.lang import Builder
 from kivy.metrics import dp
-from kivy.properties import ColorProperty, ListProperty, ObjectProperty, StringProperty
+from kivy.properties import (BooleanProperty, ColorProperty, NumericProperty,
+                             ObjectProperty, StringProperty)
+from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.gridlayout import GridLayout
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
+from kivy.uix.recycleview.views import RecycleDataViewBehavior
 from kivy.uix.widget import Widget
 
-from composites.HomeAssistant.hadevicecard import (  # noqa — registers kv rules
-    HACoverCard, HALightCard, HATriggerCard, HAToggleCard,
-    HAClimateCard, HAMediaCard,
-    make_ha_card, load_ha_favorites, SUPPORTED_DOMAINS,
+from composites.HomeAssistant import quicktiles as qt
+from composites.HomeAssistant.hadevicecard import (  # noqa: F401 - registers kv rules
+    HAClimateCard, HACoverCard, HALightCard, HAMediaCard, HAToggleCard, HATriggerCard,
+    load_ha_favorites, make_ha_card,
 )
 from interface.pihomescreen import PiHomeScreen
+from screens.HomeAssistantScreen import hamodel as hm
 from services.homeassistant.homeassistant import HOME_ASSISTANT, HomeAssistantListener
-from theme import theme as t
+from theme.theme import Theme
+from util.configuration import CONFIG
+from util.phlog import PIHOME_LOGGER
+
+META_FILE = "cache/ha_entity_meta.json"
+META_MAX_AGE = 6 * 3600          # refetch areas in the background after this
+_HOLD_SECONDS = 0.55
+_SEND_DELAY = 0.35               # knob/slider: send the final value this long after the last change
+_SWITCH_W = dp(76)               # right-hand tap zone of a row (switch or Run pill)
+_GOOD = (0.561, 0.82, 0.62, 1)
+_WARN = (0.941, 0.753, 0.376, 1)
+
+_ROW_H = dp(56)
+_ROW_H_EXPANDED = dp(96)
+_ROW_H_SETTINGS = dp(48)
+_ROW_SPACING = dp(6)
+
+_CARD_H = {HALightCard: dp(108), HAToggleCard: dp(72), HACoverCard: dp(72),
+           HATriggerCard: dp(72), HAClimateCard: dp(120), HAMediaCard: dp(130)}
+
+GLYPH_STAR = ""
+GLYPH_ROOM = ""            # home
+GLYPH_KIND = ""            # apps
+GLYPH_TUNE = ""            # tune
+GLYPH_MORE = ""            # expand_more
+GLYPH_LESS = ""            # expand_less
 
 Builder.load_file("./screens/HomeAssistantScreen/HomeAssistantScreen.kv")
 
+
+def _mix(c, a):
+    return [c[0], c[1], c[2], a]
+
+
+def _load_meta():
+    try:
+        with open(META_FILE) as f:
+            data = json.load(f)
+        return data.get("meta") or {}, float(data.get("ts") or 0)
+    except Exception:
+        return {}, 0.0
+
+
+def _save_meta(meta):
+    try:
+        os.makedirs(os.path.dirname(META_FILE), exist_ok=True)
+        tmp = META_FILE + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump({"ts": time.time(), "meta": meta}, f)
+        os.replace(tmp, META_FILE)
+    except Exception as e:
+        PIHOME_LOGGER.error(f"HomeAssistant: could not cache areas: {e}")
+
+
 # ─────────────────────────────────────────────────────────────────────────────
-# HaListenerRow
+# Widgets
 # ─────────────────────────────────────────────────────────────────────────────
 
 class HaListenerRow(BoxLayout):
-    """Single row in the Listeners tab."""
+    """Single row in the Listeners view."""
 
-    listener_id   = StringProperty("")
-    entity_label  = StringProperty("")   # entity_id text
-    trigger_label = StringProperty("")   # e.g. "On state 'on'" or "On any change"
-    action_label  = StringProperty("")   # e.g. "→ execute alert"
-    text_color    = ColorProperty([1, 1, 1, 0.9])
-    muted_color   = ColorProperty([1, 1, 1, 0.4])
-    accent_color  = ColorProperty([0.737, 0.384, 0.251, 1.0])
-    on_delete_cb  = ObjectProperty(None, allownone=True)
+    listener_id = StringProperty("")
+    entity_label = StringProperty("")
+    trigger_label = StringProperty("")
+    action_label = StringProperty("")
+    text_color = ColorProperty([1, 1, 1, 0.9])
+    muted_color = ColorProperty([1, 1, 1, 0.4])
+    accent_color = ColorProperty([0.737, 0.384, 0.251, 1.0])
 
     def __init__(self, **kwargs):
-        cb = kwargs.pop('on_delete_cb', None)
         super().__init__(**kwargs)
-        if cb is not None:
-            self.on_delete_cb = cb
+        self.delete_cb = None
         Clock.schedule_once(self._build_canvas)
 
     def _build_canvas(self, *_):
         strip = self.ids.accent_strip
         with strip.canvas:
-            self._strip_color = Color(*self.accent_color)
-            self._strip_rect  = Rectangle(pos=strip.pos, size=strip.size)
-        strip.bind(pos=self._update_strip, size=self._update_strip)
-        self.bind(accent_color=lambda *a: setattr(self._strip_color, 'rgba', self.accent_color))
-
+            Color(*self.accent_color)
+            rect = Rectangle(pos=strip.pos, size=strip.size)
+        strip.bind(pos=lambda w, v: setattr(rect, "pos", v), size=lambda w, v: setattr(rect, "size", v))
         with self.canvas.after:
             tc = self.text_color
-            self._sep_color = Color(tc[0], tc[1], tc[2], 0.06)
-            self._sep_rect  = Rectangle(pos=(self.x, self.y), size=(self.width, dp(1)))
-        self.bind(pos=self._update_sep, size=self._update_sep)
-
-    def _update_strip(self, *_):
-        s = self.ids.accent_strip
-        self._strip_rect.pos  = s.pos
-        self._strip_rect.size = s.size
-
-    def _update_sep(self, *_):
-        self._sep_rect.pos  = (self.x, self.y)
-        self._sep_rect.size = (self.width, dp(1))
+            Color(tc[0], tc[1], tc[2], 0.06)
+            sep = Rectangle(pos=self.pos, size=(self.width, dp(1)))
+        self.bind(pos=lambda *_: setattr(sep, "pos", self.pos),
+                  size=lambda *_: setattr(sep, "size", (self.width, dp(1))))
 
     def on_touch_down(self, touch):
         if self.ids.delete_lbl.collide_point(*touch.pos):
-            if self.on_delete_cb:
-                self.on_delete_cb(self.listener_id)
+            if self.delete_cb:
+                self.delete_cb(self.listener_id)
             return True
         return super().on_touch_down(touch)
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Domain groups: (section_label, [domains], card_class, row_height)
-# ─────────────────────────────────────────────────────────────────────────────
-GROUPS = [
-    ("LIGHTS",             ["light"],                           HALightCard,   dp(108)),
-    ("SWITCHES & DEVICES", ["switch", "input_boolean", "fan"], HAToggleCard,  dp(72)),
-    ("COVERS",             ["cover"],                           HACoverCard,   dp(72)),
-    ("SCENES & SCRIPTS",   ["scene", "script"],                 HATriggerCard, dp(72)),
-    ("THERMOSTATS",        ["climate"],                         HAClimateCard, dp(120)),
-    ("MEDIA PLAYERS",      ["media_player"],                    HAMediaCard,   dp(130)),
-]
 
-# Favorites row height must fit a light card (switch row + brightness slider).
-_FAV_ROW_H = dp(108)
-# Cards created per Clock frame while (re)building the list. Small enough that
-# the first frame stays cheap (so the app-menu slide-out never hitches), large
-# enough that a full dashboard finishes streaming in well under a second.
-_BUILD_CHUNK = 5
+class HaRailButton(ButtonBehavior, BoxLayout):
+    glyph = StringProperty(GLYPH_ROOM)
+    text = StringProperty("")
+    count = StringProperty("")
+    room_id = StringProperty("")
+    fill = ColorProperty([0, 0, 0, 0])
+    fg = ColorProperty([1, 1, 1, 0.8])
+    accent = ColorProperty([1, 1, 1, 1])
 
 
-def _domain_of(entity_id: str) -> str:
-    return entity_id.split(".", 1)[0] if "." in entity_id else ""
+class HaDetailHolder(BoxLayout):
+    sheet_color = ColorProperty([0, 0, 0, 1])
+    border_color = ColorProperty([1, 1, 1, 0.1])
 
 
-class HomeAssistantScreen(PiHomeScreen):
+class HaRow(RecycleDataViewBehavior, Widget):
+    """One list row. All looks come in through RecycleView data."""
 
-    bg_color     = ColorProperty([0, 0, 0, 1])
-    header_color = ColorProperty([0, 0, 0, 1])
-    text_color   = ColorProperty([1, 1, 1, 1])
-    accent_color = ColorProperty([0.737, 0.384, 0.251, 1.0])
-    view_mode    = StringProperty('devices')   # 'devices' | 'listeners'
+    index = NumericProperty(0)
+    kind = StringProperty(hm.ROW_DEVICE)
+    entity_id = StringProperty("")
+    glyph = StringProperty("")
+    name = StringProperty("")
+    sub = StringProperty("")
+    state_text = StringProperty("")
+    indent = NumericProperty(0)
+    right_w = NumericProperty(dp(150))
+    focused = BooleanProperty(False)
+    expanded = BooleanProperty(False)
+    level = NumericProperty(0)
+    show_switch = BooleanProperty(False)
+    switch_on = BooleanProperty(False)
+    show_pill = BooleanProperty(False)
+    dim = NumericProperty(1)
+    row_size = ObjectProperty(None, allownone=True)
+    owner = ObjectProperty(None, allownone=True)
+    row_bg = ColorProperty([1, 1, 1, 0.04])
+    row_border = ColorProperty([1, 1, 1, 0.07])
+    icon_bg = ColorProperty([1, 1, 1, 0.08])
+    icon_fg = ColorProperty([1, 1, 1, 0.7])
+    state_fg = ColorProperty([1, 1, 1, 0.6])
+    pill_bg = ColorProperty([1, 1, 1, 0.1])
+    track_on = ColorProperty([1, 1, 1, 1])
+    track_off = ColorProperty([1, 1, 1, 0.18])
+    text_color = ColorProperty([1, 1, 1, 1])
+    muted_color = ColorProperty([1, 1, 1, 0.6])
+    accent = ColorProperty([1, 1, 1, 1])
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
+        self._hold_evt = None
+        self._held = False
+        self._sliding = False
+        self._key = None           # (kind, entity_id) captured at touch down
 
-        # Theme colours
-        theme = t.Theme()
-        self.bg_color     = theme.get_color(t.Theme.BACKGROUND_PRIMARY)
-        self.header_color = theme.get_color(t.Theme.BACKGROUND_SECONDARY)
-        self.text_color   = theme.get_color(t.Theme.TEXT_PRIMARY)
-        self.accent_color = theme.get_color(t.Theme.ACCENT_PRIMARY)
+    def refresh_view_attrs(self, rv, index, data):
+        self.index = index
+        return super().refresh_view_attrs(rv, index, data)
 
-        self._card_registry: dict = {}
-        self._focusable_cards: list = []   # ordered flat list for rotary navigation
-        self._focus_idx: int = -1
-        self._built_signature = None       # detects when a rebuild is actually needed
-        self._build_queue: list = []       # pending incremental-build work items
-        self._build_token = 0              # bumped to cancel a superseded build
+    # ── Touch ──
 
-        # Register HA state listener
+    def _slider_frac(self, x):
+        x0 = self.x + self.indent + dp(60)
+        w = max(1.0, self.width - self.indent - dp(84))
+        return max(0.0, min(1.0, (x - x0) / w))
+
+    def _in_slider(self, touch):
+        return self.expanded and touch.y < self.y + dp(48) and touch.x > self.x + self.indent + dp(40)
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos) or self.owner is None:
+            return False
+        touch.grab(self)
+        # The list redraws while a finger is down, and a recycled view can be
+        # handed another row; remember which row this touch is about.
+        self._key = (self.kind, self.entity_id)
+        self._held = False
+        self._sliding = self._in_slider(touch)
+        if self._sliding:
+            self.level = self._slider_frac(touch.x)
+            self.owner.row_slide(self._key, self.level, final=False)
+        else:
+            self._hold_evt = Clock.schedule_once(self._fire_hold, _HOLD_SECONDS)
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is not self:
+            return False
+        if self._sliding:
+            self.level = self._slider_frac(touch.x)
+            self.owner.row_slide(self._key, self.level, final=False)
+        elif self._hold_evt is not None and (abs(touch.x - touch.ox) > dp(12) or abs(touch.y - touch.oy) > dp(12)):
+            self._hold_evt.cancel()
+            self._hold_evt = None
+            self._held = True
+        return True
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is not self:
+            return False
+        touch.ungrab(self)
+        if self._sliding:
+            self._sliding = False
+            self.owner.row_slide(self._key, self._slider_frac(touch.x), final=True)
+            return True
+        if self._hold_evt is not None:
+            self._hold_evt.cancel()
+            self._hold_evt = None
+        if not self._held and self.owner is not None:
+            in_switch = touch.x > self.right - _SWITCH_W and touch.y > self.top - _ROW_H
+            self.owner.row_tap(self._key, on_switch=in_switch)
+        return True
+
+    def _fire_hold(self, _dt):
+        self._hold_evt = None
+        self._held = True
+        if self.owner is not None:
+            self.owner.row_hold(self._key)
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Screen
+# ─────────────────────────────────────────────────────────────────────────────
+
+class HomeAssistantScreen(PiHomeScreen):
+
+    _th = Theme()
+    bg_color = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
+    header_color = ColorProperty(_th.get_color(_th.BACKGROUND_SECONDARY))
+    text_color = ColorProperty(_th.get_color(_th.TEXT_PRIMARY))
+    muted_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    accent_color = ColorProperty(_th.get_color(_th.ACCENT_PRIMARY))
+
+    view_mode = StringProperty("devices")      # 'devices' | 'listeners'
+    room_title = StringProperty("")
+    room_summary = StringProperty("")
+    can_all_off = BooleanProperty(False)
+    message = StringProperty("")
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._meta, self._meta_ts = _load_meta()
+        self._meta_fetching = False
+        self._rooms = []
+        self._room_id = None
+        self._rows = []
+        self._focus = 0
+        self._open_settings = set()
+        self._override = {}        # entity_id -> optimistic state dict
+        self._pending = {}         # entity_id -> (domain, service, data) awaiting the debounce
+        self._send_evt = None
+        self._detail = None        # (overlay, card) while a row is held
+        self._rail_buttons = {}
+        self._render_trigger = Clock.create_trigger(lambda _dt: self._render(), 0)
         self._listener = HomeAssistantListener(self._on_state_change)
         HOME_ASSISTANT.add_listener(self._listener)
 
-    # ── Screen lifecycle ──────────────────────────────────────────────────────
+    # ── State ──
+
+    def _states(self):
+        return ChainMap(self._override, HOME_ASSISTANT.current_states or {})
+
+    def _room(self):
+        for r in self._rooms:
+            if r["id"] == self._room_id:
+                return r
+        return self._rooms[0] if self._rooms else None
+
+    # ── Lifecycle ──
 
     def on_pre_enter(self, *args):
-        # Always return to the devices tab on each entry
-        if self.view_mode != 'devices':
-            self.view_mode = 'devices'
-        # Build straight from the cached states — no artificial delay. The build
-        # streams cards in a few per frame, so the menu animation stays smooth,
-        # and if nothing changed since last visit it's a near-instant no-op.
+        super().on_config_update(CONFIG)       # theme first: rows are painted from these colors
+        self.view_mode = "devices"
         if HOME_ASSISTANT.current_states:
-            self._build_entity_list(HOME_ASSISTANT.current_states)
+            self._rebuild_rooms()
         else:
-            self._show_loading()
+            self.message = "Loading..."
             self.refresh()
+        self._maybe_fetch_meta()
         return super().on_pre_enter(*args)
 
-    # ── Public API ────────────────────────────────────────────────────────────
-
-    def refresh(self):
-        """Fetch all HA states in a background thread, then rebuild the UI."""
-        def _fetch():
-            states = HOME_ASSISTANT.get_all_states()
-            Clock.schedule_once(lambda dt: self._on_fetch_result(states), 0)
-
-        Thread(target=_fetch, daemon=True).start()
-
-    def _on_fetch_result(self, states):
-        """Main-thread handler for a background state fetch."""
-        if states is None:
-            # Network-level failure — HA configured but unreachable.
-            self._show_message(
-                '',  # cloud_off
-                'Home Assistant unreachable',
-                'Check the connection, then tap refresh to retry.',
-            )
-        elif not HOME_ASSISTANT.ha_is_available:
-            self._show_message(
-                '',  # settings
-                'Home Assistant not configured',
-                'Add your HA host and token in Settings.',
-            )
-        else:
-            HOME_ASSISTANT.current_states = states
-            self._build_entity_list(states)
-
-    def on_tab_devices(self):
-        """Switch to the Devices tab."""
-        if self.view_mode == 'devices':
-            return
-        self.view_mode = 'devices'
-        if HOME_ASSISTANT.current_states:
-            self._build_entity_list(HOME_ASSISTANT.current_states)
-        else:
-            self._show_loading()
-            self.refresh()
-
-    def on_tab_listeners(self):
-        """Switch to the Listeners tab."""
-        if self.view_mode == 'listeners':
-            return
-        self.view_mode = 'listeners'
-        # Cancel any in-flight device build and force a rebuild next time we
-        # return to Devices (its card widgets are about to be cleared).
-        self._build_token += 1
-        self._built_signature = None
-        Clock.schedule_once(lambda dt: self._build_listeners_list(), 0)
+    def on_pre_leave(self, *args):
+        self._close_detail()
+        self._flush()
+        return super().on_pre_leave(*args)
 
     def on_config_update(self, config):
-        """Reconnect Home Assistant service if URL or token changed."""
-        old_url   = getattr(HOME_ASSISTANT, 'HA_URL',   '')
-        old_token = getattr(HOME_ASSISTANT, 'HA_TOKEN', '')
-
+        old_url = getattr(HOME_ASSISTANT, "HA_URL", "")
+        old_token = getattr(HOME_ASSISTANT, "HA_TOKEN", "")
         HOME_ASSISTANT.configure_connection()
-
         if HOME_ASSISTANT.HA_URL != old_url or HOME_ASSISTANT.HA_TOKEN != old_token:
             HOME_ASSISTANT.is_shutting_down = False
             HOME_ASSISTANT.shutdown()
             HOME_ASSISTANT.is_shutting_down = False
             HOME_ASSISTANT.connect()
-
         super().on_config_update(config)
+        if self._rooms:
+            self._paint_rail()
+            self._render()
 
-    # ── Internal helpers ──────────────────────────────────────────────────────
+    # ── Fetching ──
 
-    def _show_loading(self):
-        """Centred hourglass + 'Loading...' placeholder."""
-        self._show_message('\ue863', 'Loading...', '')   # hourglass_empty
+    def refresh(self, force_meta=False):
+        """Fetch all states (and, if asked or stale, areas) in the background."""
+        def work():
+            states = HOME_ASSISTANT.get_all_states()
+            Clock.schedule_once(lambda _dt: self._on_fetch(states), 0)
+        Thread(target=work, daemon=True, name="ha-states").start()
+        self._maybe_fetch_meta(force=force_meta)
 
-    def _show_message(self, icon_glyph, title, subtitle=''):
-        """Fill scroll_content with a vertically-centred icon + title (+ subtitle).
+    def _on_fetch(self, states):
+        if states is None:
+            self.message = "[b]Home Assistant unreachable[/b]\nCheck the connection, then tap refresh."
+        elif not HOME_ASSISTANT.ha_is_available:
+            self.message = "[b]Home Assistant not configured[/b]\nAdd your host and token in Settings."
+        else:
+            HOME_ASSISTANT.current_states = states
+            self._rebuild_rooms()
 
-        Single entry point for every non-list state: loading, no devices,
-        unreachable, unconfigured. Cancels any in-flight build so streamed
-        cards can't land on top of the message.
-        """
-        self._build_token += 1
-        self._built_signature = None
-        scroll_content = self.ids.get('scroll_content')
-        if scroll_content is None:
+    def _maybe_fetch_meta(self, force=False):
+        if self._meta_fetching or not HOME_ASSISTANT.ha_is_available:
             return
-        scroll_content.clear_widgets()
-        self._card_registry.clear()
-        self._focusable_cards = []
-        self._focus_idx = -1
-
-        tc = self.text_color
-        # Top spacer pushes the block toward the vertical centre of the ~392dp
-        # content area on a 480px display.
-        scroll_content.add_widget(Widget(size_hint_y=None, height=dp(120)))
-
-        icon_lbl = Label(
-            text=icon_glyph,
-            font_name='MaterialIcons',
-            font_size='42sp',
-            color=(tc[0], tc[1], tc[2], 0.22),
-            size_hint_y=None, height=dp(56),
-            halign='center', valign='middle',
-        )
-        icon_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-        scroll_content.add_widget(icon_lbl)
-
-        title_lbl = Label(
-            text=title,
-            font_name='Nunito', font_size='15sp',
-            color=(tc[0], tc[1], tc[2], 0.4),
-            size_hint_y=None, height=dp(30),
-            halign='center', valign='middle',
-        )
-        title_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-        scroll_content.add_widget(title_lbl)
-
-        if subtitle:
-            sub_lbl = Label(
-                text=subtitle,
-                font_name='Nunito', font_size='11sp',
-                color=(tc[0], tc[1], tc[2], 0.28),
-                size_hint_y=None, height=dp(22),
-                halign='center', valign='middle',
-            )
-            sub_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-            scroll_content.add_widget(sub_lbl)
-
-    # ── Listeners tab ─────────────────────────────────────────────────────────
-
-    def _build_listeners_list(self):
-        """Populate scroll_content with listener rows (or an empty state)."""
-        scroll_content = self.ids.get('scroll_content')
-        if scroll_content is None:
+        if not force and self._meta and time.time() - self._meta_ts < META_MAX_AGE:
             return
-        scroll_content.clear_widgets()
+        self._meta_fetching = True
 
-        listeners = HOME_ASSISTANT.ha_react_listeners
+        def work():
+            meta = None
+            try:
+                resp = HOME_ASSISTANT.make_request("template", method="post",
+                                                   data={"template": hm.META_TEMPLATE})
+                if resp is not None and resp.status_code < 300:
+                    meta = hm.parse_meta(json.loads(resp.text))
+            except Exception as e:
+                PIHOME_LOGGER.error(f"HomeAssistant: area fetch failed: {e}")
+            Clock.schedule_once(lambda _dt: self._on_meta(meta), 0)
+        Thread(target=work, daemon=True, name="ha-areas").start()
 
-        if not listeners:
-            # ── Empty state — vertically centred ────────────────────────────
-            # Top spacer pushes content to visual centre
-            scroll_content.add_widget(Widget(size_hint_y=None, height=dp(80)))
-
-            icon_lbl = Label(
-                text='\ue7f7',          # \ue7f7 = notifications_none  (Material Icons)
-                font_name='MaterialIcons',
-                font_size='42sp',
-                color=(self.text_color[0], self.text_color[1], self.text_color[2], 0.2),
-                size_hint_y=None,
-                height=dp(52),
-                halign='center',
-                valign='middle',
-            )
-            icon_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-            scroll_content.add_widget(icon_lbl)
-
-            empty_lbl = Label(
-                text='No listeners configured',
-                font_name='Nunito',
-                font_size='15sp',
-                color=(self.text_color[0], self.text_color[1], self.text_color[2], 0.35),
-                size_hint_y=None,
-                height=dp(28),
-                halign='center',
-                valign='middle',
-            )
-            empty_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-            scroll_content.add_widget(empty_lbl)
-
-            sub_lbl = Label(
-                text='Use the hareact webhook event to add one.',
-                font_name='Nunito',
-                font_size='11sp',
-                color=(self.text_color[0], self.text_color[1], self.text_color[2], 0.2),
-                size_hint_y=None,
-                height=dp(20),
-                halign='center',
-                valign='middle',
-            )
-            sub_lbl.bind(size=lambda w, s: setattr(w, 'text_size', s))
-            scroll_content.add_widget(sub_lbl)
+    def _on_meta(self, meta):
+        self._meta_fetching = False
+        if not meta:
             return
+        changed = meta != self._meta
+        self._meta, self._meta_ts = meta, time.time()
+        Thread(target=_save_meta, args=(meta,), daemon=True).start()
+        if changed and HOME_ASSISTANT.current_states:
+            self._rebuild_rooms()
 
-        scroll_content.add_widget(
-            self._section_label(f"LISTENERS  ({len(listeners)})")
-        )
-        for listener in listeners:
-            scroll_content.add_widget(self._make_listener_row(listener))
+    # ── Rooms + rail ──
 
-    def _make_listener_row(self, listener):
-        state_part   = f"state = '{listener.state}'" if listener.state else "any change"
-        trigger_lbl  = f"When {state_part}"
-        action_type  = listener.action.get('type', 'event') if isinstance(listener.action, dict) else 'event'
-        action_lbl   = f"execute {action_type}"
+    def _rebuild_rooms(self):
+        states = self._states()
+        self._rooms = hm.build_rooms(states, self._meta, favorites=load_ha_favorites())
+        if not self._rooms:
+            self.message = "[b]No devices found[/b]\nNo supported Home Assistant entities to show."
+            self._build_rail()
+            self.ids.rv.data = []
+            return
+        self.message = ""
+        if self._room_id not in [r["id"] for r in self._rooms]:
+            self._room_id = self._rooms[0]["id"]
+            self._focus = 0
+        self._build_rail()
+        self._render()
 
-        row = HaListenerRow(
-            listener_id   = listener.id,
-            entity_label  = listener.entity_id,
-            trigger_label = trigger_lbl,
-            action_label  = action_lbl,
-            text_color    = list(self.text_color),
-            muted_color   = [self.text_color[0], self.text_color[1], self.text_color[2], 0.4],
-            accent_color  = list(self.accent_color),
-        )
-        row.on_delete_cb = self._delete_listener
-        return row
+    def _build_rail(self):
+        rail = self.ids.rail
+        rail.clear_widgets()
+        self._rail_buttons = {}
+        for room in self._rooms:
+            glyph = GLYPH_STAR if room["id"] == hm.FAVORITES else (
+                GLYPH_ROOM if room["id"].startswith("area:") or room["id"] == hm.OTHER else GLYPH_KIND)
+            btn = HaRailButton(text=room["name"], glyph=glyph, room_id=room["id"])
+            btn.bind(on_release=lambda b: self.select_room(b.room_id))
+            rail.add_widget(btn)
+            self._rail_buttons[room["id"]] = btn
+        self._paint_rail()
 
-    def _delete_listener(self, listener_id: str):
-        HOME_ASSISTANT.remove_react_listener(listener_id)
-        # Rebuild the listeners list to reflect the removal
-        Clock.schedule_once(lambda _: self._build_listeners_list(), 0)
+    def _paint_rail(self):
+        states = self._states()
+        text, muted, accent = list(self.text_color), list(self.muted_color), list(self.accent_color)
+        for room in self._rooms:
+            btn = self._rail_buttons.get(room["id"])
+            if btn is None:
+                continue
+            active = self.view_mode == "devices" and room["id"] == self._room_id
+            n = hm.on_count(room, states)
+            btn.count = str(n) if n else ""
+            btn.fill = _mix(text, 0.09) if active else [0, 0, 0, 0]
+            btn.fg = text if active else muted
+            btn.accent = accent
+        lb = self.ids.listeners_btn
+        lb.fill = _mix(text, 0.09) if self.view_mode == "listeners" else [0, 0, 0, 0]
+        lb.fg = text if self.view_mode == "listeners" else muted
+        n = len(HOME_ASSISTANT.ha_react_listeners or [])
+        lb.count, lb.accent = (str(n) if n else ""), accent
 
-    def _section_label(self, text: str) -> Label:
-        lbl = Label(
-            text=text,
-            font_name='Nunito',
-            font_size='11sp',
-            bold=True,
-            color=(self.text_color[0], self.text_color[1], self.text_color[2], 0.45),
-            halign='left',
-            valign='middle',
-            size_hint_y=None,
-            height=dp(28),
-        )
-        lbl.bind(size=lambda w, s: setattr(w, 'text_size', (s[0], None)))
-        return lbl
+    def select_room(self, room_id):
+        self._close_detail()
+        self.view_mode = "devices"
+        if room_id != self._room_id:
+            self._room_id = room_id
+            self._focus = 0
+            self.ids.rv.scroll_y = 1
+        self._render()
 
-    def _make_grid(self, row_h: float) -> GridLayout:
-        grid = GridLayout(
-            cols=2,
-            row_force_default=True,
-            row_default_height=row_h,
-            size_hint_y=None,
-            spacing=dp(6),
-        )
-        grid.bind(minimum_height=grid.setter('height'))
-        return grid
+    # ── Rows ──
 
-    # ── Section layout ──────────────────────────────────────────────────────────
+    def _render(self):
+        room = self._room()
+        if room is None or self.view_mode != "devices":
+            self._paint_rail()
+            return
+        states = self._states()
+        self._rows = hm.rows(room, states, self._meta, self._open_settings)
+        self._focus = max(0, min(self._focus, len(self._rows) - 1))
+        self.room_title = room["name"]
+        self.room_summary = hm.summary(room, states)
+        self.can_all_off = bool(hm.all_off_targets(room, states))
+        self.ids.rv.data = [self._row_data(i, r) for i, r in enumerate(self._rows)]
+        self._paint_rail()
 
-    def _compute_sections(self, states: dict):
-        """Return [(title, [(entity_id, state_dict), ...], row_height), ...].
+    def _row_data(self, i, row):
+        text, muted, accent = list(self.text_color), list(self.muted_color), list(self.accent_color)
+        focused = (i == self._focus)
+        base = {"owner": self, "kind": row["kind"], "entity_id": row["entity_id"], "focused": focused,
+                "text_color": text, "muted_color": muted, "accent": accent, "track_on": accent,
+                "track_off": _mix(text, 0.18), "row_border": text if focused else _mix(text, 0.07),
+                "indent": dp(28) if row.get("indent") else 0, "dim": 1, "level": 0}
+        if row["kind"] == hm.ROW_SETTINGS:
+            more = GLYPH_LESS if row["open"] else GLYPH_MORE
+            on = ("%d of %d on" % (row["on"], row["count"])) if row["on"] else ("%d settings" % row["count"])
+            base.update(glyph=GLYPH_TUNE, name=row["title"], sub="", expanded=False, show_switch=False,
+                        show_pill=False, switch_on=False, right_w=dp(150),
+                        state_text="%s  [font=MaterialIcons][size=20sp]%s[/size][/font]" % (on, more),
+                        state_fg=muted, row_bg=_mix(text, 0.03), icon_bg=[0, 0, 0, 0], icon_fg=muted,
+                        pill_bg=[0, 0, 0, 0], row_size=[None, _ROW_H_SETTINGS])
+            return base
+        m = row["model"]
+        tone, d = m["tone"], m["domain"]
+        on = m["on"]
+        expanded = focused and m["has_level"]
+        is_action = d in ("scene", "script")
+        has_switch = d in ("light", "switch", "input_boolean", "fan", "climate") and tone != qt.TONE_OFF_LINE
+        icon_bg, icon_fg, state_fg, row_bg = _mix(text, 0.08), muted, muted, _mix(text, 0.04)
+        if tone == qt.TONE_ON and not is_action:
+            icon_bg, icon_fg, state_fg, row_bg = accent, list(self.bg_color[:3]) + [1], accent, _mix(accent, 0.12)
+        elif tone == qt.TONE_GOOD:
+            icon_fg = state_fg = list(_GOOD)
+        elif tone == qt.TONE_WARN:
+            icon_fg = state_fg = list(_WARN)
+        state = "" if is_action else m["state_text"]
+        if d == "climate" and on:
+            state = (m["sub"].split(" · ")[0] + " " + m["state_text"]).strip()
+        base.update(glyph=m["glyph"], name=m["name"], sub=("" if d == "climate" else m["sub"]),
+                    state_text=("Run" if is_action else state), expanded=expanded,
+                    level=hm.level_of(m), show_switch=has_switch, switch_on=on and has_switch,
+                    show_pill=is_action, pill_bg=_mix(accent, 0.22), right_w=dp(150) if has_switch else dp(110),
+                    state_fg=(accent if is_action else state_fg), row_bg=row_bg, icon_bg=icon_bg, icon_fg=icon_fg,
+                    dim=0.5 if tone == qt.TONE_OFF_LINE else 1,
+                    row_size=[None, (_ROW_H_EXPANDED if expanded else _ROW_H) if not row.get("indent") else dp(52)])
+        return base
 
-        Favorites first (any supported domain), then the domain GROUPS with the
-        already-placed favorites removed. Purely a function of the data, so two
-        calls with the same devices/favorites produce an identical structure —
-        which _signature() uses to decide whether a rebuild is even needed.
-        """
-        favs = load_ha_favorites()
-        fav_ids = [
-            eid for eid in sorted(favs)
-            if eid in states and _domain_of(eid) in SUPPORTED_DOMAINS
-        ]
-        placed = set(fav_ids)
+    def _set_focus(self, i, scroll=True):
+        if not self._rows:
+            return
+        self._focus = max(0, min(i, len(self._rows) - 1))
+        self._render()
+        if scroll:
+            Clock.schedule_once(lambda _dt: self._ensure_visible(self._focus), 0)
 
-        sections = []
-        if fav_ids:
-            sections.append(("FAVORITES",
-                             [(eid, states[eid]) for eid in fav_ids],
-                             _FAV_ROW_H))
+    def _ensure_visible(self, i):
+        rv = self.ids.rv
+        data = rv.data
+        if not data or i >= len(data):
+            return
+        heights = [(d.get("row_size") or [None, _ROW_H])[1] for d in data]
+        content = sum(heights) + _ROW_SPACING * (len(heights) - 1) + dp(12)
+        view = rv.height
+        if content <= view:
+            return
+        top = sum(heights[:i]) + _ROW_SPACING * i
+        bottom = top + heights[i]
+        scroll_top = (1 - rv.scroll_y) * (content - view)
+        if top < scroll_top:
+            scroll_top = top
+        elif bottom > scroll_top + view:
+            scroll_top = bottom - view
+        rv.scroll_y = max(0.0, min(1.0, 1 - scroll_top / (content - view)))
 
-        for section_title, domains, _card_cls, row_h in GROUPS:
-            entities = [
-                (eid, sdict)
-                for eid, sdict in states.items()
-                if any(eid.startswith(d + '.') for d in domains)
-                and eid not in placed
-            ]
-            if entities:
-                placed.update(eid for eid, _ in entities)
-                sections.append((section_title, entities, row_h))
-        return sections
+    # ── Row actions (called by HaRow) ──
+
+    def _index_of(self, key):
+        """Row index for a (kind, entity_id) key or a plain index; -1 if gone."""
+        if isinstance(key, int):
+            return key if 0 <= key < len(self._rows) else -1
+        for i, r in enumerate(self._rows):
+            if (r["kind"], r["entity_id"]) == tuple(key or ()):
+                return i
+        return -1
+
+    def row_tap(self, key, on_switch=False):
+        index = self._index_of(key)
+        if index < 0:
+            return
+        row = self._rows[index]
+        if row["kind"] == hm.ROW_SETTINGS:
+            self._open_settings ^= {row["entity_id"]}
+            self._focus = index
+            self._render()
+            return
+        if on_switch or row["model"]["domain"] in ("scene", "script") or not row["model"]["has_level"]:
+            self._focus = index
+            self._act(row, qt.tap_action)
+        else:
+            self._set_focus(index, scroll=False)
+
+    def row_slide(self, key, frac, final):
+        index = self._index_of(key)
+        if index < 0 or self._rows[index]["kind"] != hm.ROW_DEVICE:
+            return
+        row = self._rows[index]
+        eid = row["entity_id"]
+        state = self._states().get(eid)
+        action = hm.level_action(row["model"], state, frac)
+        if action is not None:
+            self._send(eid, row["model"], state, *action, delay=0 if final else _SEND_DELAY)
+
+    def row_hold(self, key):
+        index = self._index_of(key)
+        if index < 0 or self._rows[index]["kind"] != hm.ROW_DEVICE:
+            return
+        self._focus = index
+        self._open_detail(self._rows[index]["entity_id"])
+
+    def all_off(self):
+        room = self._room()
+        if room is None:
+            return
+        states = self._states()
+        targets = hm.all_off_targets(room, states)
+        for eid in targets:
+            m = qt.tile(eid, states.get(eid))
+            self._send(eid, m, states.get(eid), "turn_off", {})
+        if targets:
+            from util.helpers import toast
+            toast("Turned off %d device%s" % (len(targets), "" if len(targets) == 1 else "s"), "info", 2)
+
+    def _act(self, row, chooser):
+        eid = row["entity_id"]
+        state = self._states().get(eid)
+        model = qt.tile(eid, state)
+        action = chooser(model)
+        if action is None:
+            if model["domain"] == "lock":
+                from util.helpers import toast
+                toast("Hold the row to unlock", "info", 3)
+            return
+        self._send(eid, model, state, *action)
+
+    def _send(self, eid, model, state, service, data, delay=0):
+        self._override[eid] = qt.apply_optimistic(model, state, service, data)
+        self._render_trigger()
+        if delay:
+            self._pending[eid] = (model["domain"], service, dict(data))
+            if self._send_evt is not None:
+                self._send_evt.cancel()
+            self._send_evt = Clock.schedule_once(lambda _dt: self._flush(), delay)
+        else:
+            self._pending.pop(eid, None)
+            self._call(model["domain"], service, eid, dict(data))
+
+    def _flush(self):
+        if self._send_evt is not None:
+            self._send_evt.cancel()
+            self._send_evt = None
+        pending, self._pending = self._pending, {}
+        for eid, (domain, service, data) in pending.items():
+            self._call(domain, service, eid, data)
 
     @staticmethod
-    def _signature(sections):
-        """Hashable fingerprint of section titles + entity_ids (order-sensitive).
+    def _call(domain, service, entity_id, data):
+        if not HOME_ASSISTANT.ha_is_available:
+            PIHOME_LOGGER.warn("HomeAssistant screen: Home Assistant not available")
+            return
 
-        Ignores state values, so on/off/brightness changes (handled live by
-        _on_state_change) don't trigger a rebuild; only add/remove/favorite
-        changes do.
-        """
-        return tuple(
-            (title, tuple(eid for eid, _ in entities))
-            for title, entities, _row_h in sections
-        )
+        def work():
+            try:
+                HOME_ASSISTANT.update_service(domain, service, entity_id, data)
+            except Exception as e:
+                PIHOME_LOGGER.error(f"HomeAssistant screen: {domain}.{service} failed: {e}")
+        Thread(target=work, daemon=True, name="ha-call").start()
 
-    def _make_card(self, entity_id, state_dict, favorites):
-        card = make_ha_card(entity_id, state_dict, favorites=favorites)
+    # ── Live state ──
+
+    def _on_state_change(self, entity_id, state_str, state_dict):
+        """HA WebSocket listener (any thread)."""
+        Clock.schedule_once(lambda _dt: self._apply_state(entity_id, state_dict), 0)
+
+    def _apply_state(self, entity_id, state_dict):
+        if entity_id in self._pending:
+            return                       # keep the optimistic value until our call goes out
+        self._override.pop(entity_id, None)
+        if self._detail is not None and getattr(self._detail[1], "entity_id", None) == entity_id:
+            try:
+                self._detail[1].update_state(state_dict.get("state"), state_dict.get("attributes", {}))
+            except Exception:
+                pass
+        if not self.is_open or hm.domain_of(entity_id) not in hm.SUPPORTED:
+            return
+        self._render_trigger()
+
+    # ── Detail (hold) ──
+
+    def _open_detail(self, entity_id):
+        self._close_detail()
+        card = make_ha_card(entity_id, self._states().get(entity_id) or {})
         if card is None:
-            return None
-        card.size_hint = (1, 1)
-        card.bind(is_favorite=self._on_favorite_changed)
-        card._focus_callback = self._set_focus_card
-        self._card_registry[entity_id] = card
-        return card
-
-    def _build_entity_list(self, states: dict, preserve_scroll: bool = False):
-        """(Re)build the device dashboard, streaming cards a few per frame.
-
-        Rebuilds only when the set/placement of entities actually changed;
-        otherwise it just pushes fresh state into the existing cards (instant,
-        no flicker, scroll position kept). The heavy work — card widget
-        construction — is spread across frames so the UI never freezes.
-        """
-        scroll_content = self.ids.get('scroll_content')
-        if scroll_content is None:
             return
+        th = Theme()
+        overlay = FloatLayout(size=self.size, pos=(0, 0))      # Screen is a RelativeLayout
+        holder = HaDetailHolder(sheet_color=th.get_color(th.BACKGROUND_PRIMARY),
+                                border_color=th.get_color(th.BACKGROUND_BORDER),
+                                size_hint=(None, None))
+        holder.width = min(dp(440), self.width - dp(48))
+        holder.height = _CARD_H.get(type(card), dp(110)) + dp(8)
+        holder.pos = (self.width / 2 - holder.width / 2, self.height / 2 - holder.height / 2)
+        holder.add_widget(card)
+        card.bind(is_favorite=lambda *_: Clock.schedule_once(lambda _dt: self._rebuild_rooms(), 0))
+        overlay.bind(on_touch_down=self._detail_touch)
+        self.add_widget(overlay)
+        overlay.add_widget(holder)
+        self._detail = (overlay, card, holder)
 
-        sections = self._compute_sections(states)
-        if not sections:
-            self._show_message('\ue90f',   # lightbulb_outline
-                               'No devices found',
-                               'No supported Home Assistant entities to show.')
-            return
-
-        signature = self._signature(sections)
-        if signature == self._built_signature and self._card_registry:
-            # Same devices as last build — just refresh their state in place.
-            self._sync_existing(states)
-            return
-
-        # A real rebuild. Cancel any in-flight one and start fresh.
-        self._build_token += 1
-        token = self._build_token
-        self._built_signature = signature
-        scroll_content.clear_widgets()
-        self._card_registry.clear()
-        self._focusable_cards = []
-        self._focus_idx = -1
-
-        scroll_y = self.ids.scroll_view.scroll_y if preserve_scroll and 'scroll_view' in self.ids else None
-        favorites = load_ha_favorites()
-
-        # Section headers + empty grids are cheap; add them now so the list has
-        # its full height immediately. Card construction is queued.
-        queue = []
-        for title, entities, row_h in sections:
-            scroll_content.add_widget(self._section_label(title))
-            grid = self._make_grid(row_h)
-            scroll_content.add_widget(grid)
-            scroll_content.add_widget(Widget(size_hint_y=None, height=dp(8)))
-            for eid, sdict in entities:
-                queue.append((grid, eid, sdict))
-            # Trailing marker: pad the odd column of this grid once its cards land.
-            queue.append(('pad', grid, len(entities)))
-
-        self._build_queue = queue
-        self._drain_build_queue(token, favorites, scroll_y)
-
-    def _drain_build_queue(self, token, favorites, scroll_y):
-        """Process a chunk of the build queue per frame until drained."""
-        if token != self._build_token:
-            return  # superseded by a newer build / message
-        for _ in range(_BUILD_CHUNK):
-            if not self._build_queue:
-                # Done: build the flat focus list and select the first card.
-                self._focusable_cards = list(self._card_registry.values())
-                self._focus_idx = -1
-                if self._focusable_cards:
-                    self._set_focus(0)
-                if scroll_y is not None and 'scroll_view' in self.ids:
-                    self.ids.scroll_view.scroll_y = scroll_y
-                return
-            item = self._build_queue.pop(0)
-            if item[0] == 'pad':
-                _, grid, count = item
-                if count % 2 == 1:
-                    grid.add_widget(Widget())
-                continue
-            grid, eid, sdict = item
-            card = self._make_card(eid, sdict, favorites)
-            if card is not None:
-                grid.add_widget(card)
-        Clock.schedule_once(
-            lambda dt: self._drain_build_queue(token, favorites, scroll_y), 0
-        )
-
-    def _sync_existing(self, states: dict):
-        """Push fresh state into already-built cards without rebuilding."""
-        for eid, card in self._card_registry.items():
-            sdict = states.get(eid)
-            if not isinstance(sdict, dict):
-                continue
-            card.update_state(sdict.get("state", "off"), sdict.get("attributes", {}))
-
-    def _on_state_change(self, entity_id: str, state_str: str, state_dict: dict):
-        """Called by HA WebSocket listener (possibly on a background thread)."""
-        card = self._card_registry.get(entity_id)
-        if card is not None:
-            attributes = state_dict.get("attributes", {}) if isinstance(state_dict, dict) else {}
-            Clock.schedule_once(lambda dt: card.update_state(state_str, attributes), 0)
-
-    def _on_favorite_changed(self, card, value):
-        """Re-place a starred/un-starred card. Rebuilds (incrementally, keeping
-        scroll position) since the card moves between the Favorites section and
-        its domain group."""
-        if HOME_ASSISTANT.current_states:
-            Clock.schedule_once(
-                lambda dt: self._build_entity_list(
-                    HOME_ASSISTANT.current_states, preserve_scroll=True), 0
-            )
-
-    # ── Rotary encoder ────────────────────────────────────────────────────────
-
-    def _set_focus(self, idx: int):
-        """Move the rotary focus highlight to the card at *idx*."""
-        if not self._focusable_cards:
-            return
-        idx = idx % len(self._focusable_cards)
-        if self._focus_idx >= 0:
-            self._focusable_cards[self._focus_idx].focused = False
-        self._focus_idx = idx
-        self._focusable_cards[idx].focused = True
-
-    def _set_focus_card(self, card):
-        """Move focus to a specific card instance (called on touch)."""
-        try:
-            self._set_focus(self._focusable_cards.index(card))
-        except ValueError:
-            pass
-
-    def on_rotary_turn(self, direction: int, button_pressed: bool):
-        """Rotary turn handler.
-
-        - Hold + turn  (button_pressed=True)  → cycle focus among cards.
-        - Turn alone   (button_pressed=False) → adjust the focused card's brightness.
-        """
-        if not self._focusable_cards:
+    def _detail_touch(self, overlay, touch):
+        if self._detail is None:
             return False
-
-        if button_pressed:
-            # Cycle focus: clockwise = next, counter-clockwise = previous
-            self._set_focus(self._focus_idx + direction)
+        holder = self._detail[2]
+        if not holder.collide_point(*touch.pos):
+            self._close_detail()
         else:
-            # Adjust brightness of focused card (lights only)
-            if 0 <= self._focus_idx < len(self._focusable_cards):
-                card = self._focusable_cards[self._focus_idx]
-                if hasattr(card, 'adjust_brightness'):
-                    card.adjust_brightness(direction * 5.0)
-        return False
+            holder.dispatch("on_touch_down", touch)
+        return True
+
+    def _close_detail(self):
+        if self._detail is not None:
+            overlay = self._detail[0]
+            if overlay.parent is not None:
+                overlay.parent.remove_widget(overlay)
+            self._detail = None
+
+    # ── Listeners view ──
+
+    def show_listeners(self):
+        self._close_detail()
+        self.view_mode = "listeners"
+        n = len(HOME_ASSISTANT.ha_react_listeners or [])
+        self.room_title = "Listeners"
+        self.room_summary = ("%d active" % n) if n else ""
+        self.can_all_off = False
+        self._build_listeners()
+        self._paint_rail()
+
+    def _build_listeners(self):
+        box = self.ids.listeners_content
+        box.clear_widgets()
+        listeners = HOME_ASSISTANT.ha_react_listeners or []
+        text = list(self.text_color)
+        if not listeners:
+            lbl = Label(text="[b]No listeners yet[/b]\nUse the hareact webhook event to add one.",
+                        markup=True, font_name="Nunito", font_size="15sp", color=list(self.muted_color),
+                        halign="center", valign="middle", size_hint_y=None, height=dp(300))
+            lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+            box.add_widget(lbl)
+            return
+        for listener in listeners:
+            state_part = f"state = '{listener.state}'" if listener.state else "any change"
+            action_type = listener.action.get("type", "event") if isinstance(listener.action, dict) else "event"
+            row = HaListenerRow(listener_id=listener.id, entity_label=listener.entity_id,
+                                trigger_label=f"When {state_part}", action_label=f"execute {action_type}",
+                                text_color=text, muted_color=list(self.muted_color),
+                                accent_color=list(self.accent_color))
+            row.delete_cb = self._delete_listener
+            box.add_widget(row)
+
+    def _delete_listener(self, listener_id):
+        HOME_ASSISTANT.remove_react_listener(listener_id)
+        Clock.schedule_once(lambda _dt: self.show_listeners(), 0)
+
+    # ── Rotary encoder ──
+
+    def on_rotary_turn(self, direction, button_pressed):
+        if self._detail is not None:
+            card = self._detail[1]
+            if hasattr(card, "adjust_brightness"):
+                card.adjust_brightness(direction * 5.0)
+            return True
+        if self.view_mode != "devices" or not self._rows:
+            return False
+        if not button_pressed:
+            self._set_focus(self._focus + direction)
+            return True
+        row = self._rows[self._focus]
+        if row["kind"] != hm.ROW_DEVICE:
+            return True
+        eid = row["entity_id"]
+        state = self._states().get(eid)
+        model = qt.tile(eid, state)
+        action = qt.knob_action(model, state, direction)
+        if action is not None:
+            self._send(eid, model, state, *action, delay=_SEND_DELAY)
+        return True
 
     def on_rotary_pressed(self):
-        """Rotary press — toggle the focused card's switch."""
-        if 0 <= self._focus_idx < len(self._focusable_cards):
-            self._focusable_cards[self._focus_idx].do_toggle()
-        return False
+        if self._detail is not None:
+            self._detail[1].do_toggle()
+            return True
+        if self.view_mode != "devices" or not self._rows:
+            return False
+        row = self._rows[self._focus]
+        if row["kind"] == hm.ROW_SETTINGS:
+            self.row_tap(self._focus)
+        else:
+            self._act(row, qt.tap_action)
+        return True
