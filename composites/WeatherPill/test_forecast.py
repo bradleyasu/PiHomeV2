@@ -160,5 +160,57 @@ class Helpers(unittest.TestCase):
         self.assertEqual(fc.pill(s, NOW)["note"], "Snowing")
 
 
+
+# Every code tomorrow.io documents: the basic weatherCode set plus the extended
+# set used (with a trailing day/night digit) by weatherCodeDay/Night.
+BASIC = [1000, 1100, 1101, 1102, 1001, 2000, 2100, 4000, 4001, 4200, 4201,
+         5000, 5001, 5100, 5101, 6000, 6001, 6200, 6201, 7000, 7101, 7102, 8000]
+EXTENDED = [1103, 2101, 2102, 2103, 2106, 2107,
+            4202, 4203, 4204, 4205, 4208, 4209, 4210, 4211, 4212, 4213, 4214, 4215,
+            5102, 5103, 5104, 5105, 5106, 5107, 5108, 5110, 5112, 5114, 5115, 5116,
+            5117, 5119, 5120, 5121, 5122,
+            6002, 6003, 6004, 6202, 6203, 6204, 6205, 6206, 6207, 6208, 6209, 6212,
+            6213, 6214, 6215, 6220, 6222,
+            7103, 7105, 7106, 7107, 7108, 7109, 7110, 7111, 7112, 7113, 7114, 7115,
+            7116, 7117, 8001, 8002, 8003]
+
+
+def _expected(code4):
+    if code4 in (1000, 1100):
+        return "clear"
+    if code4 in (1101, 1103):
+        return "partly"
+    if code4 in (1001, 1102):
+        return fc.GLYPH_CLOUD
+    lead = code4 // 1000
+    return {2: fc.GLYPH_FOG, 4: fc.GLYPH_RAIN, 5: fc.GLYPH_SNOW, 6: fc.GLYPH_SNOW,
+            7: fc.GLYPH_SNOW, 8: fc.GLYPH_STORM}[lead]
+
+
+class TestEveryWeatherCode(unittest.TestCase):
+    def test_all_codes_have_icon_and_name(self):
+        for base in BASIC + EXTENDED:
+            for code, night in [(base, False), (base * 10, False), (base * 10 + 1, True)]:
+                with self.subTest(code=code):
+                    self.assertTrue(fc.condition(code), "no name for %d" % code)
+                    want = _expected(base)
+                    got = fc.glyph(code)
+                    if want == "clear":
+                        want = fc.GLYPH_MOON if night else fc.GLYPH_SUN
+                    elif want == "partly":
+                        want = fc.GLYPH_MOON if night else fc.GLYPH_PARTLY
+                    self.assertEqual(got, want, "wrong icon for %d" % code)
+
+    def test_five_digit_day_codes_read_as_weather(self):
+        self.assertEqual(fc.condition(42000), "Light rain")
+        self.assertEqual(fc.family(51000), "snow")
+        self.assertEqual(fc.glyph(80000), fc.GLYPH_STORM)
+        self.assertEqual(fc.glyph(10001), fc.GLYPH_MOON)
+
+    def test_unknown_is_cloud(self):
+        self.assertEqual(fc.glyph(0), fc.GLYPH_CLOUD)
+        self.assertEqual(fc.glyph(None), fc.GLYPH_CLOUD)
+        self.assertEqual(fc.condition(None), "")
+
 if __name__ == "__main__":
     unittest.main()

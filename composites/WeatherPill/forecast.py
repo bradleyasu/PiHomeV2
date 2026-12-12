@@ -56,13 +56,29 @@ TONE_STALE = "stale"        # dimmed, dashed border
 TONE_SETUP = "setup"        # accent note, "--" temperature
 
 
-def family(code):
-    """Precipitation family of a weather code, or None for dry weather."""
+def normalize(code):
+    """(4-digit code, is_night) for any tomorrow.io weather code, else (None, False).
+
+    ``weatherCode`` is the basic 4-digit set (1000 clear, 4001 rain...).
+    ``weatherCodeDay``/``Night`` use 5-digit codes: an extended 4-digit code
+    (which adds mixes such as 4204 "partly cloudy and drizzle") followed by a
+    day (0) or night (1) digit, e.g. 42040 or 10001.
+    """
     try:
         code = int(code)
     except (TypeError, ValueError):
+        return None, False
+    if code >= 10000:
+        return code // 10, code % 10 == 1
+    return code, False
+
+
+def family(code):
+    """Precipitation family of a weather code, or None for dry weather."""
+    code, _ = normalize(code)
+    if code is None:
         return None
-    if code == 8000:
+    if 8000 <= code < 9000:
         return "storm"
     if 6000 <= code < 8000:
         return "ice"
@@ -73,14 +89,32 @@ def family(code):
     return None
 
 
+# Fallback wording by category, for extended codes without their own name.
+_FAMILY_CONDITION = {"storm": "Thunderstorms", "snow": "Snow", "rain": "Rain"}
+
+
 def condition(code):
-    try:
-        return _CONDITION.get(int(code), "")
-    except (TypeError, ValueError):
+    code, _ = normalize(code)
+    if code is None:
         return ""
+    if code in _CONDITION:
+        return _CONDITION[code]
+    fam = family(code)
+    if fam == "ice":
+        return "Ice pellets" if code >= 7000 else "Freezing rain"
+    if fam:
+        return _FAMILY_CONDITION[fam]
+    if 2000 <= code < 3000:
+        return "Fog"
+    if code == 1103:
+        return "Partly cloudy"
+    return ""
 
 
 def glyph(code, is_day=True):
+    code, night = normalize(code)
+    if night:
+        is_day = False
     fam = family(code)
     if fam == "storm":
         return GLYPH_STORM
@@ -88,17 +122,15 @@ def glyph(code, is_day=True):
         return GLYPH_SNOW
     if fam == "rain":
         return GLYPH_RAIN
-    try:
-        code = int(code)
-    except (TypeError, ValueError):
+    if code is None:
         return GLYPH_CLOUD
-    if code in (2000, 2100):
+    if 2000 <= code < 3000:
         return GLYPH_FOG
     if code in (1000, 1100):
         return GLYPH_SUN if is_day else GLYPH_MOON
-    if code == 1101:
+    if code in (1101, 1103):
         return GLYPH_PARTLY if is_day else GLYPH_MOON
-    return GLYPH_CLOUD
+    return GLYPH_CLOUD          # 1001 cloudy, 1102 mostly cloudy, 0 unknown
 
 
 def parse_time(value):
