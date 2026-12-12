@@ -5,6 +5,21 @@ if sys.platform == "linux":
     os.environ["KIVY_AUDIO"] = "ffpyplayer"
 os.environ["KIVY_VIDEO"] = "video_ffpyplayer"
 
+# EmporiumPower's pyemvue logs in through AWS Cognito (pycognito -> boto3).
+# Those calls need no AWS credentials, but botocore still walks its credential
+# chain, ending at the EC2 metadata address (169.254.169.254), which doesn't
+# exist here: every login waited on timeouts. Skip that lookup.
+os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")
+
+# The root logger has no level, so third-party DEBUG output (botocore logs full
+# tracebacks there) reached Kivy's stderr handler and, via systemd, grew
+# pihome-error.log to gigabytes. Default to INFO, and quiet the chattiest libs.
+# Kivy's own logger keeps its log_level setting.
+import logging
+logging.getLogger().setLevel(logging.INFO)
+for _noisy in ("botocore", "boto3", "s3transfer", "urllib3", "pycognito"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
+
 # CONFIG has no Kivy dependency — safe to import before Window creation.
 from util.configuration import CONFIG
 
