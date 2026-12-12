@@ -48,7 +48,7 @@
             font_name: 'NunitoSemiBold'
             size_hint: None, None
             size: self.texture_size
-            pos: dp(24), root.date_y + root.date_time_y_offset
+            pos: dp(24), root.date_y + root.date_time_y_offset - dp(80) * root.clock_drop_t
             opacity: root.date_time_opacity * (1 - 0.55 * root.edit_t)
             # The date is thin and small, so a lone drop shadow vanishes on bright
             # wallpaper: ring it with a faint halo, then a firmer drop below.
@@ -82,7 +82,7 @@
             font_name: 'NunitoExtraBold'
             size_hint: None, None
             size: self.texture_size
-            pos: dp(24), root.clock_y + root.date_time_y_offset
+            pos: dp(24), root.clock_y + root.date_time_y_offset - dp(80) * root.clock_drop_t
             opacity: root.date_time_opacity * (1 - 0.55 * root.edit_t)
             canvas.before:
                 Color:

@@ -69,6 +69,9 @@ class HomeScreen(PiHomeScreen):
     # Context strip visibility multiplier (fades out while Now Playing covers it)
     strip_opacity = NumericProperty(1)
 
+    # 0..1: the clock drops into the strip's corner while the strip is empty
+    clock_drop_t = NumericProperty(0)
+
     # Edit mode: 0 = off, 1 = on (animated; dims the clock, hides the weather pill)
     edit_t = NumericProperty(0)
 
@@ -105,6 +108,16 @@ class HomeScreen(PiHomeScreen):
             self.add_widget(NOTIFICATION_CENTER)
         NOTIFICATION_CENTER.bind(bell_t=lambda _i, v: setattr(self, "bell_t", v))
 
+        strip = self.ids.context_strip
+        self.clock_drop_t = 1 if strip.empty else 0
+        strip.bind(empty=self._on_strip_empty)
+
+
+    def _on_strip_empty(self, _strip, empty):
+        """Drop the clock into the corner while no chips show; float it back up
+        when a chip appears or edit mode puts Add slots on the strip."""
+        Animation.cancel_all(self, "clock_drop_t")
+        Animation(clock_drop_t=1 if empty else 0, t="out_cubic", d=0.35).start(self)
 
     def on_enter(self, *args):
         if self.is_first_run is True:

@@ -143,6 +143,9 @@ class ContextStrip(Widget):
     top while the others slide aside to show where it will land."""
 
     spacing = NumericProperty(dp(8))
+    # True when nothing is drawn: no chips, no media, not editing (edit mode
+    # always shows Add slots). Home drops the clock into the freed corner.
+    empty = BooleanProperty(False)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -254,6 +257,7 @@ class ContextStrip(Widget):
             for w in order:
                 self.add_widget(w)
             self._order = order
+            self.empty = not order
             self._placed = ids
             self._shown = shown
             self._resize()
