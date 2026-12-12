@@ -5,13 +5,13 @@ any screen, then it folds back into the bell. Tap the banner to open the
 notification popover on Home; tap Open to run the notification's action; swipe
 up to dismiss it early (the notification stays in the bell).
 
-Mounted at the app root (like the toast) rather than inside Home, so it shows
-on every screen. It holds no ScrollView, so the Pi's root-level stencil issue
-(see main.py) does not apply.
+Mounted inside whichever screen is showing (each Screen renders through a
+stencil-buffered Fbo), not at the app root: drawn at the root it blacked out
+the whole display on the Pi (see main.py on the notification center). It is
+removed when the screen changes.
 """
 
 from kivy.animation import Animation
-from kivy.app import App
 from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
@@ -50,6 +50,7 @@ class NotificationBanner(FloatLayout):
         self._nid = None
         self._hide_ev = None
         self._touch_start = None
+        self._bound_sm = False
 
     def _apply_theme(self):
         th = Theme()
@@ -60,10 +61,28 @@ class NotificationBanner(FloatLayout):
 
     # ── show / hide ─────────────────────────────────────────────────────────────
 
+    def _host(self):
+        try:
+            from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER as sm
+        except Exception:
+            return None
+        if not self._bound_sm:
+            sm.bind(current=lambda *_: self._remove_now())
+            self._bound_sm = True
+        return sm.current_screen
+
+    def _remove_now(self):
+        if self._hide_ev is not None:
+            self._hide_ev.cancel()
+            self._hide_ev = None
+        Animation.cancel_all(self)
+        self.show_t = 0
+        if self.parent is not None:
+            self.parent.remove_widget(self)
+
     def show(self, n):
-        app = App.get_running_app()
-        layout = getattr(app, "layout", None)
-        if layout is None:
+        host = self._host()
+        if host is None:
             return
         self._apply_theme()
         self._nid = n.get("id")
@@ -73,10 +92,10 @@ class NotificationBanner(FloatLayout):
         self.icon = n.get("icon") or ""
         self.action = nv.action_label(n)
         self.tone = level_color(n)
-        # Topmost: (re)add as the root layout's last child.
+        # Topmost: (re)add as the current screen's last child.
         if self.parent is not None:
             self.parent.remove_widget(self)
-        layout.add_widget(self)
+        host.add_widget(self)
         Animation.cancel_all(self)
         Animation(show_t=1, t="out_cubic", d=0.28).start(self)
         self.progress = 1
