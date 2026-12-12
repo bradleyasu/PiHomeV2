@@ -25,7 +25,7 @@ from kivy.clock import Clock
 from kivy.graphics import Color, Rectangle
 from kivy.lang import Builder
 from kivy.metrics import dp
-from kivy.properties import (BooleanProperty, ColorProperty, NumericProperty,
+from kivy.properties import (AliasProperty, BooleanProperty, ColorProperty, NumericProperty,
                              ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -184,6 +184,13 @@ class HaRow(RecycleDataViewBehavior, Widget):
     text_color = ColorProperty([1, 1, 1, 1])
     muted_color = ColorProperty([1, 1, 1, 0.6])
     accent = ColorProperty([1, 1, 1, 1])
+
+    def _get_head_y(self):
+        # Centre line of the row's top band: the whole row when it is short,
+        # the first 56dp when it is expanded with a slider beneath.
+        return self.top - min(self.height, _ROW_H) / 2.0
+
+    head_y = AliasProperty(_get_head_y, None, bind=("top", "height"), cache=True)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
