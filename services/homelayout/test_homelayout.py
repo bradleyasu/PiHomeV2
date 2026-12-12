@@ -152,7 +152,8 @@ class TestHomeLayoutWrites(unittest.TestCase):
 
     def test_schedule_picks_mode_across_midnight(self):
         self.layout.remove("e")                      # materializes the stock schedule
-        for hour, expected in [(23, "night"), (2, "night"), (7, "morning"), (12, "default")]:
+        for hour, expected in [(23, "night"), (2, "night"), (7, "morning"), (12, "default"),
+                               (18, "evening"), (21, "evening")]:
             self.clock.now = datetime(2026, 12, 11, hour, 30)
             self.assertEqual(self.layout.current_mode(), expected, hour)
 
@@ -160,11 +161,38 @@ class TestHomeLayoutWrites(unittest.TestCase):
         self.layout.remove("e")
         self.clock.now = datetime(2026, 12, 11, 12, 0)
         self.assertEqual(self.layout.set_mode("night"), "night")
-        self.clock.now = datetime(2026, 12, 11, 21, 59)
+        self.clock.now = datetime(2026, 12, 11, 17, 59)
         self.assertEqual(self.layout.current_mode(), "night")
-        self.clock.now = datetime(2026, 12, 11, 22, 1)       # override expired; schedule says night
-        self.assertEqual(self.layout.current_mode(), "night")
+        self.clock.now = datetime(2026, 12, 11, 18, 1)       # override expired; schedule says evening
+        self.assertEqual(self.layout.current_mode(), "evening")
         self.clock.now = datetime(2026, 12, 12, 9, 30)
+        self.assertEqual(self.layout.current_mode(), "default")
+
+    def write_raw(self, data):
+        os.makedirs(os.path.dirname(self.path), exist_ok=True)
+        with open(self.path, "w") as f:
+            json.dump(data, f)
+
+    def test_v1_file_gains_evening_window(self):
+        self.write_raw({"version": 1, "layouts": {"default": ["a"], "evening": ["c"]},
+                        "schedule": {"morning": "06:00-09:00", "night": "22:00-06:00"}})
+        self.clock.now = datetime(2026, 12, 11, 19, 0)
+        self.assertEqual(self.layout.current_mode(), "evening")
+        self.assertEqual(self.layout.placed_ids(), ["c"])
+        self.layout.move("a", 0, mode="default")              # any write saves version 2
+        data = self.saved()
+        self.assertEqual(data["version"], 2)
+        self.assertEqual(data["schedule"]["evening"], "18:00-22:00")
+
+    def test_v1_cleared_schedule_stays_cleared(self):
+        self.write_raw({"version": 1, "layouts": {"default": ["a"]}, "schedule": {}})
+        self.clock.now = datetime(2026, 12, 11, 19, 0)
+        self.assertEqual(self.layout.current_mode(), "default")
+
+    def test_v2_without_evening_is_left_alone(self):
+        self.write_raw({"version": 2, "layouts": {"default": ["a"]},
+                        "schedule": {"night": "22:00-06:00"}})
+        self.clock.now = datetime(2026, 12, 11, 19, 0)
         self.assertEqual(self.layout.current_mode(), "default")
 
     def test_no_schedule_mode_is_sticky(self):

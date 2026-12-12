@@ -3,11 +3,12 @@
 Layouts live in ``cache/home_layout.json`` (gitignored)::
 
     {
-        "version": 1,
+        "version": 2,
         "slots": 4,
         "active": "default",
         "layouts": {"default": ["calendar.next", "bambu.print"], "night": []},
-        "schedule": {"morning": "06:00-09:00", "night": "22:00-06:00"},
+        "schedule": {"morning": "06:00-09:00", "evening": "18:00-22:00",
+                     "night": "22:00-06:00"},
         "override": {"mode": "night", "until": 1765515600}
     }
 
@@ -15,11 +16,15 @@ With no file the strip is filled with the first ``slots`` registered widgets by
 priority, skipping ones that still need setup, and nothing is written until the
 user first edits (edit mode or the ``home_*`` events).
 
-Modes: ``default``, ``morning`` and ``night``. The mode on screen is, in order:
+Modes: ``default``, ``morning``, ``evening`` and ``night``. The mode on screen is, in order:
 a manual ``override`` that hasn't expired, the ``schedule`` window containing
 the current time, then ``active``. A mode with no saved list shows the default
 list, so the stock schedule changes nothing until a mode is customised; the first
 edit of a mode starts from a copy of the default list.
+
+Version 1 files predate ``evening``: reading one adds the stock evening window
+to its schedule (unless the schedule was cleared), and the next write saves it
+as version 2.
 
 An id whose screen has been removed is skipped when placing chips but kept in the
 file, so reinstalling the screen brings the chip back.
@@ -43,9 +48,24 @@ LAYOUT_FILE = "cache/home_layout.json"
 DEFAULT_SLOTS = 4
 MAX_SLOTS = 4
 DEFAULT_MODE = "default"
-MODES = ("default", "morning", "night")
-MODE_LABELS = {"default": "Default", "morning": "Morning", "night": "Night"}
-DEFAULT_SCHEDULE = {"morning": "06:00-09:00", "night": "22:00-06:00"}
+MODES = ("default", "morning", "evening", "night")
+MODE_LABELS = {"default": "Default", "morning": "Morning", "evening": "Evening", "night": "Night"}
+DEFAULT_SCHEDULE = {"morning": "06:00-09:00", "evening": "18:00-22:00", "night": "22:00-06:00"}
+LAYOUT_VERSION = 2
+
+
+def upgrade(data):
+    """Bring a parsed layout file up to LAYOUT_VERSION in place; return it."""
+    try:
+        version = int(data.get("version", 1))
+    except (TypeError, ValueError):
+        version = 1
+    if version < 2:
+        schedule = data.get("schedule")
+        if isinstance(schedule, dict) and schedule and "evening" not in schedule:
+            schedule["evening"] = DEFAULT_SCHEDULE["evening"]
+    data["version"] = LAYOUT_VERSION
+    return data
 
 
 class LayoutError(Exception):
@@ -114,7 +134,8 @@ def validate_schedule(schedule):
     clean = {}
     for mode, text in schedule.items():
         if mode not in MODES or mode == DEFAULT_MODE:
-            raise LayoutError(400, f"schedule mode must be one of: morning, night (got '{mode}')")
+            raise LayoutError(400, f"schedule mode must be one of: morning, evening, night "
+                                   f"(got '{mode}')")
         if text in (None, ""):
             continue                      # empty clears that mode's window
         if parse_window(text) is None:
@@ -168,6 +189,8 @@ class HomeLayout:
             if not isinstance(data, dict) or not isinstance(data.get("layouts"), dict):
                 PIHOME_LOGGER.error(f"HomeLayout: malformed {self._path}, using defaults")
                 data = None
+            else:
+                data = upgrade(data)
         except Exception as e:
             PIHOME_LOGGER.error(f"HomeLayout: unreadable {self._path}, using defaults: {e}")
         self._cache, self._cache_mtime = data, mtime
@@ -181,7 +204,7 @@ class HomeLayout:
         data = self.load()
         if data is not None:
             return copy.deepcopy(data)
-        return {"version": 1, "slots": DEFAULT_SLOTS, "active": DEFAULT_MODE,
+        return {"version": LAYOUT_VERSION, "slots": DEFAULT_SLOTS, "active": DEFAULT_MODE,
                 "layouts": {DEFAULT_MODE: self.default_ids(DEFAULT_SLOTS)},
                 "schedule": dict(DEFAULT_SCHEDULE)}
 

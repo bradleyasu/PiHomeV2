@@ -41,7 +41,7 @@ class TestLayoutEvents(unittest.TestCase):
         self.assertEqual(r["code"], 200)
         self.assertEqual(r["body"]["count"], 5)
         placed = {w["id"]: w["placed"] for w in r["body"]["widgets"]}
-        self.assertEqual(placed["a.x"], ["default", "morning", "night"])
+        self.assertEqual(placed["a.x"], ["default", "morning", "evening", "night"])
         self.assertEqual(placed["e.x"], [])
 
     def test_add_full_then_replace_then_move_remove(self):

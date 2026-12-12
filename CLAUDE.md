@@ -595,7 +595,7 @@ class StatusWidget(HomeWidgetProvider):
   Users edit it on the touchscreen (long-press empty wallpaper -> edit mode -> picker) or via
   the `home_widgets_list`, `home_layout_get`, `home_widget_add`/`_remove`/`_move` and
   `home_layout_mode` events (`events/homelayoutevents.py`). Layouts are per mode
-  (default/morning/night, scheduled). A screen never writes the layout itself.
+  (default/morning/evening/night, scheduled). A screen never writes the layout itself.
 - `sample()` is what the picker shows, so make it realistic and fully populated.
 - References: `screens/Calendar/widgets/next_event.py` (list),
   `screens/BambuLab/widgets/print_widget.py` (progress),

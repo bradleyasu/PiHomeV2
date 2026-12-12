@@ -14,12 +14,12 @@ Examples::
     {"type": "home_widget_remove", "id": "timers.next"}
     {"type": "home_widget_move", "id": "emporia.power", "index": 0}
     {"type": "home_layout_mode", "mode": "night"}
-    {"type": "home_layout_mode", "schedule": {"morning": "06:30-09:00", "night": "22:00-06:00"}}
+    {"type": "home_layout_mode", "schedule": {"morning": "06:30-09:00", "evening": "18:00-22:00", "night": "22:00-06:00"}}
 """
 
 from events.pihomeevent import PihomeEvent
 
-_MODES = {"default": "Default", "morning": "Morning", "night": "Night"}
+_MODES = {"default": "Default", "morning": "Morning", "evening": "Evening", "night": "Night"}
 
 
 def _layout():
@@ -167,7 +167,7 @@ class HomeWidgetMoveEvent(PihomeEvent):
 
 
 class HomeLayoutModeEvent(PihomeEvent):
-    """Switch the layout on screen now, and/or set the morning/night schedule.
+    """Switch the layout on screen now, and/or set the morning/evening/night schedule.
 
     With a schedule, a manual switch lasts until the next schedule boundary.
     """
