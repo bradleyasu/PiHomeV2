@@ -15,69 +15,51 @@
         Color:
             rgba: 1, 1, 1, 1
 
-    # ── Bell badge (bottom-right, app-wide) ─────────────────────────────────────
+    # ── Bell badge (top-right, beside the Home weather pill) ───────────────────
+    # Matches the weather pill's glass so the two read as one row. The wrapper
+    # lets Home hide the bell under its own top sheets (suppress_t) without
+    # fighting the badge's own reveal animation.
     FloatLayout:
-        id: badge
-        size_hint: None, None
-        size: dp(56), dp(56)
-        pos: root.width - self.width - dp(16), dp(16)
-        opacity: 0
+        id: badge_wrap
+        size_hint: 1, 1
+        pos: root.pos
+        opacity: 1 - root.suppress_t
 
-        canvas.before:
-            # Scale the whole badge (incl. children) from its center for the
-            # reveal "pop"; PopMatrix is in canvas.after.
-            PushMatrix
-            Scale:
-                origin: self.center
-                x: root.badge_scale
-                y: root.badge_scale
-            Color:
-                rgba: root.card_color
-            Ellipse:
-                pos: self.pos
-                size: self.size
-            # Border matching the Weather widget card
-            Color:
-                rgba: root.card_border_color
-            Line:
-                ellipse: self.x + dp(1), self.y + dp(1), self.width - dp(2), self.height - dp(2)
-                width: 1.2
-            Color:
-                rgba: 1, 1, 1, 1
-        canvas.after:
-            PopMatrix
-
-        # Bell glyph
-        Label:
-            text: ""
-            font_name: "MaterialIcons"
-            font_size: sp(26)
-            color: root.text_color
-            size_hint: None, None
-            size: self.parent.size
-            pos: self.parent.pos
-            halign: "center"
-            valign: "middle"
-            text_size: self.size
-
-        # Count bubble (top-right of the bell)
         FloatLayout:
+            id: badge
             size_hint: None, None
-            size: dp(22), dp(22)
-            pos: self.parent.right - self.width + dp(2), self.parent.top - self.height + dp(2)
+            size: dp(44), dp(44)
+            pos: root.width - self.width - dp(16), root.height - self.height - dp(14)
+            opacity: 0
+
             canvas.before:
+                # Scale the whole badge (incl. children) from its center for the
+                # reveal "pop"; PopMatrix is in canvas.after.
+                PushMatrix
+                Scale:
+                    origin: self.center
+                    x: root.badge_scale
+                    y: root.badge_scale
                 Color:
-                    rgba: root.danger_color
+                    rgba: root.glass_color
                 Ellipse:
                     pos: self.pos
                     size: self.size
                 Color:
+                    rgba: root.glass_border_color
+                Line:
+                    ellipse: self.x, self.y, self.width, self.height
+                    width: dp(1)
+                Color:
                     rgba: 1, 1, 1, 1
+            canvas.after:
+                PopMatrix
+
+            # Bell glyph
             Label:
-                text: root.count_label
-                font_name: "Nunito"
-                bold: True
-                font_size: sp(11)
+                text: "\ue7f4"
+                font_name: "MaterialIcons"
+                font_size: sp(22)
                 color: 1, 1, 1, 1
                 size_hint: None, None
                 size: self.parent.size
@@ -85,6 +67,34 @@
                 halign: "center"
                 valign: "middle"
                 text_size: self.size
+
+            # Count bubble (top-right of the bell), in the theme accent
+            FloatLayout:
+                size_hint: None, None
+                size: max(dp(17), count_lbl.texture_size[0] + dp(8)), dp(17)
+                pos: self.parent.right - self.width - dp(2), self.parent.top - self.height - dp(2)
+                canvas.before:
+                    Color:
+                        rgba: root.accent_color
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [self.height / 2]
+                    Color:
+                        rgba: 1, 1, 1, 1
+                Label:
+                    id: count_lbl
+                    text: root.count_label
+                    font_name: "Nunito"
+                    bold: True
+                    font_size: sp(11)
+                    color: 0.13, 0.12, 0.11, 1
+                    size_hint: None, None
+                    size: self.parent.size
+                    pos: self.parent.pos
+                    halign: "center"
+                    valign: "middle"
+                    text_size: self.size
 
     # ── Slide-in panel ──────────────────────────────────────────────────────────
     BoxLayout:

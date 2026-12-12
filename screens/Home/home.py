@@ -72,6 +72,9 @@ class HomeScreen(PiHomeScreen):
     # Edit mode: 0 = off, 1 = on (animated; dims the clock, hides the weather pill)
     edit_t = NumericProperty(0)
 
+    # 0..1 while the notification bell shows; the weather pill slides left by it
+    bell_t = NumericProperty(0)
+
     is_first_run = True
 
     # ── HA favorites panel state ──────────────────────────────────────────────
@@ -100,6 +103,7 @@ class HomeScreen(PiHomeScreen):
         from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
         if NOTIFICATION_CENTER.parent is None:
             self.add_widget(NOTIFICATION_CENTER)
+        NOTIFICATION_CENTER.bind(bell_t=lambda _i, v: setattr(self, "bell_t", v))
 
 
     def on_enter(self, *args):
@@ -165,6 +169,7 @@ class HomeScreen(PiHomeScreen):
         if self._weather_panel is None and self._quick is None:
             self._weather_panel = WeatherPanel(on_close=lambda: self.close_weather_panel(animate=False))
             self.ids.home_root.add_widget(self._weather_panel)
+            self._sync_bell()
 
     def close_weather_panel(self, animate=True):
         panel = self._weather_panel
@@ -176,6 +181,13 @@ class HomeScreen(PiHomeScreen):
         self._weather_panel = None
         if panel.parent is not None:
             panel.parent.remove_widget(panel)
+        self._sync_bell()
+
+    def _sync_bell(self):
+        """Hide the notification bell under Home's own top sheets."""
+        from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
+        NOTIFICATION_CENTER.suppress(self.editing or self._quick is not None
+                                     or self._weather_panel is not None)
 
     # ── Edit mode (long-press empty wallpaper) ────────────────────────────────
 
@@ -256,6 +268,7 @@ class HomeScreen(PiHomeScreen):
         Animation.cancel_all(self, "edit_t")
         Animation(edit_t=1, t="out_cubic", d=0.25).start(self)
         self.ids.context_strip.start_editing(mode, self._open_picker_add, self._open_picker_replace)
+        self._sync_bell()
 
     def exit_edit_mode(self):
         if not self.editing:
@@ -267,6 +280,7 @@ class HomeScreen(PiHomeScreen):
         self.locked = False
         Animation.cancel_all(self, "edit_t")
         Animation(edit_t=0, t="out_cubic", d=0.25).start(self)
+        self._sync_bell()
 
     def _edit_tab(self, mode):
         self._edit_bar.edit_mode = mode
@@ -399,6 +413,7 @@ class HomeScreen(PiHomeScreen):
         from composites.HomeAssistant.quickcontrols import QuickControls
         self._quick = QuickControls(on_close=self._quick_closed, on_edit=self._edit_ha_favorites)
         self.ids.home_root.add_widget(self._quick)
+        self._sync_bell()
 
     def close_quick_controls(self, animate=True):
         if self._quick is None:
@@ -412,6 +427,7 @@ class HomeScreen(PiHomeScreen):
         q, self._quick = self._quick, None
         if q is not None and q.parent is not None:
             q.parent.remove_widget(q)
+        self._sync_bell()
 
     def _edit_ha_favorites(self):
         try:

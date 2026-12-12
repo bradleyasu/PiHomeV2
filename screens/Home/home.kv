@@ -145,7 +145,7 @@
         # ── Weather pill — top-right, hidden until splash finishes ────────────
         WeatherPill:
             id: weather_widget
-            pos: root.width - self.width - dp(16), root.height - self.height - dp(14)
+            pos: root.width - self.width - dp(16) - dp(52) * root.bell_t, root.height - self.height - dp(14)
             opacity: root.weather_opacity * (1 - root.edit_t) * (1 if root.weather_on else 0)
             on_release: root.on_weather_pill()
 

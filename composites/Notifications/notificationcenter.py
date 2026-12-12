@@ -26,7 +26,7 @@ _PANEL_W = dp(360)
 
 
 class NotificationCenter(FloatLayout):
-    """App-wide notification center: a bottom-right bell badge plus a right-side
+    """App-wide notification center: a top-right bell badge plus a right-side
     slide-in panel listing active notifications.
 
     Owns the notification model and its persistence (``cache/notifications.json``)
@@ -44,6 +44,13 @@ class NotificationCenter(FloatLayout):
     panel_width = NumericProperty(_PANEL_W)
     dim_opacity = NumericProperty(0)
     badge_scale = NumericProperty(1.0)   # drives the badge "pop" on reveal
+    # 0..1 while the bell is shown; Home slides the weather pill left by it.
+    bell_t      = NumericProperty(0)
+    # 0..1 while the host hides the bell under its own top sheet (suppress()).
+    suppress_t  = NumericProperty(0)
+    # Same glass as the Home weather pill, so the two read as one row.
+    glass_color        = ColorProperty((0.08, 0.09, 0.10, 0.55))
+    glass_border_color = ColorProperty((1, 1, 1, 0.16))
 
     # ── palette (pulled from the active theme at init) ──────────────────────────
     bg_color     = ColorProperty(Theme().get_color(Theme().BACKGROUND_PRIMARY))
@@ -232,6 +239,8 @@ class NotificationCenter(FloatLayout):
         if self.count <= 0:
             Animation.cancel_all(badge, "opacity")
             Animation(opacity=0, d=0.2).start(badge)
+            Animation.cancel_all(self, "bell_t")
+            Animation(bell_t=0, t="out_cubic", d=0.3).start(self)
             return
         # Keep the badge hidden until the startup animation has finished.
         if not self._startup_done:
@@ -248,9 +257,22 @@ class NotificationCenter(FloatLayout):
         badge = self.ids.badge
         Animation.cancel_all(badge, "opacity")
         Animation.cancel_all(self, "badge_scale")
+        Animation.cancel_all(self, "bell_t")
         badge.opacity = 1
         self.badge_scale = 0.0
         Animation(badge_scale=1.0, t="out_back", d=0.45).start(self)
+        Animation(bell_t=1, t="out_cubic", d=0.3).start(self)
+
+    def suppress(self, hidden):
+        """Hide the bell while the host shows its own top sheet (Home's quick
+        controls, weather panel, edit mode). Touch is ignored while hidden."""
+        Animation.cancel_all(self, "suppress_t")
+        Animation(suppress_t=1 if hidden else 0, d=0.18).start(self)
+
+    @property
+    def badge_active(self):
+        return self.count > 0 and self.suppress_t < 0.5 and \
+            "badge" in self.ids and self.ids.badge.opacity > 0
 
     def on_startup_complete(self):
         """Called once the Home startup animation has revealed the controls.
@@ -340,8 +362,7 @@ class NotificationCenter(FloatLayout):
             super().on_touch_down(touch)
             return True
         # Panel closed: only the badge is interactive.
-        if self.count > 0 and "badge" in self.ids and \
-                self.ids.badge.collide_point(*touch.pos):
+        if self.badge_active and self.ids.badge.collide_point(*touch.pos):
             self.open_panel()
             return True
         return False
