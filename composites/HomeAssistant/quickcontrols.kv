@@ -147,6 +147,8 @@
             size_hint_y: None
             height: dp(44)
             spacing: dp(12)
+            # Clear the app-menu (hamburger) overlay at the top-left
+            padding: dp(38), 0, 0, 0
             BoxLayout:
                 orientation: "vertical"
                 Label:
@@ -183,6 +185,8 @@
                 # Fewer than 8 favourites keep full-size tiles in place
                 row_default_height: (self.height - dp(10)) / 2
                 row_force_default: True
+                col_default_width: (self.width - dp(30)) / 4
+                col_force_default: True
             Label:
                 text: root.empty_text
                 font_name: "Nunito"
