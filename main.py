@@ -11,14 +11,6 @@ os.environ["KIVY_VIDEO"] = "video_ffpyplayer"
 # exist here: every login waited on timeouts. Skip that lookup.
 os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")
 
-# The root logger has no level, so third-party DEBUG output (botocore logs full
-# tracebacks there) reached Kivy's stderr handler and, via systemd, grew
-# pihome-error.log to gigabytes. Default to INFO, and quiet the chattiest libs.
-# Kivy's own logger keeps its log_level setting.
-import logging
-logging.getLogger().setLevel(logging.INFO)
-for _noisy in ("botocore", "boto3", "s3transfer", "urllib3", "pycognito"):
-    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 # CONFIG has no Kivy dependency — safe to import before Window creation.
 from util.configuration import CONFIG
@@ -30,6 +22,16 @@ Config.set('kivy', 'keyboard_mode', 'systemandmulti')
 Config.set('graphics', 'verify_gl_main_thread', '0')
 Config.set('graphics', 'width', str(CONFIG.get_int('window', 'width', 800)))
 Config.set('graphics', 'height', str(CONFIG.get_int('window', 'height', 480)))
+
+# Third-party DEBUG output (botocore full tracebacks, a line per Home Assistant
+# websocket message) reached Kivy's stderr handler and, via systemd, grew
+# pihome-error.log to gigabytes. Importing Kivy (just above) resets the root
+# logger to NOTSET, so set it AFTER that import, then quiet the chattiest libs.
+# Kivy's own logger keeps its log_level setting.
+import logging
+logging.getLogger().setLevel(logging.INFO)
+for _noisy in ("botocore", "boto3", "s3transfer", "urllib3", "pycognito", "websockets"):
+    logging.getLogger(_noisy).setLevel(logging.WARNING)
 
 # Now safe to import modules that create the Window / GL context
 from networking.poller import POLLER
