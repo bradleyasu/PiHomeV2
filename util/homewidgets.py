@@ -86,6 +86,12 @@ class HomeWidgetProvider:
     def on_hidden(self):
         """The widget left the screen. Stop polling here."""
 
+    def on_tap(self):
+        """The chip was tapped (main thread). Return True if handled here, e.g. a
+        widget that controls a device; False runs the declared ``tap`` instead.
+        A hold on the chip always runs the declared ``tap``."""
+        return False
+
     def publish(self):
         """Tell Home this widget's values changed. Safe from any thread."""
         reg = self._registry

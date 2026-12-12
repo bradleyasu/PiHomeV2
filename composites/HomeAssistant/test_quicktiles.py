@@ -112,6 +112,25 @@ class FavouriteWidgets(unittest.TestCase):
         self.assertEqual([e.id for e in reg.list()], ["ha.fav.light.a"])
         self.assertIn(("unregistered", ["ha.fav.switch.b"]), events)
 
+    def test_tap_plan_toggles_a_light_and_guesses_the_new_state(self):
+        from composites.HomeAssistant import favwidgets as fw
+        domain, service, data, guess = fw.tap_plan("light.lamp", st("off", friendly_name="Lamp"))
+        self.assertEqual((domain, service, data, guess["state"]), ("light", "turn_on", {}, "on"))
+        self.assertEqual(fw.payload("light.lamp", guess)["value"], "On")
+        _, service, _, guess = fw.tap_plan("switch.fan", st("on"))
+        self.assertEqual((service, guess["state"]), ("turn_off", "off"))
+
+    def test_tap_plan_declines_read_only_and_locked(self):
+        from composites.HomeAssistant import favwidgets as fw
+        self.assertIsNone(fw.tap_plan("sensor.temp", st("21", unit_of_measurement="C")))
+        self.assertIsNone(fw.tap_plan("lock.front_door", st("locked")))
+        self.assertIsNone(fw.tap_plan("light.gone", None))
+        self.assertEqual(fw.tap_plan("lock.front_door", st("unlocked"))[1], "lock")
+
+    def test_tap_plan_runs_scenes(self):
+        from composites.HomeAssistant import favwidgets as fw
+        self.assertEqual(fw.tap_plan("scene.movie", st("scening"))[:2], ("scene", "turn_on"))
+
 
 if __name__ == "__main__":
     unittest.main()

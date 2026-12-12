@@ -18,10 +18,10 @@
             size: self.size
             radius: [dp(14)]
         Color:
-            rgba: self.accent_color if (self.selected or self.lifted) else self.border_color
+            rgba: self.accent_color if (self.selected or self.lifted) else ((self.accent_color[0], self.accent_color[1], self.accent_color[2], max(self.border_color[3], self.flash)) if self.flash > 0 else self.border_color)
         Line:
             rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
-            width: dp(1.6) if (self.selected or self.lifted) else 1
+            width: dp(1.6) if (self.selected or self.lifted or self.flash > 0.2) else 1
     canvas.after:
         # Progress bar along the bottom edge (progress template only)
         Color:

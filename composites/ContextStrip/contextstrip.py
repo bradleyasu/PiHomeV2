@@ -44,6 +44,7 @@ _REMOVE_HIT = dp(40)       # square hit area for the remove badge (top-right)
 _HIT_ABOVE = dp(18)        # edit mode: touches this far above/below a chip still hit it
 _HIT_BELOW = dp(12)
 _SLIDE = 0.14              # seconds for chips to slide aside / settle
+_HOLD_S = 0.55             # press this long on a chip to run its declared tap (open the screen)
 
 
 def _tone_colors():
@@ -87,9 +88,64 @@ class HomeChip(ButtonBehavior, BoxLayout):
     editing = BooleanProperty(False)
     selected = BooleanProperty(False)       # knob focus in edit mode
     lifted = BooleanProperty(False)         # picked up by the knob or a finger
+    flash = NumericProperty(0)              # 1 -> 0 accent ring after a tap acted
+
+    __events__ = ("on_hold",)
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._hold_evt = None
+        self._held = False
+        self._down_pos = None
 
     def remove_hit(self, x, y):
         return self.editing and x >= self.right - _REMOVE_HIT and y >= self.top - _REMOVE_HIT + dp(4)
+
+    # ── Hold (outside edit mode): fires on_hold and swallows the release ──
+
+    def on_touch_down(self, touch):
+        handled = super().on_touch_down(touch)
+        if handled and not self.editing and self.state == "down":
+            self._held = False
+            self._down_pos = touch.pos
+            self._cancel_hold()
+            self._hold_evt = Clock.schedule_once(self._fire_hold, _HOLD_S)
+        return handled
+
+    def on_touch_move(self, touch):
+        p = self._down_pos
+        if p and self._hold_evt and (abs(touch.x - p[0]) > dp(12) or abs(touch.y - p[1]) > dp(12)):
+            self._cancel_hold()
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        self._cancel_hold()
+        return super().on_touch_up(touch)
+
+    def _cancel_hold(self):
+        if self._hold_evt is not None:
+            self._hold_evt.cancel()
+            self._hold_evt = None
+
+    def _fire_hold(self, _dt):
+        self._hold_evt = None
+        if self.state == "down" and not self.editing:
+            self._held = True
+            self.dispatch("on_hold")
+
+    def on_hold(self):
+        pass
+
+    def take_held(self):
+        """True once if the press that just ended was a hold (its release is moot)."""
+        held, self._held = self._held, False
+        return held
+
+    def pulse(self):
+        """Brief accent ring: the tap did something."""
+        Animation.cancel_all(self, "flash")
+        self.flash = 1
+        Animation(flash=0, d=0.6, t="out_quad").start(self)
 
 
 MEDIA_SLOTS = 2          # the Now Playing chip is two slots wide
@@ -152,7 +208,7 @@ class ContextStrip(Widget):
         self._chips = []
         for _ in range(MAX_SLOTS):
             chip = HomeChip()
-            chip.bind(on_release=self._on_chip_release)
+            chip.bind(on_release=self._on_chip_release, on_hold=self._on_chip_hold)
             self._chips.append(chip)
         self._adds = []
         for i in range(MAX_SLOTS):
@@ -547,8 +603,17 @@ class ContextStrip(Widget):
             PIHOME_LOGGER.error(f"ContextStrip: media tap failed: {e}")
 
     def _on_chip_release(self, chip):
-        if self.editing:
+        if self.editing or chip.take_held():
             return
+        self._chip_action(chip, hold=False)
+
+    def _on_chip_hold(self, chip):
+        if not self.editing:
+            self._chip_action(chip, hold=True)
+
+    def _chip_action(self, chip, hold):
+        """A tap lets the provider act first (e.g. toggle a light); a hold, or a
+        tap the provider declines, runs the widget's declared ``tap``."""
         wid = chip.widget_id
         entry = HOME_WIDGETS.get(wid)
         if entry is None:
@@ -558,6 +623,9 @@ class ContextStrip(Widget):
         try:
             if HOME_WIDGETS.status_of(wid) == STATUS_NEEDS_SETUP:
                 PIHOME_SCREEN_MANAGER.goto(_SETTINGS_SCREEN)
+                return
+            if not hold and entry.provider is not None and entry.provider.on_tap():
+                chip.pulse()
                 return
             tap = entry.tap or {}
             if "screen" in tap:
