@@ -71,7 +71,7 @@
             # Count bubble (top-right of the bell), in the theme accent
             FloatLayout:
                 size_hint: None, None
-                size: max(dp(17), count_lbl.texture_size[0] + dp(8)), dp(17)
+                size: (dp(17) if len(root.count_label) < 2 else dp(24)), dp(17)
                 pos: self.parent.right - self.width - dp(2), self.parent.top - self.height - dp(2)
                 canvas.before:
                     Color:
@@ -83,7 +83,6 @@
                     Color:
                         rgba: 1, 1, 1, 1
                 Label:
-                    id: count_lbl
                     text: root.count_label
                     font_name: "Nunito"
                     bold: True
