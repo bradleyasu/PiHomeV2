@@ -257,7 +257,6 @@ class ContextStrip(Widget):
             for w in order:
                 self.add_widget(w)
             self._order = order
-            self.empty = not order
             self._placed = ids
             self._shown = shown
             self._resize()
@@ -265,6 +264,9 @@ class ContextStrip(Widget):
             self._apply_selection()
             if self._visible:
                 HOME_WIDGETS.set_visible(shown)
+        # Outside the rebuild branch: the first refresh of an empty layout
+        # matches the initial [] state and skips the rebuild.
+        self.empty = not self._order
         for wid in self._shown:
             self._draw(wid)
 
