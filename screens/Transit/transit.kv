@@ -147,7 +147,7 @@
     height: dp(20)
     spacing: dp(6)
     Label:
-        text: root.glyph
+        text: root.glyph if root.text else ''
         font_name: 'MaterialIcons'
         font_size: sp(17)
         color: root.tint
@@ -571,7 +571,7 @@
                                 font_size: sp(21)
                                 radius: dp(12)
                                 size_hint: None, None
-                                size: dp(54), dp(44)
+                                size: (dp(54) if root.h_name else 0), dp(44)
                                 pos_hint: {'top': 1}
                                 opacity: 1 if root.h_name else 0
                             Label:
