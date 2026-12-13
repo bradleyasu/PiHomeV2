@@ -12,15 +12,19 @@ class Timer:
     ``paused_left`` while paused, so pausing costs nothing and a restored timer
     picks up where it was. Listeners fire once, when the timer finishes *or* is
     cancelled; check ``cancelled`` to tell the two apart. ``on_complete`` (a
-    PihomeEvent dict) runs only when it really finishes.
+    PihomeEvent dict) runs only when it really finishes; ``event_ok`` then
+    says whether it worked. ``alert`` asks for the Done screen as well: without
+    it a timer with an event just runs the event.
     """
 
-    def __init__(self, duration=0, label=None, on_complete=None, remaining=None, paused=False):
+    def __init__(self, duration=0, label=None, on_complete=None, remaining=None, paused=False, alert=False):
         if label is None:
             label = "{} second timer".format(duration)
         self.label = label
         self.duration = float(duration)          # the whole length, grows with add_time
         self.on_complete = on_complete
+        self.alert = bool(alert)
+        self.event_ok = None
         self.listeners = []
         self.timer_thread = None
         self._stop_event = threading.Event()
@@ -54,6 +58,7 @@ class Timer:
             "remaining": self.remaining(),
             "deadline": self.deadline,
             "paused": self.paused,
+            "alert": self.alert,
         }
 
     @classmethod
@@ -70,7 +75,8 @@ class Timer:
             left = duration - (now - float(d.get("start_time") or now))
         if left <= 0:
             return None
-        return cls(duration, d.get("label"), d.get("on_complete"), remaining=left, paused=bool(d.get("paused")))
+        return cls(duration, d.get("label"), d.get("on_complete"), remaining=left, paused=bool(d.get("paused")),
+                   alert=bool(d.get("alert")))
 
     # ── control ──
 
@@ -155,10 +161,19 @@ class Timer:
         if self.cancelled:
             return
         event = self.generate_event(self.on_complete)
-        if event is not None:
+        if event is None:
+            self.event_ok = False
+            return
+        try:
             # execute_safe: listeners fire from the timer's update thread, but
             # events touch Kivy state, so marshal onto the main thread.
-            event.execute_safe()
+            resp = event.execute_safe()
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Timer '{self.label}': event failed: {e}")
+            self.event_ok = False
+            return
+        code = resp.get("code") if isinstance(resp, dict) else None
+        self.event_ok = not (isinstance(code, int) and code >= 400)
 
     def generate_event(self, event_json):
         if event_json is None:

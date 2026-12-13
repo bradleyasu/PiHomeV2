@@ -58,7 +58,7 @@ class TsRow(ButtonBehavior, BoxLayout):
         if t.paused:
             self.sub = "Paused"
         else:
-            self.sub = tv.done_at(left, now) + (", under a minute" if left < tv.WARN_S else "")
+            self.sub = tv.event_sub(tv.done_at(left, now), t.on_complete) + (", under a minute" if left < tv.WARN_S else "")
         self.time = tv.clock(left)
         self.frac = left / t.duration if t.duration > 0 else 0
         self.tone = tone_color(left, t.paused)
@@ -251,7 +251,7 @@ class TimerScreen(PiHomeScreen):
             self.c_badge = "PAUSED"
         else:
             self.c_badge = "FINISHES NEXT" if order and order[0] is t else "RUNNING"
-        self.c_done_at = "Paused" if t.paused else tv.done_at(left, now)
+        self.c_done_at = "Paused" if t.paused else tv.event_sub(tv.done_at(left, now), t.on_complete)
         self.c_name = t.label or ""
         self.c_time = tv.clock(left)
         self.c_of = "of " + tv.clock(t.duration)

@@ -7,7 +7,8 @@
     size_hint: None, None
     height: dp(44)
     width: self.minimum_width if self.shown else 0
-    padding: dp(7), 0, dp(12), 0
+    # Without the event marker, take back the spacing its empty slot adds.
+    padding: dp(7), 0, (dp(12) if root.has_event else dp(4)), 0
     spacing: dp(8)
     canvas.before:
         Color:
@@ -56,6 +57,14 @@
         color: root.note_color
         size_hint_x: None
         width: self.texture_size[0]
+    Label:
+        # Runs an event when it finishes (instead of ringing).
+        text: '\ue3e7' if root.has_event else ''
+        font_name: 'MaterialIcons'
+        font_size: sp(16)
+        color: root.note_color
+        size_hint_x: None
+        width: self.texture_size[0] if root.has_event else 0
     Label:
         text: root.more
         font_name: 'NunitoExtraBold'

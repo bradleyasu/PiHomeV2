@@ -168,7 +168,7 @@ class TimerDoneScreen(PiHomeScreen):
         cur = self._current
         self._done()
         if cur:
-            self._drawer().create_timer(cur[1], cur[0], cur[2])
+            self._drawer().create_timer(cur[1], cur[0], cur[2], alert=True)
 
     def activate(self, index):
         if index == FOCUS_ONE:

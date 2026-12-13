@@ -74,5 +74,17 @@ class TestTimer(unittest.TestCase):
         self.assertIsNone(Timer.from_dict({"label": "Old", "duration": 10, "start_time": now - 40}, now=now))
 
 
+class AlertTest(unittest.TestCase):
+    def test_alert_round_trips(self):
+        t = Timer(60, "Lamp", {"type": "toast"}, alert=True)
+        self.assertTrue(Timer.from_dict(t.to_dict()).alert)
+        self.assertFalse(Timer.from_dict(Timer(60, "x").to_dict()).alert)
+
+    def test_bad_event_is_not_ok(self):
+        t = Timer(60, "Lamp", {"type": "no_such_event_type"})
+        t.process_on_complete()
+        self.assertFalse(t.event_ok)
+
+
 if __name__ == "__main__":
     unittest.main()

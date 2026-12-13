@@ -33,6 +33,7 @@ class HomeTimerChip(ButtonBehavior, BoxLayout):
     time = StringProperty("")
     name = StringProperty("")
     more = StringProperty("")
+    has_event = BooleanProperty(False)
     frac = NumericProperty(1.0)
     tone = ColorProperty([1, 1, 1, 1])
     time_color = ColorProperty([1, 1, 1, 1])
@@ -86,6 +87,7 @@ class HomeTimerChip(ButtonBehavior, BoxLayout):
         name = t.label or ""
         self.name = name if len(name) <= NAME_MAX else name[:NAME_MAX - 3].rstrip() + "..."
         self.more = "+%d" % (len(order) - 1) if len(order) > 1 else ""
+        self.has_event = bool(t.on_complete)
         self.frac = left / t.duration if t.duration > 0 else 0
         self.tone = tone_color(left, t.paused)
         self.time_color = time_color(left, t.paused, (1, 1, 1, 1))

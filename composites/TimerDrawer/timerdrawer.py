@@ -73,7 +73,7 @@ class TdRow(BoxLayout):
         left = t.remaining()
         self.name = t.label or ""
         self.time = tv.clock(left)
-        self.sub = "Paused" if t.paused else "of " + tv.clock(t.duration)
+        self.sub = "Paused" if t.paused else tv.event_sub("of " + tv.clock(t.duration), t.on_complete)
         self.frac = left / t.duration if t.duration > 0 else 0
         self.tone = tone_color(left, t.paused)
         self.time_color = time_color(left, t.paused, self.drawer.text_color if self.drawer else (1, 1, 1, 1))
@@ -175,12 +175,12 @@ class TimerDrawer(FloatLayout):
         timer.start()
         self._changed(save)
 
-    def create_timer(self, duration, label, on_complete=None, remember=True):
+    def create_timer(self, duration, label, on_complete=None, remember=True, alert=False):
         """Start a timer. ``remember`` puts named ones on the Start again
         lists; extra time from the Done screen passes False."""
         duration = max(1, int(duration))
         label = (label or "").strip() or tv.auto_label(duration)
-        timer = Timer(duration, label, on_complete)
+        timer = Timer(duration, label, on_complete, alert=alert)
         self.add_timer(timer)
         if remember:
             TIMER_RECENTS.record(label, duration)
@@ -210,7 +210,21 @@ class TimerDrawer(FloatLayout):
             self.timers.remove(timer)
         self._changed()
         if timer.finished and not timer.cancelled:
-            self._announce(timer)
+            if tv.is_quiet(timer.on_complete, timer.alert):
+                self._report_event(timer)
+            else:
+                self._announce(timer)
+
+    def _report_event(self, timer):
+        """A quiet timer: its event already ran, so just say so."""
+        try:
+            from util.rulestore import describe_event
+            from events.notificationevent import NotificationEvent
+            title, desc, level = tv.event_note(timer.label, describe_event(timer.on_complete),
+                                               timer.event_ok)
+            NotificationEvent(title=title, description=desc, level=level).execute()
+        except Exception as e:
+            PIHOME_LOGGER.error(f"TimerDrawer: could not report the timer event: {e}")
 
     def _announce(self, timer):
         try:

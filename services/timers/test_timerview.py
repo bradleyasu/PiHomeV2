@@ -62,6 +62,24 @@ class Recents(unittest.TestCase):
             self.assertEqual(labels, [("pizza", 780), ("Eggs", 420)])
 
 
+class EventTimerTest(unittest.TestCase):
+    def test_quiet(self):
+        ev = {"type": "toast", "message": "hi"}
+        self.assertTrue(tv.is_quiet(ev, False))
+        self.assertFalse(tv.is_quiet(ev, True))
+        self.assertFalse(tv.is_quiet(None, False))
+        self.assertFalse(tv.is_quiet({}, False))
+
+    def test_sub(self):
+        self.assertEqual(tv.event_sub("of 5:00", None), "of 5:00")
+        self.assertEqual(tv.event_sub("of 5:00", {"type": "x"}), "of 5:00, then runs an event")
+
+    def test_note(self):
+        self.assertEqual(tv.event_note("Lamp", "toast: hi", True),
+                         ("Lamp", "Timer finished and ran toast: hi", "success"))
+        self.assertEqual(tv.event_note("", "x", False)[0::2], ("Timer", "error"))
+
+
 if __name__ == "__main__":
     unittest.main()
 

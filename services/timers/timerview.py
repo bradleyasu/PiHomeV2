@@ -128,3 +128,23 @@ def start_button_visible(mode, hours, now=None):
         if (start <= minute < end) if start < end else (minute >= start or minute < end):
             return True
     return False
+
+
+# ── Timers that run an event ──
+
+def is_quiet(on_complete, alert):
+    """A timer with an event and no alert runs the event instead of ringing."""
+    return bool(on_complete) and not alert
+
+
+def event_sub(base, on_complete):
+    """A row's subtitle, with a note when the timer will run an event."""
+    return base + ", then runs an event" if on_complete else base
+
+
+def event_note(label, action, ok):
+    """Title, description and level of the notification a quiet timer posts."""
+    title = label or "Timer"
+    if ok:
+        return title, "Timer finished and ran " + action, "success"
+    return title, "Timer finished but could not run " + action, "error"
