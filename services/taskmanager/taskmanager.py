@@ -136,6 +136,62 @@ class TaskManager():
     def get_tasks(self):
         return self.tasks
 
+    # ── Acting on a task (prompt screen and task list) ──
+
+    @staticmethod
+    def _fire(event_json, what, task):
+        if not event_json:
+            return
+        try:
+            PihomeEventFactory.create_event_from_dict(event_json).execute_safe()
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Task '{task.name}': {what} event failed: {e}")
+
+    def complete_task(self, task):
+        """Done: mark it completed and run its on_confirm event."""
+        task.set_status(TaskStatus.COMPLETED)
+        self._fire(task.on_confirm, "on_confirm", task)
+
+    def dismiss_task(self, task):
+        """Skip / dismiss: mark it canceled and run its on_cancel event."""
+        task.set_status(TaskStatus.CANCELED)
+        self._fire(task.on_cancel, "on_cancel", task)
+
+    def complete_early(self, task):
+        """Done before it came due. A repeating task books its next one now,
+        since that normally happens when it comes due."""
+        if isinstance(task, ScheduledTask):
+            task.schedule_next()
+        self.complete_task(task)
+
+    def snooze_task(self, task, until):
+        """Bring the task back at *until*. A snooze is not a cancel: no
+        on_cancel event runs and the task keeps its name and id."""
+        if isinstance(task, ScheduledTask):
+            if getattr(task, "orig_start", None) is None:
+                task.orig_start = task.start_time
+            task.start_time = until
+            task.terminated_at = None
+            task.status = TaskStatus.PENDING
+            self.serialize_tasks()
+        else:
+            # Event tasks have no time of their own: a timed one-off stands in.
+            copy = ScheduledTask(task.name, task.description, until, TaskStatus.PENDING, task.priority,
+                                 task.is_passive, 0, task.on_run, task.on_confirm, task.on_cancel,
+                                 getattr(task, "background_image", None), cacheable=False)
+            task.set_status(TaskStatus.CANCELED)
+            self.add_task(copy)
+        PIHOME_LOGGER.info(f"Snoozed task '{task.name}' until {until}")
+
+    def push_task(self, task, delta):
+        """Move a pending timed task later (the list's 'Push 1 h')."""
+        if not isinstance(task, ScheduledTask):
+            return
+        if getattr(task, "orig_start", None) is None:
+            task.orig_start = task.start_time
+        task.start_time = max(task.start_time, datetime.now()) + delta
+        self.serialize_tasks()
+
     def get_task_by_id(self, id):
         for task in self.tasks:
             if task.id == id:
@@ -298,10 +354,19 @@ class ScheduledTask(Task):
         # non passive tasks are marked as completed or canceled by the user in the TaskScreen
     
     def schedule_next(self):
-        if self.repeat_days > 0:
-            # schedule the next task
-            next_time = self.start_time + timedelta(days=self.repeat_days)
-            TASK_MANAGER.add_task(ScheduledTask(self.name, self.description, next_time, TaskStatus.PENDING, self.priority, self.is_passive, self.repeat_days, self.on_run, self.on_confirm, self.on_cancel))
+        """Book the next occurrence of a repeating task, once.
+
+        Runs when the task comes due, and again if a snoozed copy comes due or
+        it is completed early, so it remembers it already did. The next time is
+        counted from when the task was first due, not from a snoozed time."""
+        if self.repeat_days > 0 and not getattr(self, "next_scheduled", False):
+            self.next_scheduled = True
+            base = getattr(self, "orig_start", None) or self.start_time
+            next_time = base + timedelta(days=self.repeat_days)
+            TASK_MANAGER.add_task(ScheduledTask(
+                self.name, self.description, next_time, TaskStatus.PENDING, self.priority,
+                self.is_passive, self.repeat_days, self.on_run, self.on_confirm, self.on_cancel,
+                getattr(self, "background_image", None), getattr(self, "cacheable", True)))
             PIHOME_LOGGER.info(f"Scheduled next task: {self.name} for {next_time}")
 
 

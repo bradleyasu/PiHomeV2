@@ -1,161 +1,220 @@
 #:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 
-# Dynamic pill button — no extra Python file needed
-<TaskButton@ButtonBehavior+BoxLayout>:
-    size_hint_y: None
-    height: dp(48)
+<TaskPill>:
+    markup: True
+    font_name: 'Nunito'
+    font_size: sp(15)
+    bold: True
+    color: 0.957, 0.937, 0.910, 1
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.size
+    canvas.before:
+        Color:
+            rgba: self.fill
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(self.radius)]
+        Color:
+            rgba: (0.957, 0.937, 0.910, 1) if self.focused else self.line
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(self.radius)]
+            width: dp(2) if self.focused else dp(1)
+
 
 <TaskScreen>:
     name: 'task'
-
-    # Solid priority-tinted background + darkening scrim
     canvas.before:
         Color:
-            rgba: root.background
+            rgba: root.bg_dark
         Rectangle:
-            size: self.size
             pos: self.pos
+            size: self.size
+        # Soft priority glow, top right
         Color:
-            rgba: 0, 0, 0, 0.38
-        Rectangle:
-            size: self.size
-            pos: self.pos
+            rgba: root.prio_color[0], root.prio_color[1], root.prio_color[2], (0.10 if not root.background_image else 0)
+        Ellipse:
+            pos: self.right - dp(300), self.top - dp(300)
+            size: dp(420), dp(420)
 
-    # Optional background image
+    # The task's own picture, when it has one, under a dark veil so the words read
     NetworkImage:
         url: root.background_image
-        size_hint: 1, 1
+        size_hint: None, None
         size: root.size
         pos: root.pos
-        keep_ratio: True
+        stretch: True
+        k_ratio: True
         auto_refresh_interval: 0
-        opacity: 0 if root.background_image == '' else 1
-
-    # Centered card
-    FloatLayout:
+        opacity: 1 if root.background_image else 0
+    Widget:
+        size_hint: None, None
         size: root.size
         pos: root.pos
+        canvas:
+            Color:
+                rgba: 0, 0, 0, (0.62 if root.background_image else 0)
+            Rectangle:
+                pos: self.pos
+                size: self.size
 
+    BoxLayout:
+        orientation: 'horizontal'
+        padding: dp(44), dp(40), dp(44), dp(32)
+        spacing: dp(36)
+
+        # ── Left: what is due ────────────────────────────────────────────
         BoxLayout:
             orientation: 'vertical'
-            size_hint: None, None
-            width: dp(360)
-            height: self.minimum_height
-            pos_hint: {'center_x': 0.5, 'center_y': 0.5}
-            spacing: 0
+            spacing: dp(12)
 
-            canvas.before:
-                # Card body (accent identity comes from the priority badge and
-                # confirm button, not a top band)
-                Color:
-                    rgba: root.card_color
-                RoundedRectangle:
-                    size: self.size
-                    pos: self.pos
-                    radius: [dp(20)]
-
-            # Card content
             BoxLayout:
-                orientation: 'vertical'
                 size_hint_y: None
-                height: self.minimum_height
-                padding: dp(28), dp(24), dp(28), dp(24)
-                spacing: dp(12)
-
-                # Priority badge
+                height: dp(28)
+                spacing: dp(10)
                 Label:
-                    text: root.priority_label
-                    font_size: '12sp'
+                    markup: True
+                    text: '[font=MaterialIcons][/font]  ' + root.badge_text
+                    font_name: 'Nunito'
+                    font_size: sp(12)
                     bold: True
-                    font_name: 'Nunito'
-                    color: root.accent_color
-                    size_hint_y: None
-                    height: dp(20)
-                    halign: 'center'
-                    text_size: self.width, None
-
-                # Title
-                Label:
-                    text: root.title
-                    font_size: '26sp'
-                    bold: True
-                    font_name: 'Nunito'
-                    color: 1, 1, 1, 1
-                    size_hint_y: None
-                    height: max(dp(38), self.texture_size[1])
-                    halign: 'center'
-                    valign: 'middle'
-                    text_size: self.width, None
-
-                # Description
-                Label:
-                    text: root.description
-                    font_size: '16sp'
-                    font_name: 'Nunito'
-                    color: 1, 1, 1, 0.72
-                    size_hint_y: None
-                    height: max(dp(24), self.texture_size[1])
-                    halign: 'center'
-                    valign: 'top'
-                    text_size: self.width, None
-
-                # Divider
-                Widget:
-                    size_hint_y: None
-                    height: dp(1)
-                    canvas:
+                    color: root.prio_color
+                    size_hint_x: None
+                    width: self.texture_size[0] + dp(26)
+                    canvas.before:
                         Color:
-                            rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.10
-                        Rectangle:
-                            size: self.size
+                            rgba: root.prio_color[0], root.prio_color[1], root.prio_color[2], 0.16
+                        RoundedRectangle:
                             pos: self.pos
+                            size: self.size
+                            radius: [dp(14)]
+                Label:
+                    text: root.due_text
+                    font_name: 'Nunito'
+                    font_size: sp(14)
+                    color: 0.663, 0.639, 0.608, 1
+                    halign: 'left'
+                    valign: 'middle'
+                    text_size: self.size
+                    shorten: True
 
-                Widget:
-                    size_hint_y: None
-                    height: dp(4)
+            Label:
+                text: root.title
+                font_name: 'Nunito'
+                font_size: sp(42)
+                bold: True
+                color: 0.957, 0.937, 0.910, 1
+                halign: 'left'
+                valign: 'top'
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1] + dp(6)
 
-                # Action buttons
-                BoxLayout:
-                    orientation: 'horizontal'
-                    size_hint_y: None
-                    height: dp(54)
-                    spacing: dp(10)
+            Label:
+                text: root.description
+                font_name: 'Nunito'
+                font_size: sp(18)
+                color: 0.851, 0.824, 0.784, 1
+                halign: 'left'
+                valign: 'top'
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1] if root.description else 0
+                opacity: 1 if root.description else 0
 
-                    # Snooze
-                    TaskButton:
-                        on_release: root.snooze()
-                        canvas.before:
-                            Color:
-                                rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.10
-                            RoundedRectangle:
-                                size: self.size
-                                pos: self.pos
-                                radius: [dp(12)]
-                            Color:
-                                rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.25
-                            Line:
-                                rounded_rectangle: [self.x + dp(1), self.y + dp(1), self.width - dp(2), self.height - dp(2), dp(12)]
-                                width: dp(1)
-                        Label:
-                            text: 'Snooze'
-                            font_size: '16sp'
-                            bold: True
-                            font_name: 'Nunito'
-                            color: 1, 1, 1, 0.85
+            Widget:
 
-                    # Confirm
-                    TaskButton:
-                        on_release: root.confirm()
-                        canvas.before:
-                            Color:
-                                rgba: root.accent_color
-                            RoundedRectangle:
-                                size: self.size
-                                pos: self.pos
-                                radius: [dp(12)]
-                        Label:
-                            text: 'Confirm'
-                            font_size: '16sp'
-                            bold: True
-                            font_name: 'Nunito'
-                            color: 1, 1, 1, 1
+            Label:
+                markup: True
+                text: '[font=MaterialIcons][/font]  ' + root.repeat_text
+                font_name: 'Nunito'
+                font_size: sp(14)
+                color: 0.663, 0.639, 0.608, 1
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+                size_hint_y: None
+                height: dp(22) if root.repeat_text else 0
+                opacity: 1 if root.repeat_text else 0
+            Label:
+                markup: True
+                text: '[font=MaterialIcons][/font]  Turn the knob to choose, press to confirm'
+                font_name: 'Nunito'
+                font_size: sp(13)
+                color: 0.561, 0.537, 0.498, 1
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+                size_hint_y: None
+                height: dp(22)
+
+        # ── Right: what to do about it ───────────────────────────────────
+        BoxLayout:
+            orientation: 'vertical'
+            size_hint_x: None
+            width: dp(300)
+            spacing: dp(10)
+
+            Widget:
+
+            TaskPill:
+                size_hint_y: None
+                height: dp(76)
+                radius: 22
+                font_size: sp(22)
+                text: '[font=MaterialIcons][/font]  Done'
+                color: 0.118, 0.102, 0.090, 1
+                fill: root.prio_color
+                line: root.prio_color
+                focused: root.focus == 0
+                on_release: root.activate(0)
+
+            Label:
+                text: 'SNOOZE'
+                font_name: 'Nunito'
+                font_size: sp(12)
+                bold: True
+                color: 0.663, 0.639, 0.608, 1
+                halign: 'left'
+                valign: 'bottom'
+                text_size: self.width - dp(8), self.height
+                size_hint_y: None
+                height: dp(28)
+
+            GridLayout:
+                cols: 2
+                spacing: dp(8)
+                size_hint_y: None
+                height: dp(104)
+                TaskPill:
+                    text: root.snooze_labels[0]
+                    focused: root.focus == 1
+                    on_release: root.activate(1)
+                TaskPill:
+                    text: root.snooze_labels[1]
+                    focused: root.focus == 2
+                    on_release: root.activate(2)
+                TaskPill:
+                    text: root.snooze_labels[2]
+                    focused: root.focus == 3
+                    on_release: root.activate(3)
+                TaskPill:
+                    text: root.snooze_labels[3]
+                    focused: root.focus == 4
+                    on_release: root.activate(4)
+
+            TaskPill:
+                size_hint_y: None
+                height: dp(44)
+                radius: 22
+                text: '[font=MaterialIcons][/font]  ' + root.dismiss_text
+                color: 0.788, 0.761, 0.722, 1
+                fill: 0, 0, 0, 0
+                line: 0, 0, 0, 0
+                focused: root.focus == 5
+                on_release: root.activate(5)
+
+            Widget:
