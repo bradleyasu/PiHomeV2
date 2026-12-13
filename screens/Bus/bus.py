@@ -551,7 +551,7 @@ class BusScreen(PiHomeScreen):
         self.h_badge_bg, self.h_badge_fg = self._badge_colors(row["rt"])
         self.h_headsign = row["headsign"]
         self.h_stop = "From " + row["stop"] if row["stop"] else ""
-        self.h_walk = "%d min walk" % row["walk"] if row["walk"] else "Walk not counted"
+        self.h_walk = "%d min walk" % row["walk"] if row["walk"] else "Walk unknown"
         later = board.later_text(row, now)
         self.h_later = "Later: " + later if later else ""
         dep = row["catch"] or row["deps"][0]

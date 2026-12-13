@@ -23,6 +23,8 @@ PREDICTIONS_CACHE = "cache/prt_predictions.json"
 STATIC_CACHE = "cache/prt_static.json"
 BULLETINS_CACHE = "cache/prt_bulletins.json"
 STATIC_TTL = 7 * 24 * 3600
+PARTIAL_TTL = 3600           # a route missing a direction's shape is retried hourly
+DIRECTIONS = ("INBOUND", "OUTBOUND")
 BULLETIN_TTL = 10 * 60
 
 # Answers that only mean "nothing right now", not a failure.
@@ -114,7 +116,10 @@ class PrtClient:
 
     @staticmethod
     def cached_static():
-        return read_json(STATIC_CACHE) or {"names": {}, "colors": {}, "patterns": {}, "ts": {}}
+        static = read_json(STATIC_CACHE) or {}
+        for k in ("names", "colors", "patterns", "stops", "ts"):
+            static.setdefault(k, {})
+        return static
 
     def ensure_static(self, key, routes, force=False):
         """Route names/colours and each route's shapes, fetched once a week."""
@@ -132,18 +137,35 @@ class PrtClient:
             except PrtError:
                 pass
         for rt in routes:
-            if not force and rt in static["patterns"] and \
-                    now - static["ts"].get("pt:" + rt, 0) < STATIC_TTL:
+            # Every stop's location, both directions (getpatterns only returns
+            # the shapes running right now, so it can't be relied on for this).
+            if force or rt not in static["stops"] or now - static["ts"].get("st:" + rt, 0) > STATIC_TTL:
+                try:
+                    stops = {}
+                    for d in DIRECTIONS:
+                        for st in self._get(key, "getstops", rt=rt, dir=d).get("stops") or []:
+                            stops[str(st.get("stpid"))] = [round(float(st["lat"]), 6), round(float(st["lon"]), 6)]
+                    static["stops"][rt] = stops
+                    static["ts"]["st:" + rt] = now
+                    changed = True
+                except (PrtError, KeyError, TypeError, ValueError):
+                    pass
+            have = static["patterns"].get(rt, [])
+            complete = {p["dir"] for p in have} >= set(DIRECTIONS)
+            ttl = STATIC_TTL if complete else PARTIAL_TTL
+            if not force and have and now - static["ts"].get("pt:" + rt, 0) < ttl:
                 continue
             try:
                 pats = prtboard.parse_patterns(self._get(key, "getpatterns", rt=rt).get("ptr"))
             except PrtError:
                 continue
-            static["patterns"][rt] = [
-                {"pid": p["pid"], "dir": p["dir"],
-                 "points": [[round(a, 6), round(b, 6)] for a, b in p["points"]],
-                 "stops": [[round(s[0], 6), round(s[1], 6), s[2]] for s in p["stops"]]}
-                for p in pats]
+            fresh = [{"pid": p["pid"], "dir": p["dir"],
+                      "points": [[round(a, 6), round(b, 6)] for a, b in p["points"]],
+                      "stops": [[round(x[0], 6), round(x[1], 6), x[2]] for x in p["stops"]]}
+                     for p in pats]
+            # keep shapes from earlier fetches for the directions not running now
+            fresh_dirs = {p["dir"] for p in fresh}
+            static["patterns"][rt] = fresh + [p for p in have if p["dir"] not in fresh_dirs]
             static["ts"]["pt:" + rt] = now
             changed = True
         if changed:
@@ -174,9 +196,13 @@ def patterns_for(static, rt):
 
 
 def stop_index(static):
+    """stop id -> (lat, lon), from the stop lists and the route shapes."""
     out = {}
     for rt in static.get("patterns", {}):
         out.update(prtboard.stop_locations(patterns_for(static, rt)))
+    for stops in static.get("stops", {}).values():
+        for sid, ll in stops.items():
+            out.setdefault(sid, (ll[0], ll[1]))
     return out
 
 
