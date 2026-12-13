@@ -1,4 +1,4 @@
-"""Home widget: next departures on the nearest transit route, as a strip chip.
+"""Home widget: when to leave for the next bus you can make, as a strip chip.
 
 Declared in ``screens/Transit/manifest.json`` (``"widgets"``).
 
@@ -46,31 +46,25 @@ def _cfg_int(key, default):
         return default
 
 
-def departures_chip(routes, home_lat, home_lon, now, fetched_at):
+def departures_chip(routes, home_lat, home_lon, now, fetched_at, max_walk=15):
     """Map cached nearby_routes data to a ``stat`` payload. Pure, unit-tested.
 
-    Shows the nearest route/direction that still has a departure coming up.
-    Realtime flags older than REALTIME_MAX_AGE are dropped, so a stale
-    prediction is marked '~' (scheduled) rather than passed off as live.
+    Shows the route you need to leave for soonest, as "Leave in 4 min" with the
+    walk to its stop counted in. It is "good" (live) only while the data is
+    fresh and that bus's time is a realtime prediction.
     """
     from screens.Transit import board
 
     if not routes:
         return {"key": "TRANSIT", "value": "--", "tone": "default"}
     stale = now - (fetched_at or 0) > REALTIME_MAX_AGE
-    for g in board.grouped_directions(routes, home_lat, home_lon, now):
-        deps = [d for d in g["departures"] if d["t"] >= now]
-        if not deps:
+    for row in board.leave_rows(routes, home_lat, home_lon, now, max_walk=max_walk):
+        if row["catch"] is None:
             continue
-        if stale:
-            deps = [{"t": d["t"], "rt": False} for d in deps]
-        name = (g["route"].get("route_short_name") or "").strip()
-        sign = g["headsign"]
-        # Some agencies' headsigns already read "Outbound to X"; don't double the "to".
-        joiner = " " if (" to " in f" {sign.lower()}") else " to "
-        key = f"{name}{joiner}{sign}" if name else sign
-        return {"key": key, "value": board.countdown_text(deps, now),
-                "tone": "good" if deps[0]["rt"] else "default"}
+        key = "%s to %s" % (row["name"], row["headsign"]) if row["headsign"] else row["name"]
+        value = "Leave now" if row["leave"] <= 0 else "Leave in %d min" % row["leave"]
+        live = row["catch"]["rt"] and not stale
+        return {"key": key, "value": value, "tone": "good" if live else "default"}
     return {"key": "TRANSIT", "value": "No departures soon", "tone": "default"}
 
 
@@ -125,10 +119,11 @@ class DeparturesWidget(HomeWidgetProvider):
         if cache and not (abs(cache.get("lat", 1e9) - lat) < 1e-4
                           and abs(cache.get("lon", 1e9) - lon) < 1e-4):
             cache = {}          # cached for a different home location
-        return departures_chip(cache.get("routes"), lat, lon, time.time(), cache.get("ts"))
+        return departures_chip(cache.get("routes"), lat, lon, time.time(), cache.get("ts"),
+                               max_walk=max(1, _cfg_int("max_walk_minutes", 15)))
 
     def sample(self):
-        return {"key": "54 to Oakland", "value": "4, 19~ min"}
+        return {"key": "87 to Lawrenceville", "value": "Leave in 4 min"}
 
     def on_visible(self):
         if self._tick is None:

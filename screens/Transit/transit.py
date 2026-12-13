@@ -1,27 +1,36 @@
-"""Transit — nearby departures board + live, interpolated bus-tracking map.
+"""Transit: when to leave for the buses near home.
 
-Design notes (see screens/Transit + the project plan):
+The board (board A on the design canvas) puts the next bus you can still walk to
+in a big "Leave in" card and lists every nearby route by when you'd need to go.
+Tapping a route opens its line, your stop and the next buses (board D); service
+alerts open in a sheet (board E).
+
+Design notes:
   * The developer API key is limited to 5 req/min and 1500/month, so every call
     is gated by `BudgetGuard` and static data (routes, shapes) is cached on disk.
-  * Vehicle positions are polled slowly and `VehicleInterpolator` glides markers
-    along the cached route polyline between real fixes.
-  * No API calls are made while the screen is not active (all polling is started
-    in `on_enter` and torn down in `on_pre_leave`).
+  * No API calls are made while the screen is not active (polling starts in
+    `on_enter` and stops in `on_pre_leave`).
+  * All the logic (walking time, lateness, sorting, alerts) lives in board.py,
+    which is Kivy-free and unit tested.
 """
 
 import json
 import os
 import time
+from datetime import datetime
 from threading import Thread
 
 from kivy.clock import Clock
+from kivy.graphics import Color, Ellipse, Line
 from kivy.lang import Builder
-from kivy.metrics import dp
-from kivy.properties import (BooleanProperty, ColorProperty, StringProperty)
+from kivy.metrics import dp, sp
+from kivy.properties import (BooleanProperty, ColorProperty, ListProperty,
+                             NumericProperty, ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
-from kivy.uix.scrollview import ScrollView
+from kivy.uix.widget import Widget
 
 from interface.pihomescreen import PiHomeScreen
 from theme.theme import Theme
@@ -30,34 +39,21 @@ from util.phlog import PIHOME_LOGGER
 
 from screens.Transit import board, polyline
 from screens.Transit.budget import shared_guard
-from screens.Transit.interpolate import VehicleInterpolator
-from screens.Transit.transitapi import (BudgetExceeded, TransitAPI, TransitError,
-                                        TransitNotFound)
+from screens.Transit.transitapi import BudgetExceeded, TransitAPI, TransitError
 
 Builder.load_file("./screens/Transit/transit.kv")
 
 _ROUTES_CACHE = "cache/transit_routes.json"
 _SHAPES_CACHE = "cache/transit_shapes.json"
-_SHAPE_TTL = 7 * 24 * 3600        # route shapes change rarely — cache a week
-_DARK_TILES = ("https://cartodb-basemaps-{s}.global.ssl.fastly.net/"
-               "dark_all/{z}/{x}/{y}.png")
-
-# GTFS occupancy_status (0..5) -> inner-dot color, low to high.
-_OCCUPANCY_COLORS = [
-    (0.30, 0.80, 0.40, 1),   # 0 EMPTY
-    (0.30, 0.80, 0.40, 1),   # 1 MANY_SEATS
-    (0.90, 0.80, 0.30, 1),   # 2 FEW_SEATS
-    (0.95, 0.55, 0.20, 1),   # 3 STANDING_ROOM
-    (0.90, 0.30, 0.30, 1),   # 4 CRUSHED
-    (0.80, 0.20, 0.20, 1),   # 5 FULL
-]
+_SHAPE_TTL = 7 * 24 * 3600        # route shapes change rarely: cache a week
+_LIVE_MAX_AGE = 10 * 60           # older data is shown "as of", not "live"
+_RING_WINDOW = 15.0               # the ring fills over the last 15 minutes
+_DEFAULT_BADGE = (0.22, 0.36, 0.43, 1)
 
 
 def _hex_to_rgba(value, fallback):
     """Convert a '#RRGGBB' or 'RRGGBB' route color to an rgba tuple."""
-    if not value:
-        return fallback
-    s = value.lstrip("#")
+    s = (value or "").lstrip("#")
     if len(s) != 6:
         return fallback
     try:
@@ -67,90 +63,295 @@ def _hex_to_rgba(value, fallback):
         return fallback
 
 
-class RouteRow(ButtonBehavior, BoxLayout):
-    """A tappable departures-board row for one route."""
+def _clock(ts):
+    return datetime.fromtimestamp(ts).strftime("%I:%M %p").lstrip("0")
+
+
+def _alpha(rgba, a):
+    return list(rgba[:3]) + [a]
+
+
+# ── Widgets ──────────────────────────────────────────────────────────────
+
+class RouteBadge(Label):
+    bg = ColorProperty(_DEFAULT_BADGE)
+    radius = NumericProperty(dp(9))
+
+
+class LeaveRing(Widget):
+    frac = NumericProperty(0)
+    color = ColorProperty([1, 1, 1, 1])
+    track = ColorProperty([1, 1, 1, 0.1])
+    hole = ColorProperty([0, 0, 0, 1])
+    thickness = NumericProperty(dp(7))
+
+
+class HeroCard(ButtonBehavior, BoxLayout):
     pass
 
 
-class TransitScreen(PiHomeScreen):
-    """Departures board that opens into a live route-tracking map."""
+class AlertButton(ButtonBehavior, BoxLayout):
+    glyph = StringProperty("")
+    text = StringProperty("")
+    tint = ColorProperty([1, 0.8, 0.4, 1])
+    ground = ColorProperty([0, 0, 0, 1])
 
-    # ── Theme ─────────────────────────────────────────────────────────
-    bg_color      = ColorProperty([0.08, 0.08, 0.10, 1])
-    header_color  = ColorProperty([0.12, 0.12, 0.15, 1])
-    card_color    = ColorProperty([0.16, 0.16, 0.19, 1])
-    text_color    = ColorProperty([1, 1, 1, 1])
-    muted_color   = ColorProperty([1, 1, 1, 0.45])
-    accent_color  = ColorProperty([0.25, 0.52, 1.0, 1])
-    status_color  = ColorProperty([0.45, 0.45, 0.45, 1])
-    warning_color = ColorProperty([0.95, 0.70, 0.20, 1])
-    live_color    = ColorProperty([0.30, 0.80, 0.45, 1])
+    def on_touch_down(self, touch):
+        if not self.text:          # collapsed: never take a touch
+            return False
+        return super().on_touch_down(touch)
 
-    # ── View state ────────────────────────────────────────────────────
-    view_mode      = StringProperty("board")       # "board" | "map"
-    info_text      = StringProperty("")
-    budget_text    = StringProperty("")
-    map_title_text = StringProperty("")
-    map_mode         = BooleanProperty(False)
+
+class TransitRow(ButtonBehavior, BoxLayout):
+    name = StringProperty("")
+    headsign = StringProperty("")
+    sub = StringProperty("")
+    when = StringProperty("")
+    cap = StringProperty("")
+    has_alert = BooleanProperty(False)
+    badge_bg = ColorProperty(_DEFAULT_BADGE)
+    badge_fg = ColorProperty([1, 1, 1, 1])
+    text_c = ColorProperty([1, 1, 1, 1])
+    muted_c = ColorProperty([1, 1, 1, 0.6])
+    warn_c = ColorProperty([1, 0.8, 0.4, 1])
+    when_c = ColorProperty([1, 1, 1, 1])
+    fill_c = ColorProperty([1, 1, 1, 0.04])
+    border_c = ColorProperty([1, 1, 1, 0.07])
+    ground_c = ColorProperty([0, 0, 0, 1])
+
+
+class DepRow(BoxLayout):
+    mins = StringProperty("")
+    at = StringProperty("")
+    status = StringProperty("")
+    status_c = ColorProperty([1, 1, 1, 1])
+    dot_c = ColorProperty([0, 0, 0, 0])
+    text_c = ColorProperty([1, 1, 1, 1])
+    muted_c = ColorProperty([1, 1, 1, 0.6])
+    fill_c = ColorProperty([1, 1, 1, 0.04])
+    border_c = ColorProperty([1, 1, 1, 0.07])
+    ground_c = ColorProperty([0, 0, 0, 1])
+
+
+class AlertItem(BoxLayout):
+    glyph = StringProperty("")
+    tag = StringProperty("")
+    posted = StringProperty("")
+    title = StringProperty("")
+    body = StringProperty("")
+    tint = ColorProperty([1, 0.8, 0.4, 1])
+    text_c = ColorProperty([1, 1, 1, 1])
+    soft_c = ColorProperty([1, 1, 1, 0.8])
+    muted_c = ColorProperty([1, 1, 1, 0.6])
+    fill_c = ColorProperty([1, 1, 1, 0.04])
+    border_c = ColorProperty([1, 1, 1, 0.07])
+    ground_c = ColorProperty([0, 0, 0, 1])
+
+
+class TransitAlertSheet(FloatLayout):
+    """A route's service alerts over the screen. Tap outside or press to close."""
+    name = StringProperty("")
+    headsign = StringProperty("")
+    sub = StringProperty("")
+    badge_bg = ColorProperty(_DEFAULT_BADGE)
+    badge_fg = ColorProperty([1, 1, 1, 1])
+    card_c = ColorProperty([0.13, 0.14, 0.15, 1])
+    border_c = ColorProperty([1, 1, 1, 0.10])
+    text_c = ColorProperty([1, 1, 1, 1])
+    muted_c = ColorProperty([1, 1, 1, 0.6])
+    on_close = ObjectProperty(None, allownone=True)
+
+    def close(self):
+        if self.on_close:
+            self.on_close()
+
+    def scroll(self, direction):
+        sv = self.ids.scroll
+        if sv.height < self.ids.alert_list.height:
+            step = dp(80) / max(1, self.ids.alert_list.height - sv.height)
+            sv.scroll_y = max(0.0, min(1.0, sv.scroll_y - direction * step))
+
+    def on_touch_down(self, touch):
+        if not self.collide_point(*touch.pos):
+            return False
+        if not self.ids.card.collide_point(*touch.pos):
+            self.close()
+            return True
+        super().on_touch_down(touch)
+        return True
+
+    def on_touch_move(self, touch):
+        super().on_touch_move(touch)
+        return True
+
+    def on_touch_up(self, touch):
+        super().on_touch_up(touch)
+        return True
+
+
+class RouteMap(Widget):
+    """The route's line, its stops and your stop, fitted to the widget."""
+    line_c = ColorProperty(_DEFAULT_BADGE)
+    hi_c = ColorProperty([0.43, 0.6, 0.67, 1])
+    stop_c = ColorProperty([1, 1, 1, 0.6])
+    ground_c = ColorProperty([0.12, 0.13, 0.14, 1])
+    me_c = ColorProperty([1, 0.65, 0.5, 1])
+    end_c = ColorProperty([1, 1, 1, 1])
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self._apply_theme()
+        self._points, self._stops, self._me = [], [], None
+        self.bind(pos=self._redraw, size=self._redraw, line_c=self._redraw, me_c=self._redraw,
+                  hi_c=self._redraw, stop_c=self._redraw, ground_c=self._redraw)
 
+    def set_route(self, points, stops, me):
+        self._points, self._stops, self._me = points or [], stops or [], me
+        self._redraw()
+
+    def clear(self):
+        self.set_route([], [], None)
+
+    def _redraw(self, *_):
+        self.canvas.clear()
+        if len(self._points) < 2 or self.width < 10:
+            return
+        fit = board.fit_points(self._points, self.width, self.height, dp(28))
+        ox, oy = self.x, self.y
+
+        def xy(lat, lon):
+            x, y = fit(lat, lon)
+            return ox + x, oy + y
+        flat = []
+        for lat, lon in self._points:
+            flat.extend(xy(lat, lon))
+        with self.canvas:
+            Color(*self.line_c)
+            Line(points=flat, width=dp(4.5), joint="round", cap="round")
+            Color(*self.hi_c)
+            Line(points=flat, width=dp(1.5), joint="round", cap="round")
+            r, ri = dp(3.2), dp(1.8)
+            for lat, lon in self._stops:
+                x, y = xy(lat, lon)
+                Color(*self.stop_c)
+                Ellipse(pos=(x - r, y - r), size=(2 * r, 2 * r))
+                Color(*self.ground_c)
+                Ellipse(pos=(x - ri, y - ri), size=(2 * ri, 2 * ri))
+            Color(*self.end_c)
+            for lat, lon in (self._points[0], self._points[-1]):
+                x, y = xy(lat, lon)
+                Ellipse(pos=(x - dp(7), y - dp(7)), size=(dp(14), dp(14)))
+            if self._me:
+                x, y = xy(*self._me)
+                Color(*self.me_c)
+                Line(circle=(x, y, dp(12)), width=dp(2))
+                Ellipse(pos=(x - dp(5), y - dp(5)), size=(dp(10), dp(10)))
+
+
+# ── The screen ───────────────────────────────────────────────────────────
+
+class TransitScreen(PiHomeScreen):
+    """Nearby buses, sorted by when to leave, with a route view and alerts."""
+
+    _th = Theme()
+    bg_color      = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
+    header_color  = ColorProperty(_th.get_color(_th.BACKGROUND_SECONDARY))
+    text_color    = ColorProperty(_th.get_color(_th.TEXT_PRIMARY))
+    muted_color   = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    accent_color  = ColorProperty(_th.get_color(_th.ACCENT_PRIMARY))
+    status_color  = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    soft_color    = ColorProperty([1, 1, 1, 0.8])
+    warn_color    = ColorProperty(_th.get_color(_th.ALERT_WARNING))
+    live_color    = ColorProperty(_th.get_color(_th.ALERT_SUCCESS))
+    early_color   = ColorProperty(_th.get_color(_th.ALERT_INFO))
+    map_color     = ColorProperty([0.12, 0.13, 0.14, 1])
+
+    # Header
+    count_text = StringProperty("")
+    feed_text = StringProperty("")
+    feed_color = ColorProperty([1, 1, 1, 0.4])
+
+    # The "Leave in" card
+    h_status = StringProperty("")
+    h_status_color = ColorProperty([1, 1, 1, 1])
+    h_big = StringProperty("--")
+    h_big_size = NumericProperty(sp(52))
+    h_big_color = ColorProperty([1, 1, 1, 1])
+    h_unit = StringProperty("")
+    h_frac = NumericProperty(0)
+    h_walk = StringProperty("")
+    h_bus = StringProperty("")
+    h_name = StringProperty("")
+    h_badge_bg = ColorProperty(_DEFAULT_BADGE)
+    h_badge_fg = ColorProperty([1, 1, 1, 1])
+    h_headsign = StringProperty("")
+    h_stop = StringProperty("")
+    h_later = StringProperty("")
+    h_alert = StringProperty("")
+    h_alert_glyph = StringProperty("")
+
+    # The route view
+    r_name = StringProperty("")
+    r_long = StringProperty("")
+    r_headsign = StringProperty("")
+    r_badge_bg = ColorProperty(_DEFAULT_BADGE)
+    r_badge_fg = ColorProperty([1, 1, 1, 1])
+    r_line_hi = ColorProperty([0.43, 0.6, 0.67, 1])
+    r_walk = StringProperty("")
+    r_end = StringProperty("")
+    r_note = StringProperty("")
+    r_alert = StringProperty("")
+    r_alert_glyph = StringProperty("")
+    map_text = StringProperty("")
+
+    view_mode = StringProperty("board")        # "board" | "route"
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
         self._budget = shared_guard()
         self._api = TransitAPI(budget=self._budget)
-
-        # Runtime state
-        self._routes = []                  # last nearby_routes payload
-        self._selected = None              # currently tracked route dict
-        self._interp = {}                  # vehicle_id -> VehicleInterpolator
-        self._vehicles_unavailable = False
-        self._vehicle_route_id = None      # id form that /v4/vehicles accepts
-        self._mapview = None
-        self._shape_layer = None
-        self._vehicle_layer = None
-        self._latest_fix = 0               # newest vehicle updated_at epoch
-
-        # Clock handles
-        self._veh_poll_evt = None
-        self._render_evt = None
+        self._routes = []
+        self._fetched_at = 0
+        self._fetching = False
+        self._error = ""
+        self._rows = []
+        self._row_widgets = []
+        self._sel_key = None
+        self._route_row = None
+        self._sheet = None
         self._board_evt = None
-
+        self._apply_theme()
         self._load_config()
-        Clock.schedule_once(lambda dt: self._build_board(), 0)
 
     # ── Theme / config ────────────────────────────────────────────────
 
     def _apply_theme(self):
         th = Theme()
-        self.bg_color     = th.get_color(th.BACKGROUND_PRIMARY)
-        self.header_color = th.get_color(th.BACKGROUND_SECONDARY)
-        self.card_color   = th.get_color(th.BACKGROUND_SURFACE)
-        self.text_color   = th.get_color(th.TEXT_PRIMARY)
-        self.muted_color  = th.get_color(th.TEXT_SECONDARY)
-        self.accent_color = th.get_color(th.ACCENT_PRIMARY)
-        self.warning_color = th.get_color(th.ALERT_WARNING)
+        self.warn_color = th.get_color(th.ALERT_WARNING)
         self.live_color = th.get_color(th.ALERT_SUCCESS)
+        self.early_color = th.get_color(th.ALERT_INFO)
+        self.soft_color = _alpha(th.get_color(th.TEXT_PRIMARY), 0.78)
+        bg = th.get_color(th.BACKGROUND_PRIMARY)
+        txt = th.get_color(th.TEXT_PRIMARY)
+        # the map's ground: the background nudged a little toward the text colour
+        self.map_color = [bg[i] + (txt[i] - bg[i]) * 0.04 for i in range(3)] + [1]
 
     def _load_config(self):
         self._api_key = CONFIG.get("transit", "api_key", "").strip()
         self._api.set_key(self._api_key)
         self._home_lat = self._cfg_float("home_lat", 0.0)
         self._home_lon = self._cfg_float("home_lon", 0.0)
-        self._veh_interval = max(60, self._cfg_int("vehicle_poll_interval", 120))
         self._max_routes = max(1, self._cfg_int("max_routes", 12))
+        self._max_walk = max(1, self._cfg_int("max_walk_minutes", 15))
         self._board_ttl = max(1, self._cfg_int("board_refresh_minutes", 2)) * 60
         self._search_radius = max(150, min(1500, self._cfg_int("search_radius", 1000)))
 
     def _cfg_int(self, key, default):
-        """Read an int setting, tolerating missing/blank/invalid values."""
         try:
             return int(str(CONFIG.get("transit", key, str(default))).strip())
         except (ValueError, TypeError):
             return default
 
     def _cfg_float(self, key, default):
-        """Read a float setting, tolerating missing/blank/invalid values."""
         try:
             return float(str(CONFIG.get("transit", key, str(default))).strip())
         except (ValueError, TypeError):
@@ -159,484 +360,416 @@ class TransitScreen(PiHomeScreen):
     def on_config_update(self, config):
         old_key = getattr(self, "_api_key", "")
         self._load_config()
-        if self.is_open and self.view_mode == "board" and self._api_key and self._api_key != old_key:
+        if self.is_open and self._api_key and self._api_key != old_key:
             Clock.schedule_once(lambda dt: self._refresh_board(force=True), 0.3)
         super().on_config_update(config)
         self._apply_theme()
-        self._update_budget_text()
+        if self.is_open:
+            self._render()
 
     # ── Lifecycle ─────────────────────────────────────────────────────
 
     def on_enter(self, *args):
+        super().on_enter(*args)
         self._load_config()
-        self._update_budget_text()
-        self._show_board()
-        # Opening the screen is an explicit "what's coming now" request, and
-        # Transit's realtime is per-call — so pull fresh data unless we just
-        # fetched it seconds ago (avoids spending on rapid in/out toggling).
+        super().on_config_update(CONFIG)
+        self._apply_theme()
+        self.show_board()
+        # Opening the screen asks "what's coming now", so pull fresh data unless
+        # it was fetched seconds ago (rapid in/out shouldn't spend the budget).
         cached = self._read_cache(_ROUTES_CACHE)
         age = (time.time() - cached.get("ts", 0)) if cached else float("inf")
         self._refresh_board(force=(age > 20))
-        return super().on_enter(*args)
+        if self._board_evt is None:
+            self._board_evt = Clock.schedule_interval(lambda dt: self._refresh_board(), 30)
 
     def on_pre_leave(self, *args):
-        # Hard guarantee: zero network activity while the screen is inactive.
-        self._stop_map_polling()
-        self._stop_board_tick()
-        return super().on_pre_leave(*args)
-
-    # ── Budget meter ──────────────────────────────────────────────────
-
-    def _update_budget_text(self):
-        if not self._api_key:
-            self.budget_text = "no API key"
-            return
-        self.budget_text = "{} / {} left".format(
-            self._budget.month_remaining, self._budget.per_month)
-
-    # ════════════════════════════════════════════════════════════════
-    #  BOARD VIEW
-    # ════════════════════════════════════════════════════════════════
-
-    def _show_board(self):
-        self.view_mode = "board"
-        self.map_mode = False
-        sm = self.ids.get("view_manager")
-        if sm is not None:
-            sm.current = "board"
-        self._start_board_tick()
-
-    def _start_board_tick(self):
-        # Re-render countdowns every 30s (free); _refresh_board refetches only
-        # when the cache is older than board_refresh_minutes and budget allows.
-        if self._board_evt is None:
-            self._board_evt = Clock.schedule_interval(self._board_tick, 30)
-
-    def _stop_board_tick(self):
         if self._board_evt is not None:
             self._board_evt.cancel()
             self._board_evt = None
+        self.close_alerts()
+        return super().on_pre_leave(*args)
 
-    def _board_tick(self, dt):
-        if self.map_mode:
-            return
-        self._refresh_board(force=False)
-
-    def _build_board(self):
-        """Render board rows from `self._routes` (runs on main thread)."""
-        container = self.ids.get("board_list")
-        if container is None:
-            return
-        container.clear_widgets()
-
-        if not self._api_key:
-            container.add_widget(self._hint("Add your Transit API key in Settings."))
-            return
-        if not self._routes:
-            container.add_widget(self._hint("No nearby routes yet."))
-            return
-
-        now = time.time()
-        groups = self._grouped_directions(now)
-        groups = [g for g in groups if g["departures"]]   # only rows with a bus
-        if not groups:
-            container.add_widget(self._hint("No upcoming departures nearby."))
-            return
-        for g in groups[:self._max_routes]:
-            container.add_widget(self._make_group_row(g, now))
-
-    def _stop_distance(self, stop):
-        return board.stop_distance(stop, self._home_lat, self._home_lon)
-
-    def _grouped_directions(self, now):
-        """One entry per (route, direction), nearest stop first (screens/Transit/board.py)."""
-        return board.grouped_directions(self._routes, self._home_lat, self._home_lon, now)
-
-    def _hint(self, message):
-        lbl = Label(text=message, font_name="Nunito", font_size="14sp",
-                    color=self.muted_color, halign="center", valign="middle",
-                    size_hint_y=None, height=dp(80))
-        lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-        return lbl
-
-    def _make_group_row(self, g, now):
-        route = g["route"]
-        row = RouteRow(orientation="horizontal", size_hint_y=None, height=dp(64),
-                       padding=[dp(10), dp(6)], spacing=dp(10))
-        row._route = route
-        row.bind(on_release=lambda inst: self._open_route(inst._route))
-
-        # Colored route badge.
-        color = _hex_to_rgba(route.get("route_color"), self.accent_color)
-        text_color = _hex_to_rgba(route.get("route_text_color"), (1, 1, 1, 1))
-        badge = Label(text=(route.get("route_short_name") or "?")[:4],
-                      font_name="Nunito", bold=True, font_size="16sp",
-                      color=text_color, size_hint_x=None, width=dp(54),
-                      halign="center", valign="middle")
-        badge.bind(size=lambda w, s: setattr(w, "text_size", s))
-        with badge.canvas.before:
-            from kivy.graphics import Color, RoundedRectangle
-            Color(*color)
-            rect = RoundedRectangle(pos=badge.pos, size=badge.size, radius=[dp(6)])
-        badge.bind(pos=lambda w, v: setattr(rect, "pos", v),
-                   size=lambda w, v: setattr(rect, "size", v))
-        row.add_widget(badge)
-
-        # Middle: destination (headsign) + closest stop.
-        # ArialUnicode handles accented headsigns/stop names (Nunito would tofu).
-        mid = BoxLayout(orientation="vertical", spacing=dp(2))
-        dest = Label(text="to " + g["headsign"],
-                     font_name="ArialUnicode", font_size="14sp", color=self.text_color,
-                     halign="left", valign="middle", shorten=True, shorten_from="right",
-                     size_hint_y=None, height=dp(20))
-        dest.bind(size=lambda w, s: setattr(w, "text_size", s))
-        sub = Label(text=g["stop_name"], font_name="ArialUnicode", font_size="11sp",
-                    color=self.muted_color, halign="left", valign="middle",
-                    shorten=True, shorten_from="right", size_hint_y=None, height=dp(16))
-        sub.bind(size=lambda w, s: setattr(w, "text_size", s))
-        mid.add_widget(dest)
-        mid.add_widget(sub)
-        row.add_widget(mid)
-
-        # Right: countdowns (+ alert glyph if any). The countdown is colored
-        # "live" green when the soonest departure is realtime, else muted.
-        right = BoxLayout(orientation="horizontal", size_hint_x=None, width=dp(120),
-                          spacing=dp(6))
-        if route.get("alerts"):
-            alert = Label(text="\ue002", font_name="MaterialIcons", font_size="16sp",
-                          color=self.warning_color, size_hint_x=None, width=dp(20),
-                          halign="center", valign="middle")
-            alert.bind(size=lambda w, s: setattr(w, "text_size", s))
-            right.add_widget(alert)
-        deps = g["departures"]
-        soonest_rt = bool(deps) and deps[0]["rt"]
-        cd = Label(text=self._countdown_text(deps, now),
-                   font_name="Nunito", bold=True, font_size="15sp",
-                   color=(self.live_color if soonest_rt else self.muted_color),
-                   halign="right", valign="middle")
-        cd.bind(size=lambda w, s: setattr(w, "text_size", s))
-        right.add_widget(cd)
-        row.add_widget(right)
-
-        # Row background.
-        with row.canvas.before:
-            from kivy.graphics import Color, RoundedRectangle
-            Color(*self.card_color)
-            bg = RoundedRectangle(pos=row.pos, size=row.size, radius=[dp(8)])
-        row.bind(pos=lambda w, v: setattr(bg, "pos", v),
-                 size=lambda w, v: setattr(bg, "size", v))
-        return row
-
-    def _headsign(self, mi, route):
-        return board.headsign(mi, route)
-
-    def _collect_departures(self, mi):
-        return board.collect_departures(mi)
-
-    def _countdown_text(self, departures, now):
-        return board.countdown_text(departures, now)
+    # ── Data ──────────────────────────────────────────────────────────
 
     def _refresh_board(self, force=False):
+        """Redraw from the cache (free) and fetch when it is stale and the budget allows."""
         if not self._api_key:
-            self._build_board()
+            self._routes, self._fetched_at = [], 0
+            self._render()
             return
-
         cached = self._read_cache(_ROUTES_CACHE)
-        fresh = (cached and not force
-                 and (time.time() - cached.get("ts", 0)) < self._board_ttl
-                 and self._same_location(cached))
-        if fresh:
+        if cached and self._same_location(cached):
             self._routes = cached.get("routes", [])
-            self._build_board()
-            self.info_text = "cached - tap a route to track it"
-            return
-
-        if not self._budget.can_spend(1):
-            # Fall back to whatever we have cached rather than spending nothing.
-            if cached:
-                self._routes = cached.get("routes", [])
-            self._build_board()
-            self.info_text = "budget reached - showing cached data"
-            return
-
-        self.info_text = "loading nearby routes..."
-        Thread(target=self._fetch_board, daemon=True).start()
+            self._fetched_at = cached.get("ts", 0)
+        stale = force or not cached or (time.time() - self._fetched_at) >= self._board_ttl
+        if stale and not self._fetching:
+            if self._budget.can_spend(1):
+                self._fetching = True
+                Thread(target=self._fetch_board, daemon=True, name="transit-board").start()
+            else:
+                self._error = "Budget used up"
+        self._render()
 
     def _fetch_board(self):
+        error = ""
+        routes = None
         try:
             data = self._api.nearby_routes(self._home_lat, self._home_lon,
                                            max_distance=self._search_radius)
+            routes = data.get("nearby_routes", []) if isinstance(data, dict) else []
+            self._write_cache(_ROUTES_CACHE, {"ts": time.time(), "lat": self._home_lat,
+                                              "lon": self._home_lon, "routes": routes})
         except BudgetExceeded:
-            Clock.schedule_once(lambda dt: self._board_error("budget reached"), 0)
-            return
+            error = "Budget used up"
         except TransitError as exc:
             PIHOME_LOGGER.error("Transit: nearby_routes failed: {}".format(exc))
-            Clock.schedule_once(lambda dt: self._board_error("could not load routes"), 0)
+            error = "Offline"
+        Clock.schedule_once(lambda dt: self._apply_fetch(routes, error), 0)
+
+    def _apply_fetch(self, routes, error):
+        self._fetching = False
+        self._error = error
+        if routes is not None:
+            self._routes, self._fetched_at = routes, time.time()
+        self._render()
+
+    # ── Rendering ─────────────────────────────────────────────────────
+
+    def _render(self):
+        now = time.time()
+        rows = board.leave_rows(self._routes, self._home_lat, self._home_lon, now,
+                                max_walk=self._max_walk)
+        self._rows = rows[:self._max_routes]
+        keys = [self._key(r) for r in self._rows]
+        if self._sel_key not in keys:
+            self._sel_key = keys[0] if keys else None
+        self._render_header(now)
+        self._render_rows(now)
+        self._render_hero(now)
+        if self.view_mode == "route" and self._route_row is not None:
+            fresh = next((r for r in self._rows if self._key(r) == self._key(self._route_row)), None)
+            if fresh is not None:
+                self._route_row = fresh
+            self._render_route_deps(now)
+
+    @staticmethod
+    def _key(row):
+        return (row["rid"], row["direction_id"])
+
+    def _selected_row(self):
+        return next((r for r in self._rows if self._key(r) == self._sel_key), None)
+
+    def _render_header(self, now):
+        n = len(self._rows)
+        self.count_text = ("%d nearby, by when to leave" % n) if n else ""
+        if not self._api_key:
+            self.feed_text, self.feed_color = "No API key", _alpha(self.muted_color, 0.5)
+        elif self._fetching and not self._fetched_at:
+            self.feed_text, self.feed_color = "Loading...", _alpha(self.muted_color, 0.5)
+        elif not self._fetched_at:
+            self.feed_text, self.feed_color = self._error or "No data yet", _alpha(self.muted_color, 0.5)
+        elif self._error:
+            self.feed_text = "%s, as of %s" % (self._error, _clock(self._fetched_at))
+            self.feed_color = self.warn_color
+        elif now - self._fetched_at < _LIVE_MAX_AGE:
+            self.feed_text, self.feed_color = "Live, " + _clock(self._fetched_at), self.live_color
+        else:
+            self.feed_text = "As of " + _clock(self._fetched_at)
+            self.feed_color = _alpha(self.muted_color, 0.5)
+
+    def _status(self, dep):
+        kind, text = board.departure_status(dep)
+        color = {board.STATUS_LATE: self.warn_color, board.STATUS_EARLY: self.early_color,
+                 board.STATUS_LIVE: self.live_color}.get(kind, self.muted_color)
+        if dep.get("last"):
+            text = "Last bus, " + text.lower() if kind != board.STATUS_SCHEDULED else "Last bus"
+        return text, color, kind
+
+    def _badge_colors(self, row):
+        route = row["route"]
+        return (_hex_to_rgba(route.get("route_color"), _DEFAULT_BADGE),
+                _hex_to_rgba(route.get("route_text_color"), (1, 1, 1, 1)))
+
+    def _render_rows(self, now):
+        box = self.ids.get("rows")
+        if box is None:
             return
-        routes = data.get("nearby_routes", []) if isinstance(data, dict) else []
-        self._write_cache(_ROUTES_CACHE, {
-            "ts": time.time(), "lat": self._home_lat, "lon": self._home_lon,
-            "routes": routes,
-        })
-        Clock.schedule_once(lambda dt: self._apply_board(routes), 0)
+        while len(self._row_widgets) > len(self._rows):
+            box.remove_widget(self._row_widgets.pop())
+        while len(self._row_widgets) < len(self._rows):
+            w = TransitRow()
+            w.bind(on_release=self._row_tapped)
+            box.add_widget(w)
+            self._row_widgets.append(w)
+        hint = getattr(self, "_hint", None)
+        if hint is not None and hint.parent is not None:
+            hint.parent.remove_widget(hint)
+        if not self._rows:
+            box.add_widget(self._make_hint())
+        for row, w in zip(self._rows, self._row_widgets):
+            sel = self._key(row) == self._sel_key
+            w._row = row
+            w.name = row["name"]
+            w.headsign = row["headsign"]
+            w.badge_bg, w.badge_fg = self._badge_colors(row)
+            w.has_alert = bool(row["alerts"])
+            w.text_c, w.muted_c, w.warn_c = self.text_color, self.muted_color, self.warn_color
+            walk = "%d min walk to %s" % (row["walk"], row["stop"]) if row["walk"] else row["stop"]
+            if row["catch"] is None:
+                mins = board.minutes_until(row["deps"][0]["t"], now)
+                w.when, w.cap, w.when_c = "%d min" % max(0, mins), "too soon", self.muted_color
+            elif row["leave"] <= 0:
+                w.when, w.cap, w.when_c = "Now", "leave now", self.accent_color
+            else:
+                w.when, w.cap, w.when_c = "%d min" % row["leave"], "leave in", self.text_color
+            w.sub = walk
+            w.ground_c = self.bg_color
+            w.fill_c = _alpha(self.accent_color, 0.08) if sel else _alpha(self.text_color, 0.04)
+            w.border_c = _alpha(self.accent_color, 0.40) if sel else _alpha(self.text_color, 0.07)
 
-    def _apply_board(self, routes):
-        self._routes = routes
-        self._build_board()
-        self.info_text = "tap a route to track it live"
-        self._update_budget_text()
+    def _make_hint(self):
+        if not self._api_key:
+            msg = "Add your Transit API key and home location in Settings."
+        elif self._fetching and not self._routes:
+            msg = "Looking for buses near home..."
+        elif not self._routes:
+            msg = "No nearby routes yet."
+        else:
+            msg = "No buses within a %d minute walk right now." % self._max_walk
+        lbl = Label(text=msg, font_name="NunitoSemiBold", font_size=sp(14),
+                    color=self.muted_color, halign="center", valign="middle",
+                    size_hint_y=None, height=dp(120))
+        lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self._hint = lbl
+        return lbl
 
-    def _board_error(self, message):
-        self.info_text = message
-        self._update_budget_text()
-        self._build_board()
+    def _render_hero(self, now):
+        row = self._selected_row()
+        if row is None:
+            self.h_status, self.h_big, self.h_unit, self.h_frac = "", "--", "", 0
+            self.h_big_size, self.h_big_color = sp(52), self.muted_color
+            self.h_walk = self.h_bus = self.h_stop = self.h_later = self.h_alert = ""
+            self.h_name = ""
+            self.h_headsign = "Nothing to catch" if self._api_key else "Set up Transit in Settings"
+            return
+        self.h_name = row["name"]
+        self.h_badge_bg, self.h_badge_fg = self._badge_colors(row)
+        self.h_headsign = row["headsign"]
+        self.h_stop = "From " + row["stop"] if row["stop"] else ""
+        self.h_walk = "%d min walk" % row["walk"] if row["walk"] else "Walk unknown"
+        later = board.later_text(row, now)
+        self.h_later = "Later: " + later if later else ""
+        dep = row["catch"] or row["deps"][0]
+        bus = max(0, board.minutes_until(dep["t"], now))
+        self.h_bus = "Bus in %d min" % bus if bus else "Bus due now"
+        self.h_status, self.h_status_color, _ = self._status(dep)
+        if row["catch"] is None:
+            self.h_big, self.h_unit, self.h_frac = "--", "too soon", 0
+            self.h_big_size, self.h_big_color = sp(52), self.muted_color
+        elif row["leave"] <= 0:
+            self.h_big, self.h_unit, self.h_frac = "Now", "go now", 1
+            self.h_big_size, self.h_big_color = sp(38), self.accent_color
+        else:
+            self.h_big, self.h_unit = str(row["leave"]), "min"
+            self.h_frac = max(0.04, min(1.0, 1 - row["leave"] / _RING_WINDOW))
+            self.h_big_size, self.h_big_color = sp(52), self.text_color
+        self.h_alert = board.alerts_summary(row)
+        self.h_alert_glyph = self._alert_glyph(row)
+
+    @staticmethod
+    def _alert_glyph(row):
+        alerts = row.get("alerts") or []
+        if alerts and alerts[0]["tag"] == "DETOUR":
+            return ""
+        return ""
+
+    # ── Selection ─────────────────────────────────────────────────────
+
+    def _row_tapped(self, w):
+        row = getattr(w, "_row", None)
+        if row is None:
+            return
+        if self._key(row) == self._sel_key:
+            self.open_route(row)
+            return
+        self._sel_key = self._key(row)
+        self._render()
+
+    def _move_selection(self, direction):
+        if not self._rows:
+            return
+        keys = [self._key(r) for r in self._rows]
+        i = keys.index(self._sel_key) if self._sel_key in keys else 0
+        i = max(0, min(len(keys) - 1, i + direction))
+        self._sel_key = keys[i]
+        self._render()
+        sv = self.ids.get("list_scroll")
+        if sv is not None and i < len(self._row_widgets):
+            sv.scroll_to(self._row_widgets[i], padding=dp(6), animate=False)
+
+    def open_selected(self):
+        row = self._selected_row()
+        if row is not None:
+            self.open_route(row)
 
     # ════════════════════════════════════════════════════════════════
-    #  MAP VIEW
+    #  ROUTE VIEW
     # ════════════════════════════════════════════════════════════════
 
-    def _open_route(self, route):
-        self._stop_board_tick()
-        self._selected = route
-        self.view_mode = "map"
-        self.map_mode = True
+    def show_board(self):
+        self.close_alerts()
+        self.view_mode = "board"
+        self._route_row = None
         sm = self.ids.get("view_manager")
         if sm is not None:
-            sm.current = "map"
-        self.map_title_text = "{}  {}".format(
-            route.get("route_short_name", ""),
-            route.get("route_long_name", "")).strip()
-        self.info_text = "loading route..."
-        self._interp = {}
-        self._latest_fix = 0
-        self._vehicles_unavailable = False
-        self._vehicle_route_id = None
-        # Build the shape from cache, fetching route_details only if needed.
-        Thread(target=self._prepare_route, args=(route,), daemon=True).start()
+            sm.current = "board"
 
-    def _prepare_route(self, route):
-        rid = route.get("global_route_id")
-        directions = self._load_or_fetch_shape(route)
-        Clock.schedule_once(lambda dt: self._build_map(route, directions), 0)
+    def open_route(self, row):
+        self.close_alerts()
+        self._route_row = row
+        self.view_mode = "route"
+        route = row["route"]
+        self.r_name = row["name"]
+        self.r_badge_bg, self.r_badge_fg = self._badge_colors(row)
+        self.r_line_hi = [min(1.0, c + (1 - c) * 0.35) for c in self.r_badge_bg[:3]] + [1]
+        self.r_long = board.ascii_text(route.get("route_long_name")).upper()
+        self.r_headsign = "to " + row["headsign"]
+        self.r_end = row["headsign"]
+        self.r_walk = ("%d min walk to %s" % (row["walk"], row["stop"])) if row["walk"] else row["stop"]
+        agency = board.ascii_text(route.get("route_network_name")) or "The agency"
+        self.r_note = "The map shows the route and your stop. Times come from %s." % agency
+        self.r_alert = board.alerts_summary(row)
+        self.r_alert_glyph = self._alert_glyph(row)
+        sm = self.ids.get("view_manager")
+        if sm is not None:
+            sm.current = "route"
+        self._render_route_deps(time.time())
+        self.map_text = "Loading the route..."
+        self.ids.route_map.clear()
+        Thread(target=self._prepare_route, args=(row,), daemon=True, name="transit-route").start()
+
+    def _render_route_deps(self, now):
+        box = self.ids.get("route_deps")
+        row = self._route_row
+        if box is None or row is None:
+            return
+        box.clear_widgets()
+        upcoming = [d for d in row["deps"] if d["t"] >= now - 30][:3]
+        for d in upcoming:
+            mins = max(0, board.minutes_until(d["t"], now))
+            text, color, kind = self._status(d)
+            reachable = row["walk"] is None or mins >= row["walk"]
+            w = DepRow(mins="%d [size=%d]min[/size]" % (mins, int(sp(12))), at=_clock(d["t"]))
+            w.text_c = self.text_color if reachable else self.muted_color
+            w.muted_c = self.muted_color
+            w.fill_c = _alpha(self.text_color, 0.04)
+            w.border_c = _alpha(self.text_color, 0.07)
+            w.ground_c = self.bg_color
+            if not reachable:
+                w.status, w.status_c, w.dot_c = "Too soon", self.muted_color, [0, 0, 0, 0]
+            else:
+                w.status, w.status_c = text, color
+                w.dot_c = color if kind != board.STATUS_SCHEDULED else [0, 0, 0, 0]
+            box.add_widget(w)
+        if not upcoming:
+            box.add_widget(DepRow(mins="--", at="No more buses listed", text_c=self.muted_color,
+                                  muted_c=self.muted_color, fill_c=_alpha(self.text_color, 0.04),
+                                  ground_c=self.bg_color,
+                                  border_c=_alpha(self.text_color, 0.07)))
+
+    def _prepare_route(self, row):
+        directions = self._load_or_fetch_shape(row["route"])
+        Clock.schedule_once(lambda dt: self._show_shape(row, directions), 0)
+
+    def _show_shape(self, row, directions):
+        if self._route_row is not row:
+            return                      # the person moved on
+        shape = board.pick_shape(directions, row["direction_id"], row["stop_lat"], row["stop_lon"])
+        if shape is None:
+            self.map_text = "No route map available"
+            return
+        me = (row["stop_lat"], row["stop_lon"]) if row["stop_lat"] is not None else None
+        self.map_text = ""
+        self.ids.route_map.set_route(shape["points"], shape["stops"], me)
 
     def _load_or_fetch_shape(self, route):
-        """Return [{direction_id, points:[(lat,lon)], stops:[(lat,lon)], color}]."""
+        """Decoded shapes ``[{direction_id, points, stops}]``, cached a week."""
         rid = route.get("global_route_id")
         shapes = self._read_cache(_SHAPES_CACHE) or {}
         entry = shapes.get(rid)
         if entry and (time.time() - entry.get("ts", 0)) < _SHAPE_TTL:
-            return self._decode_directions(entry, route)
-
+            return self._decode_directions(entry)
         if not self._budget.can_spend(1):
-            return []
+            return self._decode_directions(entry) if entry else []
         try:
             data = self._api.route_details(rid)
         except (TransitError, BudgetExceeded) as exc:
             PIHOME_LOGGER.error("Transit: route_details failed: {}".format(exc))
-            return []
-
+            return self._decode_directions(entry) if entry else []
         directions = []
         for itin in (data.get("itineraries", []) if isinstance(data, dict) else []):
             directions.append({
                 "direction_id": itin.get("direction_id", 0),
                 "shape": itin.get("shape", ""),
                 "stops": [(s.get("stop_lat"), s.get("stop_lon"))
-                          for s in itin.get("stops", [])
-                          if s.get("stop_lat") is not None],
+                          for s in itin.get("stops", []) if s.get("stop_lat") is not None],
             })
         shapes[rid] = {"ts": time.time(), "directions": directions}
         self._write_cache(_SHAPES_CACHE, shapes)
-        return self._decode_directions(shapes[rid], route)
+        return self._decode_directions(shapes[rid])
 
-    def _decode_directions(self, entry, route):
-        color = _hex_to_rgba(route.get("route_color"), self.accent_color)
+    @staticmethod
+    def _decode_directions(entry):
         out = []
-        for d in entry.get("directions", []):
-            out.append({
-                "direction_id": d.get("direction_id", 0),
-                "points": polyline.decode(d.get("shape", "")),
-                "stops": [(s[0], s[1]) for s in d.get("stops", [])],
-                "color": color,
-            })
-        return out
-
-    def _build_map(self, route, directions):
-        container = self.ids.get("map_area")
-        if container is None:
-            return
-        container.clear_widgets()
-        self._mapview = None
-        self._shape_layer = None
-        self._vehicle_layer = None
-
-        try:
-            from kivy.garden.mapview import MapView, MapMarker, MapSource
-            ShapeLayer, VehicleLayer = _layer_classes()
-
-            center_lat, center_lon = self._route_center(route, directions)
-            mv = MapView(
-                lat=center_lat, lon=center_lon, zoom=14,
-                map_source=MapSource(url=_DARK_TILES, attribution="",
-                                     cache_key="cartodb_dark",
-                                     min_zoom=11, max_zoom=17),
-            )
-            shape_layer = ShapeLayer()
-            vehicle_layer = VehicleLayer()
-            mv.add_layer(shape_layer, mode="window")
-            mv.add_layer(vehicle_layer, mode="window")
-
-            segments = [(d["points"], d["color"]) for d in directions if d["points"]]
-            stops = [pt for d in directions for pt in d["stops"]]
-            shape_layer.set_data(segments, stops,
-                                 (self.muted_color[0], self.muted_color[1],
-                                  self.muted_color[2], 0.7))
-
-            if self._home_lat and self._home_lon:
-                mv.add_marker(MapMarker(lat=self._home_lat, lon=self._home_lon))
-
-            self._mapview = mv
-            self._shape_layer = shape_layer
-            self._vehicle_layer = vehicle_layer
-            container.add_widget(mv)
-            # Build interpolators (no fix yet) keyed per direction path.
-            self._direction_paths = {d["direction_id"]: d["points"] for d in directions}
-            self._start_map_polling()
-        except Exception as exc:
-            PIHOME_LOGGER.warn("Transit: MapView unavailable: {}".format(exc))
-            container.add_widget(self._hint("Map unavailable"))
-
-    def _route_center(self, route, directions):
-        for d in directions:
-            if d["points"]:
-                mid = d["points"][len(d["points"]) // 2]
-                return mid[0], mid[1]
-        if self._home_lat and self._home_lon:
-            return self._home_lat, self._home_lon
-        return 45.5017, -73.5673   # Montreal fallback
-
-    # ── Vehicle polling + interpolation ───────────────────────────────
-
-    def _start_map_polling(self):
-        self._poll_vehicles_now()
-        if self._veh_poll_evt is None:
-            self._veh_poll_evt = Clock.schedule_interval(
-                lambda dt: self._poll_vehicles_now(), self._veh_interval)
-        if self._render_evt is None:
-            self._render_evt = Clock.schedule_interval(self._render_tick, 0.5)
-
-    def _stop_map_polling(self):
-        if self._veh_poll_evt is not None:
-            self._veh_poll_evt.cancel()
-            self._veh_poll_evt = None
-        if self._render_evt is not None:
-            self._render_evt.cancel()
-            self._render_evt = None
-
-    def _poll_vehicles_now(self):
-        if self._selected is None or self._vehicles_unavailable:
-            return
-        if not self._budget.can_spend(1):
-            self.info_text = "budget reached - positions paused"
-            return
-        Thread(target=self._fetch_vehicles, daemon=True).start()
-
-    def _vehicle_candidates(self):
-        """Route-id forms to try for /v4/vehicles. The param is named
-        `global_route_id`, but the realtime system is keyed by
-        `real_time_route_id` for many agencies, so we try both and remember the
-        one that works to avoid re-probing (and wasting budget)."""
-        if self._vehicle_route_id:
-            return [self._vehicle_route_id]
-        route = self._selected or {}
-        out = []
-        for cid in (route.get("global_route_id"), route.get("real_time_route_id")):
-            if cid and cid not in out:
-                out.append(cid)
-        return out
-
-    def _fetch_vehicles(self):
-        # One call per route; vehicles carry their own direction_id. Try each
-        # id form until one returns (or all 404).
-        route = self._selected
-        if route is None:
-            return
-        for cid in self._vehicle_candidates():
+        for d in (entry or {}).get("directions", []):
             try:
-                data = self._api.vehicles(cid)
-            except BudgetExceeded:
-                return
-            except TransitNotFound:
-                continue   # this id form has no feed — try the next
-            except TransitError as exc:
-                PIHOME_LOGGER.warn("Transit: vehicles unavailable: {}".format(exc))
-                return
-            self._vehicle_route_id = cid    # lock in the working id form
-            vehicles = data.get("vehicles", []) if isinstance(data, dict) else []
-            Clock.schedule_once(lambda dt, v=vehicles: self._apply_vehicles(v), 0)
-            return
-        # Every id form 404'd — no realtime vehicles via the API for this route.
-        Clock.schedule_once(lambda dt: self._mark_unavailable(), 0)
+                points = polyline.decode(d.get("shape", ""))
+            except Exception:
+                points = []
+            out.append({"direction_id": d.get("direction_id", 0), "points": points,
+                        "stops": [(s[0], s[1]) for s in d.get("stops", [])]})
+        return out
 
-    def _mark_unavailable(self):
-        """This route has no realtime vehicle feed — halt polling, keep line/stops."""
-        self._stop_map_polling()
-        self._vehicles_unavailable = True
-        if self._vehicle_layer is not None:
-            self._vehicle_layer.set_vehicles([])
-        self.info_text = "Live bus positions not offered by this agency - showing route & stops"
+    # ════════════════════════════════════════════════════════════════
+    #  ALERTS
+    # ════════════════════════════════════════════════════════════════
 
-    def _apply_vehicles(self, vehicles):
-        paths = getattr(self, "_direction_paths", {})
-        # Fall back to any available path if a vehicle's direction has no shape.
-        any_path = next((p for p in paths.values() if p), [])
-        for v in vehicles:
-            vid = v.get("vehicle_id")
-            lat, lon = v.get("latitude"), v.get("longitude")
-            if vid is None or lat is None or lon is None:
-                continue
-            path = paths.get(v.get("direction_id", 0)) or any_path
-            interp = self._interp.get(vid)
-            if interp is None:
-                interp = VehicleInterpolator(path)
-                self._interp[vid] = interp
-            t = v.get("updated_at") or time.time()
-            interp.update(lat, lon, t)
-            interp.meta = {
-                "color": self._selected_color(),
-                "occupancy": v.get("occupancy_status"),
-            }
-            self._latest_fix = max(self._latest_fix, int(t))
-        self._update_budget_text()
-
-    def _selected_color(self):
-        if self._selected:
-            return _hex_to_rgba(self._selected.get("route_color"), self.accent_color)
-        return tuple(self.accent_color)
-
-    def _render_tick(self, dt):
-        if self._vehicle_layer is None:
+    def open_alerts(self):
+        row = self._route_row if self.view_mode == "route" else self._selected_row()
+        if row is None or not row["alerts"] or self._sheet is not None:
             return
         now = time.time()
-        drawables = []
-        for interp in self._interp.values():
-            pos = interp.position_at(now)
-            if pos is None:
-                continue
-            occ = interp.meta.get("occupancy")
-            inner = _OCCUPANCY_COLORS[occ] if isinstance(occ, int) and 0 <= occ < len(_OCCUPANCY_COLORS) else None
-            drawables.append({"lat": pos[0], "lon": pos[1],
-                              "color": interp.meta.get("color", tuple(self.accent_color)),
-                              "inner": inner})
-        self._vehicle_layer.set_vehicles(drawables)
-        # Data-age readout.
-        if self._latest_fix:
-            age = max(0, int(now - self._latest_fix))
-            count = len(drawables)
-            self.info_text = "{} live - updated {}s ago".format(count, age)
-        elif self._vehicles_unavailable:
-            self.info_text = "Live bus positions not offered by this agency - showing route & stops"
-        elif not self._interp:
-            self.info_text = "waiting for live vehicles..."
+        th = Theme()
+        sheet = TransitAlertSheet(name=row["name"], headsign=row["headsign"])
+        sheet.badge_bg, sheet.badge_fg = self._badge_colors(row)
+        agency = board.ascii_text(row["route"].get("route_network_name")) or "the agency"
+        n = len(row["alerts"])
+        sheet.sub = "%d service alert%s from %s" % (n, "" if n == 1 else "s", agency)
+        sheet.text_c, sheet.muted_c = self.text_color, self.muted_color
+        bg = th.get_color(th.BACKGROUND_PRIMARY)
+        sheet.card_c = [bg[i] + (self.text_color[i] - bg[i]) * 0.06 for i in range(3)] + [1]
+        sheet.border_c = _alpha(self.text_color, 0.10)
+        for a in row["alerts"]:
+            item = AlertItem(tag=a["tag"], title=a["title"], body=a["text"],
+                             posted=board.posted_text(a["posted"], now))
+            item.glyph = "" if a["tag"] == "DETOUR" else ("" if a["serious"] else "")
+            item.tint = self.warn_color if a["serious"] else self.early_color
+            item.text_c, item.muted_c = self.text_color, self.muted_color
+            item.soft_c = self.soft_color
+            item.fill_c = _alpha(self.text_color, 0.04)
+            item.border_c = _alpha(self.text_color, 0.07)
+            item.ground_c = sheet.card_c
+            sheet.ids.alert_list.add_widget(item)
+        sheet.on_close = self.close_alerts
+        self._sheet = sheet
+        self.add_widget(sheet)
+
+    def close_alerts(self):
+        if self._sheet is not None:
+            if self._sheet.parent is not None:
+                self._sheet.parent.remove_widget(self._sheet)
+            self._sheet = None
 
     # ── Cache helpers ─────────────────────────────────────────────────
 
@@ -665,128 +798,26 @@ class TransitScreen(PiHomeScreen):
     # ── Rotary encoder ────────────────────────────────────────────────
 
     def on_rotary_turn(self, direction, button_pressed):
-        if self.view_mode == "board":
-            sv = self.ids.get("board_scroll")
-            if isinstance(sv, ScrollView):
-                sv.scroll_y = min(1.0, max(0.0, sv.scroll_y - direction * 0.12))
-                return True
-        return False
+        if self._sheet is not None:
+            self._sheet.scroll(direction)
+        elif self.view_mode == "board":
+            self._move_selection(direction)
+        return True
 
     def on_rotary_pressed(self):
-        if self.view_mode == "map":
-            self._poll_vehicles_now()
+        if self._sheet is not None:
+            self.close_alerts()
+        elif self.view_mode == "route":
+            self.show_board()
         else:
-            self._refresh_board(force=True)
+            self.open_selected()
         return True
 
     def on_rotary_long_pressed(self):
-        if self.view_mode == "map":
+        if self._sheet is not None:
+            self.close_alerts()
+        elif self.view_mode == "route":
             self.show_board()
         else:
             self.go_back()
         return True
-
-    # ── Public (KV back button) ───────────────────────────────────────
-
-    def show_board(self):
-        self._stop_map_polling()
-        self._selected = None
-        area = self.ids.get("map_area")
-        if area is not None:
-            area.clear_widgets()
-        self._mapview = None
-        self._vehicle_layer = None
-        self._shape_layer = None
-        self._show_board()
-        self._update_budget_text()
-        self.info_text = "tap a route to track it live"
-
-
-# ════════════════════════════════════════════════════════════════════
-#  Map layers (window mode — redrawn on every pan/zoom and render tick)
-#
-#  Defined lazily: importing kivy.garden.mapview spins up an SDL2 Window, so we
-#  must not import it at module load time (mirrors UberEats' lazy import). The
-#  classes are built on first map open and cached here.
-# ════════════════════════════════════════════════════════════════════
-
-_LAYER_CLASSES = None
-
-
-def _layer_classes():
-    """Build & cache (ShapeLayer, VehicleLayer) on first use."""
-    global _LAYER_CLASSES
-    if _LAYER_CLASSES is not None:
-        return _LAYER_CLASSES
-
-    from kivy.garden.mapview import MapLayer
-    from kivy.graphics import Color, Ellipse, Line
-
-    class ShapeLayer(MapLayer):
-        """Draws the route polyline(s) and stop dots."""
-
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            self._segments = []
-            self._stops = []
-            self._stop_color = (1, 1, 1, 0.6)
-
-        def set_data(self, segments, stops, stop_color):
-            self._segments = segments
-            self._stops = stops
-            self._stop_color = stop_color
-            self.reposition()
-
-        def reposition(self):
-            mv = self.parent
-            if mv is None:
-                return
-            self.canvas.clear()
-            with self.canvas:
-                for points, rgba in self._segments:
-                    pts = []
-                    for lat, lon in points:
-                        x, y = mv.get_window_xy_from(lat, lon, mv.zoom)
-                        pts += [x, y]
-                    if len(pts) >= 4:
-                        Color(*rgba)
-                        Line(points=pts, width=dp(2))
-                Color(*self._stop_color)
-                r = dp(2.5)
-                for lat, lon in self._stops:
-                    x, y = mv.get_window_xy_from(lat, lon, mv.zoom)
-                    Ellipse(pos=(x - r, y - r), size=(2 * r, 2 * r))
-
-    class VehicleLayer(MapLayer):
-        """Draws live (interpolated) vehicle dots."""
-
-        def __init__(self, **kwargs):
-            super().__init__(**kwargs)
-            self._vehicles = []
-
-        def set_vehicles(self, vehicles):
-            self._vehicles = vehicles
-            self.reposition()
-
-        def reposition(self):
-            mv = self.parent
-            if mv is None:
-                return
-            self.canvas.clear()
-            r = dp(7)
-            ri = dp(3)
-            with self.canvas:
-                for v in self._vehicles:
-                    x, y = mv.get_window_xy_from(v["lat"], v["lon"], mv.zoom)
-                    Color(0, 0, 0, 0.55)
-                    Ellipse(pos=(x - r - dp(1.5), y - r - dp(1.5)),
-                            size=(2 * (r + dp(1.5)), 2 * (r + dp(1.5))))
-                    Color(*v["color"])
-                    Ellipse(pos=(x - r, y - r), size=(2 * r, 2 * r))
-                    inner = v.get("inner")
-                    if inner:
-                        Color(*inner)
-                        Ellipse(pos=(x - ri, y - ri), size=(2 * ri, 2 * ri))
-
-    _LAYER_CLASSES = (ShapeLayer, VehicleLayer)
-    return _LAYER_CLASSES

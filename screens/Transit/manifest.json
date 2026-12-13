@@ -5,14 +5,14 @@
     "label": "Transit",
     "settingsLabel": "Transit",
     "settingsIndex": 50,
-    "description": "Nearby transit departures with a live, interpolated bus-tracking map",
+    "description": "Nearby buses sorted by when to leave, with route maps and service alerts",
     "hidden": false,
     "requires_pin": false,
     "widgets": [
         {
             "id": "transit.next",
-            "label": "Next departures",
-            "description": "Countdown for the nearest route, refreshed sparingly to protect the API budget",
+            "label": "Leave for the bus",
+            "description": "When to leave for the next bus you can still walk to, refreshed sparingly to protect the API budget",
             "template": "stat",
             "provider": "widgets.departures_widget",
             "priority": 45
@@ -52,13 +52,6 @@
         },
         {
             "type": "numeric",
-            "title": "Vehicle Poll Interval (seconds)",
-            "desc": "How often to fetch real bus positions while watching a route. Lower = fresher but uses more of your monthly quota. Minimum 60.",
-            "section": "transit",
-            "key": "vehicle_poll_interval"
-        },
-        {
-            "type": "numeric",
             "title": "Board Refresh (minutes)",
             "desc": "How long nearby-departures data is reused before refetching while the board is open. Lower = fresher ETAs but more API calls. Default 2.",
             "section": "transit",
@@ -73,8 +66,15 @@
         },
         {
             "type": "numeric",
+            "title": "Max Walk (minutes)",
+            "desc": "Leave out stops further than this walk from home. Walking time is the straight-line distance plus a quarter, at an average pace. Default 15.",
+            "section": "transit",
+            "key": "max_walk_minutes"
+        },
+        {
+            "type": "numeric",
             "title": "Max Routes Shown",
-            "desc": "Maximum number of departure rows on the board (sorted soonest first). Default 12.",
+            "desc": "Maximum number of rows on the board (sorted by when to leave). Default 12.",
             "section": "transit",
             "key": "max_routes"
         },

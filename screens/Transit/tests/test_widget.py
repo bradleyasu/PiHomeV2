@@ -42,20 +42,29 @@ class TestBoard(unittest.TestCase):
 
 
 class TestDeparturesChip(unittest.TestCase):
-    def test_nearest_with_upcoming_departure(self):
-        routes = [route("54", "R54", 40.001, [(NOW - 30, True)]),     # nearest, just left
-                  route("19", "R19", 40.01, [(NOW + 300, True)], headsign="Oakland")]
+    # stops ~111 m (2 min walk) and ~1.1 km (17 min, past the 15 min limit) from HOME
+    def test_soonest_to_leave_for(self):
+        routes = [route("54", "R54", 40.001, [(NOW + 60, True), (NOW + 900, True)]),   # 1 min: too soon, next 15
+                  route("19", "R19", 40.001, [(NOW + 300, True)], headsign="Oakland")]  # leave in 3
         c = departures_chip(routes, *HOME, NOW, fetched_at=NOW - 60)
-        self.assertEqual((c["key"], c["value"], c["tone"]), ("19 to Oakland", "5 min", "good"))
+        self.assertEqual((c["key"], c["value"], c["tone"]), ("19 to Oakland", "Leave in 3 min", "good"))
 
-    def test_stale_realtime_shown_as_scheduled(self):
+    def test_leave_now(self):
+        routes = [route("54", "R54", 40.001, [(NOW + 120, True)])]
+        self.assertEqual(departures_chip(routes, *HOME, NOW, NOW)["value"], "Leave now")
+
+    def test_stale_realtime_not_good(self):
         routes = [route("54", "R54", 40.001, [(NOW + 300, True)])]
         c = departures_chip(routes, *HOME, NOW, fetched_at=NOW - 3600)
-        self.assertEqual((c["value"], c["tone"]), ("5~ min", "default"))
+        self.assertEqual((c["value"], c["tone"]), ("Leave in 3 min", "default"))
 
-    def test_headsign_already_has_to(self):
+    def test_outbound_prefix_dropped(self):
         routes = [route("75", "R75", 40.001, [(NOW + 300, True)], headsign="Outbound to VA Hospital")]
-        self.assertEqual(departures_chip(routes, *HOME, NOW, NOW)["key"], "75 Outbound to VA Hospital")
+        self.assertEqual(departures_chip(routes, *HOME, NOW, NOW)["key"], "75 to VA Hospital")
+
+    def test_too_far_left_out(self):
+        routes = [route("54", "R54", 40.01, [(NOW + 3000, True)])]
+        self.assertEqual(departures_chip(routes, *HOME, NOW, NOW)["value"], "No departures soon")
 
     def test_empty(self):
         self.assertEqual(departures_chip([], *HOME, NOW, None)["value"], "--")
@@ -63,9 +72,9 @@ class TestDeparturesChip(unittest.TestCase):
         self.assertEqual(departures_chip(gone, *HOME, NOW, NOW)["value"], "No departures soon")
 
     def test_renders_through_template(self):
-        routes = [route("54", "R54", 40.001, [(NOW + 240, True)])]
+        routes = [route("54", "R54", 40.001, [(NOW + 360, True)])]
         c = chip_content("stat", STATUS_OK, departures_chip(routes, *HOME, NOW, NOW))
-        self.assertEqual((c["key"], c["value"]), ("54 TO DOWNTOWN", "4 min"))
+        self.assertEqual((c["key"], c["value"]), ("54 TO DOWNTOWN", "Leave in 4 min"))
 
 
 class TestBudgetGating(unittest.TestCase):
