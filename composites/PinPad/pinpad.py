@@ -1,184 +1,198 @@
-from kivy.app import App
-from kivy.lang import Builder
-from kivy.uix.behaviors import ButtonBehavior 
-from kivy.uix.image import Image  
-from kivy.uix.label import Label
-from components.Button.circlebutton import CircleButton
-from theme.color import Color
-from kivy.uix.floatlayout import FloatLayout
-from kivy.uix.gridlayout import GridLayout
-from theme.theme import Theme
-from kivy.properties import ColorProperty, NumericProperty, StringProperty
+"""The PIN gate for screens whose manifest says ``requires_pin`` (board B).
+
+Full screen, split: on the left what is locked and the PIN dots, on the right
+big keys. It checks on the last digit, has Cancel, and works with the knob
+(turn moves a highlight across the keys, press presses it).
+
+Mounted inside the current screen by ``PihomeScreenManager.goto``, which also
+sends it the knob while it is up.
+"""
+
 from kivy.animation import Animation
 from kivy.clock import Clock
-from kivy.metrics import dp
-from kivy.core.window import Window
-from util.configuration import CONFIG
-from util.tools import hex
+from kivy.lang import Builder
+from kivy.metrics import dp, sp
+from kivy.properties import BooleanProperty, ColorProperty, NumericProperty, StringProperty
+from kivy.uix.behaviors import ButtonBehavior
+from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.label import Label
 from kivy.uix.widget import Widget
+
+from composites.PinPad.pinlogic import KEYS, OK, WRONG, PinEntry, knob_focus
+from theme.theme import Theme
 
 Builder.load_file("./composites/PinPad/pinpad.kv")
 
-class PinPad(Widget):
-    background_color = ColorProperty((0,0,0,0))
-    pinpad_background_color = ColorProperty(Theme().get_color(Theme().BACKGROUND_SECONDARY, 0))
-    pinpad_button_color = ColorProperty(Theme().get_color(Theme().BUTTON_PRIMARY))
-    pinpad_opacity = NumericProperty(0)
-    y_position = NumericProperty(0)
-    code = StringProperty()
+GLYPH_DELETE = ""
 
-    dot_empty_color  = ColorProperty(list(Theme().get_color(Theme().TEXT_PRIMARY))[:3] + [0.25])
-    dot_filled_color = ColorProperty(Theme().get_color(Theme().BUTTON_PRIMARY))
 
-    pin_one   = NumericProperty(0)
-    pin_two   = NumericProperty(0)
-    pin_three = NumericProperty(0)
-    pin_four  = NumericProperty(0)
+class PinKey(ButtonBehavior, Label):
+    fill = ColorProperty([1, 1, 1, 0.07])
+    under = ColorProperty([0.1, 0.1, 0.1, 1])
+    accent = ColorProperty([1, 0.6, 0.4, 1])
+    focused = BooleanProperty(False)
+    plain = BooleanProperty(False)     # Cancel and Delete: no fill
 
-    _dot_x_offset = NumericProperty(0)  # for shake animation
 
-    def __init__(self, on_enter=lambda _: print('enter'), **kwargs):
-        super(PinPad, self).__init__(**kwargs)
-        self.pin = CONFIG.get('security', 'pin', '')
-        self.on_enter = on_enter
+class PinDot(Widget):
+    filled = BooleanProperty(False)
+    fill_color = ColorProperty([1, 0.6, 0.4, 1])
+    ring_color = ColorProperty([1, 1, 1, 0.45])
+    hole_color = ColorProperty([0.1, 0.1, 0.1, 1])
+
+
+class PinPad(FloatLayout):
+    bg_color = ColorProperty([0.09, 0.1, 0.11, 1])
+    text_color = ColorProperty([1, 1, 1, 1])
+    muted_color = ColorProperty([1, 1, 1, 0.65])
+    accent_color = ColorProperty([1, 0.6, 0.4, 1])
+    danger_color = ColorProperty([1, 0.61, 0.56, 1])
+    success_color = ColorProperty([0.66, 0.88, 0.71, 1])
+    divider_color = ColorProperty([1, 1, 1, 0.06])
+
+    locked_text = StringProperty("LOCKED")
+    title = StringProperty("Enter your PIN")
+    state = StringProperty("idle")         # idle | wrong | ok
+    shake_x = NumericProperty(0)
+
+    def __init__(self, pin="", label="", on_enter=None, on_cancel=None, **kwargs):
+        super().__init__(**kwargs)
+        self.entry = PinEntry(pin)
+        self._on_enter = on_enter
+        self._on_cancel = on_cancel
+        self._focus = None
+        self._done = False
+        self.locked_text = ("%s is locked" % label).upper() if label else "LOCKED"
+        self._apply_theme()
+        self._build()
         self.opacity = 0
 
-        app_size = App.get_running_app().get_size()
-        self.ids.pin_pad_float_container.size = app_size
-        pin_grid = self.ids.pin_pad_layout
-        pin_grid.bind(on_touch_down=lambda x, y: self.touch_check(x, y))
+    def _apply_theme(self):
+        th = Theme()
+        self.bg_color = list(th.get_color(th.BACKGROUND_PRIMARY))[:3] + [1]
+        self.text_color = th.get_color(th.TEXT_PRIMARY)
+        self.muted_color = th.get_color(th.TEXT_SECONDARY)
+        self.accent_color = th.get_color(th.ACCENT_PRIMARY)
+        self.danger_color = th.get_color(th.ALERT_DANGER)
+        self.success_color = th.get_color(th.ALERT_SUCCESS)
+        self.divider_color = list(self.text_color[:3]) + [0.08]
 
-        accent = self.pinpad_button_color
+    def _build(self):
+        ink = self.text_color
+        key_fill = list(ink[:3]) + [0.08]
+        grid = self.ids.key_grid
+        grid.clear_widgets()
+        self._keys = []
+        for k in KEYS:
+            if k == "cancel":
+                w = PinKey(text="Cancel", font_size=sp(16), plain=True, color=self.muted_color)
+            elif k == "delete":
+                w = PinKey(text=GLYPH_DELETE, font_name="MaterialIcons", font_size=sp(28),
+                           plain=True, color=self.muted_color)
+            else:
+                w = PinKey(text=k, font_size=sp(28), color=ink)
+            w.fill = key_fill
+            w.under = self.bg_color
+            w.accent = self.accent_color
+            w.bind(on_release=lambda _w, key=k: self.press(key))
+            grid.add_widget(w)
+            self._keys.append(w)
+        dots = self.ids.dots
+        dots.clear_widgets()
+        self._dots = []
+        for _ in range(self.entry.length):
+            d = PinDot(fill_color=self.accent_color, ring_color=list(ink[:3]) + [0.45],
+                       hole_color=self.bg_color)
+            dots.add_widget(d)
+            self._dots.append(d)
 
-        for i in range(9):
-            button = CircleButton(text=str(i + 1), size=(dp(50), dp(50)))
-            button.stroke_color = accent
-            button.text_color = accent
-            button.bind(on_release=lambda x: self.update_code(x.text))
-            pin_grid.add_widget(button)
+    def _refresh_dots(self, color=None):
+        n = len(self.entry.code)
+        for i, d in enumerate(self._dots):
+            d.filled = i < n
+            d.fill_color = color or self.accent_color
 
-        # DELETE button — backspace symbol
-        delete_btn = CircleButton(text='⌫', size=(dp(50), dp(50)))
-        delete_btn.font_size = '22sp'
-        delete_btn.custom_font = 'ArialUnicode'
-        delete_btn.stroke_color = [0, 0, 0, 0]
-        delete_btn.text_color = list(accent[:3]) + [0.6]
-        delete_btn.bind(on_release=self.backspace)
-        pin_grid.add_widget(delete_btn)
-
-        # Zero
-        zero_btn = CircleButton(text='0', size=(dp(50), dp(50)))
-        zero_btn.stroke_color = accent
-        zero_btn.text_color = accent
-        zero_btn.bind(on_release=lambda x: self.update_code(x.text))
-        pin_grid.add_widget(zero_btn)
-
-        # UNLOCK button — checkmark symbol
-        unlock_btn = CircleButton(text='✓', size=(dp(50), dp(50)))
-        unlock_btn.font_size = '26sp'
-        unlock_btn.custom_font = 'ArialUnicode'
-        unlock_btn.stroke_color = accent
-        unlock_btn.text_color = accent
-        unlock_btn.bind(on_release=self.verify_pin)
-        pin_grid.add_widget(unlock_btn)
-
-        self.reset()
-
-    def verify_pin(self, *args):
-        if self.code == self.pin:
-            self.on_enter()
-            self.hide()
-        else:
-            self._shake_wrong_pin()
-
-    def _shake_wrong_pin(self):
-        """Shake the dots and clear the code on wrong PIN."""
-        original_x = 0
-        # Quick horizontal shake: right → left → right → left → center
-        shake = (
-            Animation(_dot_x_offset=dp(12), t='out_quad', d=0.06)
-            + Animation(_dot_x_offset=-dp(10), t='out_quad', d=0.06)
-            + Animation(_dot_x_offset=dp(8), t='out_quad', d=0.06)
-            + Animation(_dot_x_offset=-dp(6), t='out_quad', d=0.05)
-            + Animation(_dot_x_offset=dp(3), t='out_quad', d=0.05)
-            + Animation(_dot_x_offset=0, t='out_quad', d=0.05)
-        )
-
-        def _on_shake_done(*args):
-            self.code = ""
-            self.refresh_pins()
-
-        shake.bind(on_complete=_on_shake_done)
-        shake.start(self)
-
-    def backspace(self, *args):
-        self.code = self.code[:-1]
-        self.refresh_pins()
-
-    def update_code(self, ch):
-        self.code = self.code + ch
-        if len(self.code) > 4:
-            self.verify_pin()
-        self.refresh_pins()
-
-    def refresh_pins(self):
-        self.pin_one = 360 if len(self.code) > 0 else 0
-        self.pin_two = 360 if len(self.code) > 1 else 0
-        self.pin_three = 360 if len(self.code) > 2 else 0
-        self.pin_four = 360 if len(self.code) > 3 else 0
-
-    def reset(self):
-        self.code = ""
-        self.refresh_pins()
-        self.background_color = (0,0,0,0)
-        self.pinpad_background_color = Theme().get_color(Theme().BACKGROUND_SECONDARY, 0)
-        self.pinpad_opacity = 0
-        # Start card above the visible window
-        self.y_position = Window.height + dp(100)
-
+    # ── Showing ──
 
     def show(self):
-        self.reset()
-        self.opacity = 1
+        Animation(opacity=1, d=0.18).start(self)
 
-        card_h = dp(405)
-        target_y = (Window.height - card_h) / 2
+    def _close(self, then=None):
+        self._done = True
 
-        # Scrim fades in first, then card slides down smoothly
-        scrim = Animation(background_color=(0, 0, 0, 0.6), t='linear', d=0.2)
-        scrim &= Animation(
-            pinpad_background_color=Theme().get_color(Theme().BACKGROUND_SECONDARY, 1),
-            t='linear', d=0.2
-        )
-        slide = Animation(y_position=target_y, t='out_cubic', d=0.4)
-        slide &= Animation(pinpad_opacity=1, t='linear', d=0.3)
-
-        anim = scrim + slide
-        anim.start(self)
-
-    def hide(self):
-        card_h = dp(405)
-        # Slide card down off screen and fade out
-        slide_out = Animation(
-            y_position=-card_h - dp(20),
-            pinpad_opacity=0,
-            t='in_cubic', d=0.3
-        )
-        fade_scrim = Animation(background_color=(0, 0, 0, 0), t='linear', d=0.2)
-        anim = slide_out + fade_scrim
-
-        def _on_complete(*args):
-            self.opacity = 0
-            if self.parent:
+        def finish(*_):
+            if self.parent is not None:
                 self.parent.remove_widget(self)
-
-        anim.bind(on_complete=_on_complete)
+        if then:
+            then()
+        anim = Animation(opacity=0, d=0.2)
+        anim.bind(on_complete=finish)
         anim.start(self)
 
-    def touch_check(self, widget, touch):
-        if self.opacity == 0:
-            return False
-        if widget.collide_point(*touch.pos):
-            return False
-        else:
-            return True 
+    # ── Keys ──
+
+    def press(self, key):
+        if self._done:
+            return
+        if key == "cancel":
+            self._close(self._on_cancel)
+            return
+        if key == "delete":
+            self.entry.delete()
+            self.state, self.title = "idle", "Enter your PIN"
+            self._refresh_dots()
+            return
+        result = self.entry.add(key)
+        if self.state == "wrong":
+            self.state, self.title = "idle", "Enter your PIN"
+        self._refresh_dots()
+        if result == OK:
+            self.state, self.title = "ok", "Unlocked"
+            self._done = True
+            self._refresh_dots(self.success_color)
+            Clock.schedule_once(lambda dt: self._unlock(), 0.25)
+        elif result == WRONG:
+            self._wrong()
+
+    def _unlock(self):
+        self._done = False
+        self._close(self._on_enter)
+
+    def _wrong(self):
+        self.state, self.title = "wrong", "Not quite. Try again"
+        for d in self._dots:
+            d.filled = True
+            d.fill_color = self.danger_color
+        Animation.cancel_all(self, "shake_x")
+        shake = (Animation(shake_x=dp(12), d=0.05) + Animation(shake_x=-dp(10), d=0.06)
+                 + Animation(shake_x=dp(7), d=0.06) + Animation(shake_x=-dp(4), d=0.05)
+                 + Animation(shake_x=0, d=0.05))
+        shake.bind(on_complete=lambda *_: self._refresh_dots())
+        shake.start(self)
+
+    # ── Knob (sent here by the screen manager) ──
+
+    def knob_turn(self, direction):
+        self._focus = knob_focus(self._focus, direction)
+        for i, k in enumerate(self._keys):
+            k.focused = i == self._focus
+
+    def knob_press(self):
+        if self._focus is None:
+            self.knob_turn(0)
+            return
+        self.press(KEYS[self._focus])
+
+    # ── Touch: the gate takes every touch ──
+
+    def on_touch_down(self, touch):
+        super().on_touch_down(touch)
+        return True
+
+    def on_touch_move(self, touch):
+        super().on_touch_move(touch)
+        return True
+
+    def on_touch_up(self, touch):
+        super().on_touch_up(touch)
+        return True

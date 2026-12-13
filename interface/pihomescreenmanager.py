@@ -103,7 +103,12 @@ class PiHomeScreenManager(ScreenManager):
             self._apply_pillarbox_geometry(texture)
 
 
+    _pinpad = None
+
     def _rotary_handler(self, direction, pressed):
+        if self._pinpad is not None:
+            self._pinpad.knob_turn(direction)
+            return
         if CHARM.is_open:
             CHARM.adjust_brightness(direction * 5)
             return
@@ -130,6 +135,10 @@ class PiHomeScreenManager(ScreenManager):
             if not long_press:
                 CHARM.close()
             return
+        if self._pinpad is not None:
+            if not long_press:
+                self._pinpad.knob_press()
+            return
         try:
             if long_press:
                 CHARM.toggle()
@@ -155,16 +164,32 @@ class PiHomeScreenManager(ScreenManager):
         # else:
         #     self.transition.direction = "up"
         
-        if self.loaded_screens[screen_name].requires_pin and not pin_verified:
-            def unlock_screen():
-                self.current_screen.locked = False
-                self.goto(screen_name, True)
-            pinpad = PinPad(on_enter=unlock_screen)
-            self.current_screen.add_widget(pinpad)
-            pinpad.show()
+        target = self.loaded_screens[screen_name]
+        if target.requires_pin and not pin_verified:
+            if self._pinpad is not None:
+                return
+            pin = CONFIG.get('security', 'pin', '').strip()
+            if not pin:
+                # No PIN set: nothing to check (the old pad let an empty entry through).
+                self.current = screen_name
+                return
+            host = self.current_screen
 
-            # Prevent the screen from changing until pin is verified
-            self.current_screen.locked = True
+            def unlock():
+                self._pinpad = None
+                host.locked = False
+                self.goto(screen_name, True)
+
+            def cancel():
+                self._pinpad = None
+                host.locked = False
+
+            self._pinpad = PinPad(pin=pin, label=getattr(target, 'label', ''),
+                                  on_enter=unlock, on_cancel=cancel)
+            host.add_widget(self._pinpad)
+            self._pinpad.show()
+            # Keep the screen (and the menu) put until the PIN is in or cancelled.
+            host.locked = True
         else:
             self.current = screen_name
 

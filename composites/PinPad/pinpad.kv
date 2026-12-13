@@ -1,98 +1,149 @@
 #:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<PinKey>:
+    font_name: 'NunitoExtraBold'
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.size
+    canvas.before:
+        Color:
+            rgba: self.accent if self.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x - dp(3), self.y - dp(3)
+            size: self.width + dp(6), self.height + dp(6)
+            radius: [dp(27)]
+        Color:
+            rgba: self.under if self.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(24)]
+        Color:
+            rgba: self.fill[0], self.fill[1], self.fill[2], (0.18 if self.state == 'down' else (0 if self.plain else self.fill[3]))
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(24)]
+        Color:
+            rgba: 1, 1, 1, 1
+
+<PinDot>:
+    size_hint: None, None
+    size: dp(18), dp(18)
+    canvas:
+        Color:
+            rgba: self.fill_color if self.filled else self.ring_color
+        Ellipse:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: self.hole_color if not self.filled else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.x + dp(2), self.y + dp(2)
+            size: self.width - dp(4), self.height - dp(4)
+        Color:
+            rgba: 1, 1, 1, 1
+
 <PinPad>:
     canvas.before:
-        # Scrim
         Color:
-            rgba: self.background_color
+            rgba: root.bg_color
         Rectangle:
             pos: self.pos
             size: self.size
-
-    canvas:
-        # Card shadow
         Color:
-            rgba: 0, 0, 0, 0.5
-        BoxShadow:
-            pos: self.width / 2 - dp(160), self.y_position
-            size: dp(320), dp(405)
-            offset: 0, -12
-            spread_radius: -16, -16
-            border_radius: 24, 24, 24, 24
-            blur_radius: 60
-        # Card surface
+            rgba: root.divider_color
+        Rectangle:
+            pos: self.x + dp(360), self.y
+            size: dp(1), self.height
         Color:
-            rgba: self.pinpad_background_color
-        RoundedRectangle:
-            size: dp(320), dp(405)
-            pos: self.width / 2 - dp(160), self.y_position
-            radius: [dp(24)]
+            rgba: 1, 1, 1, 1
 
-    canvas.after:
-        # Empty dot rings — anchored to y_position so they animate with the card
-        # _dot_x_offset shifts dots horizontally during shake animation
-        Color:
-            rgba: root.dot_empty_color
-        Line:
-            width: dp(1.5)
-            circle: root.width/2 - dp(45) + root._dot_x_offset, root.y_position + dp(330), dp(8), 0, 360
-        Line:
-            width: dp(1.5)
-            circle: root.width/2 - dp(15) + root._dot_x_offset, root.y_position + dp(330), dp(8), 0, 360
-        Line:
-            width: dp(1.5)
-            circle: root.width/2 + dp(15) + root._dot_x_offset, root.y_position + dp(330), dp(8), 0, 360
-        Line:
-            width: dp(1.5)
-            circle: root.width/2 + dp(45) + root._dot_x_offset, root.y_position + dp(330), dp(8), 0, 360
-        # Filled dots (angle_end drives 0=empty, 360=full)
-        Color:
-            rgba: root.dot_filled_color
-        Ellipse:
-            angle_start: 0
-            angle_end: self.pin_one
-            size: dp(16), dp(16)
-            pos: root.width/2 - dp(53) + root._dot_x_offset, root.y_position + dp(322)
-        Ellipse:
-            angle_start: 0
-            angle_end: self.pin_two
-            size: dp(16), dp(16)
-            pos: root.width/2 - dp(23) + root._dot_x_offset, root.y_position + dp(322)
-        Ellipse:
-            angle_start: 0
-            angle_end: self.pin_three
-            size: dp(16), dp(16)
-            pos: root.width/2 + dp(7) + root._dot_x_offset, root.y_position + dp(322)
-        Ellipse:
-            angle_start: 0
-            angle_end: self.pin_four
-            size: dp(16), dp(16)
-            pos: root.width/2 + dp(37) + root._dot_x_offset, root.y_position + dp(322)
-
-    FloatLayout:
-        id: pin_pad_float_container
-        pos: 0, 0
-        size_hint: None, None
-        size: root.size
-
+    # ── Left: what's locked, and the dots ──
+    BoxLayout:
+        orientation: 'vertical'
+        size_hint: None, 1
+        width: dp(360)
+        pos: root.pos
+        padding: dp(36), dp(28), dp(28), dp(28)
+        spacing: dp(16)
+        Widget:
         Label:
-            text: 'PIN REQUIRED'
-            size: dp(300), dp(24)
-            pos: root.width/2 - dp(150), root.y_position + dp(368)
-            font_size: '13sp'
-            bold: True
             size_hint: None, None
-            halign: 'center'
+            size: dp(64), dp(64)
+            text: '' if root.state == 'ok' else ''
+            font_name: 'MaterialIcons'
+            font_size: sp(30)
+            color: root.success_color if root.state == 'ok' else root.accent_color
+            canvas.before:
+                Color:
+                    rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.07
+                Ellipse:
+                    pos: self.pos
+                    size: self.size
+                Color:
+                    rgba: 1, 1, 1, 1
+        Label:
+            text: root.locked_text
+            font_name: 'NunitoExtraBold'
+            font_size: sp(14)
+            color: root.muted_color
+            size_hint_y: None
+            height: dp(20)
+            halign: 'left'
             valign: 'middle'
             text_size: self.size
-            color: root.pinpad_button_color
-            font_name: 'Nunito'
+            shorten: True
+        Label:
+            text: root.title
+            font_name: 'NunitoExtraBold'
+            font_size: sp(30)
+            color: root.danger_color if root.state == 'wrong' else (root.success_color if root.state == 'ok' else root.text_color)
+            size_hint_y: None
+            height: dp(84)
+            halign: 'left'
+            valign: 'top'
+            text_size: self.size
+        RelativeLayout:
+            size_hint_y: None
+            height: dp(22)
+            BoxLayout:
+                id: dots
+                orientation: 'horizontal'
+                spacing: dp(16)
+                size_hint: None, None
+                size: self.minimum_width, dp(18)
+                pos: root.shake_x, dp(2)
+        Widget:
+        BoxLayout:
+            size_hint_y: None
+            height: dp(22)
+            spacing: dp(8)
+            Label:
+                text: ''
+                font_name: 'MaterialIcons'
+                font_size: sp(17)
+                color: root.muted_color
+                size_hint_x: None
+                width: dp(18)
+            Label:
+                text: 'Or turn the knob to pick, press to enter'
+                font_name: 'NunitoSemiBold'
+                font_size: sp(13)
+                color: root.muted_color
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
 
-        GridLayout:
-            id: pin_pad_layout
-            cols: 3
-            rows: 4
-            spacing: dp(24)
-            size_hint: None, None
-            size: dp(198), dp(272)
-            pos: root.width / 2 - dp(99), root.y_position + dp(20)
-            opacity: root.pinpad_opacity
+    # ── Right: the keys ──
+    GridLayout:
+        id: key_grid
+        cols: 3
+        spacing: dp(12)
+        size_hint: None, None
+        x: root.x + dp(361) + dp(46)
+        y: root.y + (root.height - self.height) / 2
+        width: root.width - dp(361) - dp(92)
+        height: dp(84) * 4 + dp(12) * 3
