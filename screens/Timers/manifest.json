@@ -7,15 +7,5 @@
     "description": "Running timers, and starting new ones",
     "index": 2,
     "hidden": false,
-    "requires_pin": false,
-    "widgets": [
-        {
-            "id": "timers.next",
-            "label": "Timers",
-            "description": "Countdown of the timer that finishes next",
-            "template": "progress",
-            "provider": "widgets.timer_widget",
-            "priority": 40
-        }
-    ]
+    "requires_pin": false
 }

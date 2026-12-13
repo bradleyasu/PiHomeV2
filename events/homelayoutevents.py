@@ -10,8 +10,8 @@ Examples::
     {"type": "home_widgets_list"}
     {"type": "home_layout_get"}
     {"type": "home_widget_add", "id": "transit.next", "mode": "morning", "index": 0}
-    {"type": "home_widget_add", "id": "pihole.blocked", "replace": "timers.next"}
-    {"type": "home_widget_remove", "id": "timers.next"}
+    {"type": "home_widget_add", "id": "pihole.blocked", "replace": "bambu.print"}
+    {"type": "home_widget_remove", "id": "bambu.print"}
     {"type": "home_widget_move", "id": "emporia.power", "index": 0}
     {"type": "home_layout_mode", "mode": "night"}
     {"type": "home_layout_mode", "schedule": {"morning": "06:30-09:00", "evening": "18:00-22:00", "night": "22:00-06:00"}}

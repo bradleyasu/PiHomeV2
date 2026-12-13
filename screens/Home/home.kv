@@ -149,3 +149,11 @@
             opacity: root.weather_opacity * (1 - root.edit_t) * (1 if root.weather_on else 0)
             on_release: root.on_weather_pill()
 
+        # ── Timer chip — left of the weather pill, while a timer runs ───────
+        HomeTimerChip:
+            id: timer_chip
+            # Off-screen as well as transparent when no timer runs: explicit
+            # canvas colours can ignore opacity on the Pi's GL ES driver.
+            pos: ((weather_widget.x - dp(8) - self.width) if root.weather_on else (root.width - self.width - dp(16) - dp(52) * root.bell_t)) if self.shown else -dp(1000), root.height - self.height - dp(14)
+            opacity: root.weather_opacity * (1 - root.edit_t) * (1 if self.shown else 0)
+

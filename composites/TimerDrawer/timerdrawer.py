@@ -39,8 +39,10 @@ PILL_W, PILL_H = 340, 60
 TRAY_W = 500
 ROW_H, GAP = 72, 6
 TOP = 10
-# Screens that already show the timers: the pill steps aside there.
-HIDE_ON = ("_timers", "_timer_done")
+# Screens that show the timers their own way: the pill steps aside there.
+# Home has its own chip in the weather row (homechip.py), which opens the tray
+# anchored under it with open_anchored().
+HIDE_ON = ("_home", "_timers", "_timer_done")
 DONE_SCREEN = "_timer_done"
 TIMERS_SCREEN = "_timers"
 
@@ -111,6 +113,7 @@ class TimerDrawer(FloatLayout):
         self._content = None
         self._rows = []
         self._screen_bound = False
+        self._anchor = None          # (right, top) in window coords while opened from Home's chip
         self._apply_theme()
         Clock.schedule_interval(self._tick, 1.0)
         Window.bind(size=lambda *_: self._place(animate=False))
@@ -232,7 +235,23 @@ class TimerDrawer(FloatLayout):
 
     # ── Pill and tray ──
 
+    def open_anchored(self, right, top):
+        """Open the tray hanging from a point (Home's timer chip)."""
+        if not self.timers:
+            return
+        self._anchor = (right, top)
+        if self.expanded:
+            self._place(animate=False)
+        else:
+            self.expanded = True
+
     def on_expanded(self, *_):
+        if not self.expanded and self._anchor is not None:
+            # Closing a tray opened from Home's chip: vanish, don't slide a pill away.
+            self._anchor = None
+            Animation.cancel_all(self, "y")
+            self.y = Window.height + dp(20)
+            self._shown = False
         self._build()
         self._tick(0)
         self._place(animate=False)
@@ -322,6 +341,8 @@ class TimerDrawer(FloatLayout):
     def _should_show(self):
         if not self.timers:
             return False
+        if self._anchor is not None and self.expanded:
+            return True
         try:
             from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
             return PIHOME_SCREEN_MANAGER.current not in HIDE_ON
@@ -332,6 +353,13 @@ class TimerDrawer(FloatLayout):
         show = self._should_show()
         if not show and self.expanded:
             self.expanded = False
+        if show and self._anchor is not None:
+            right, top = self._anchor
+            Animation.cancel_all(self, "y")
+            self.x = max(dp(8), right - self.width)
+            self.y = top - self.height
+            self._shown = True
+            return
         self.x = (Window.width - self.width) / 2.0
         target = Window.height - dp(TOP) - self.height if show else Window.height + dp(20)
         Animation.cancel_all(self, "y")

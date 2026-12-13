@@ -1,0 +1,73 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<HomeTimerChip>:
+    orientation: 'horizontal'
+    size_hint: None, None
+    height: dp(44)
+    width: self.minimum_width if self.shown else 0
+    padding: dp(7), 0, dp(12), 0
+    spacing: dp(8)
+    canvas.before:
+        Color:
+            rgba: self.fill_color[0], self.fill_color[1], self.fill_color[2], (min(1, self.fill_color[3] + 0.2 * self.pressed_t) if self.shown else 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+        Color:
+            rgba: self.border_color if self.shown else (0, 0, 0, 0)
+        Line:
+            width: dp(1)
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2]
+    TimerRing:
+        size_hint: None, None
+        size: dp(30), dp(30)
+        pos_hint: {'center_y': 0.5}
+        frac: root.frac
+        color: root.tone
+        track: 1, 1, 1, 0.18
+        hole: 0.16, 0.16, 0.17, 1
+        thickness: dp(3)
+        glyph: ''
+        glyph_size: sp(14)
+    Label:
+        text: root.time
+        font_name: 'NunitoExtraBold'
+        font_size: sp(18)
+        color: root.time_color
+        size_hint_x: None
+        width: self.texture_size[0]
+    Widget:
+        size_hint: None, None
+        size: dp(1), dp(18)
+        pos_hint: {'center_y': 0.5}
+        canvas:
+            Color:
+                rgba: 1, 1, 1, 0.3
+            Rectangle:
+                pos: self.pos
+                size: self.size
+    Label:
+        text: root.name
+        font_name: 'NunitoSemiBold'
+        font_size: sp(15)
+        color: root.note_color
+        size_hint_x: None
+        width: self.texture_size[0]
+    Label:
+        text: root.more
+        font_name: 'NunitoExtraBold'
+        font_size: sp(12)
+        color: root.note_color
+        size_hint: None, None
+        size: (self.texture_size[0] + dp(14), dp(22)) if root.more else (0, 0)
+        pos_hint: {'center_y': 0.5}
+        canvas.before:
+            Color:
+                rgba: (1, 1, 1, 0.12) if root.more else (0, 0, 0, 0)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(11)]

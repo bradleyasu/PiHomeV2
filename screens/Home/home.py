@@ -15,6 +15,7 @@ from components.SmartLight.smartlight import SmartLight
 from composites.WeatherPill.weatherpill import WeatherPill, WeatherPanel, weather_enabled
 from composites.WaveVisualizer.wavevisualizer import WaveVisualizer
 from composites.ContextStrip.contextstrip import ContextStrip  # noqa: F401 - registers the KV class
+from composites.TimerDrawer.homechip import HomeTimerChip  # noqa: F401 - registers the KV class
 from interface.pihomescreen import PiHomeScreen
 from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
 from listeners.ConfigurationUpdateListener import ConfigurationUpdateListener
@@ -138,6 +139,7 @@ class HomeScreen(PiHomeScreen):
         AIRPLAY.register_listener(self._on_airplay_update)
         self.ids.context_strip.on_home_visible()
         self.ids.weather_widget.start()
+        self.ids.timer_chip.start()
         return super().on_enter(*args)
 
     def _logo_intro(self):
@@ -166,6 +168,7 @@ class HomeScreen(PiHomeScreen):
             pop.close_panel()
         self.ids.context_strip.on_home_hidden()
         self.ids.weather_widget.stop()
+        self.ids.timer_chip.stop()
         return super().on_pre_leave(*args)
 
     # ── Weather pill / panel ──────────────────────────────────────────────────
@@ -260,7 +263,7 @@ class HomeScreen(PiHomeScreen):
         x, y = touch.pos
         if x < dp(70) and y > self.height - dp(70):            # hamburger
             return False
-        for wid in ("context_strip", "weather_widget"):
+        for wid in ("context_strip", "weather_widget", "timer_chip"):
             w = self.ids.get(wid)
             if w is not None and w.collide_point(x, y):
                 return False
