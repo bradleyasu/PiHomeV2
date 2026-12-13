@@ -26,6 +26,9 @@ class TextTest(unittest.TestCase):
         self.assertEqual(b.nice_name("LAWRENCEVILLE SHOPPING CENTER (BOARDING STOP-SHELTER)"),
                          "Lawrenceville Shopping Center (Boarding Stop-Shelter)")
         self.assertEqual(b.nice_name("FIFTH AVE AT 71A STOP"), "Fifth Ave at 71A Stop")
+        self.assertEqual(b.nice_name("VA HOSPITAL"), "VA Hospital")
+        self.assertEqual(b.nice_name("UPMC SHADYSIDE (PNC)"), "UPMC Shadyside (PNC)")
+        self.assertEqual(b.nice_name("FIFTH ST + PENN"), "Fifth St / Penn")
 
     def test_parse_prdtm(self):
         self.assertEqual(b.parse_prdtm("20261213 16:00"), NOW)

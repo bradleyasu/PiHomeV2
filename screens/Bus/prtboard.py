@@ -31,6 +31,9 @@ def ascii_text(text):
 
 
 _SMALL = {"of", "and", "at", "to", "the", "in", "on"}
+# Abbreviations PRT writes in capitals that should stay that way.
+_KEEP_UPPER = {"VA", "UPMC", "CCAC", "PNC", "CMU", "PPG", "PRT", "US", "PA", "NE", "NW", "SE", "SW",
+               "II", "III", "IV", "YMCA", "AHN", "CVS", "HS", "MS"}
 
 
 def nice_name(text):
@@ -39,7 +42,9 @@ def nice_name(text):
     words = []
     for i, w in enumerate(s.split()):
         low = w.lower()
-        if i and low in _SMALL:
+        if w.upper().strip("().,") in _KEEP_UPPER:
+            words.append(w.upper())
+        elif i and low in _SMALL:
             words.append(low)
         elif re.match(r"^\d+[a-z]*$", low):            # 71A, 2nd
             words.append(w.upper() if re.match(r"^\d+[A-Z]$", w) else low)
