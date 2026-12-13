@@ -1,5 +1,6 @@
 #:kivy 2.0.0
 #:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 #:import PiHomeSwitch components.Switch.switch.PiHomeSwitch
 #:import DatePicker components.DatePicker.datepicker.DatePicker
 #:import NumberStepper components.NumberStepper.numberstepper.NumberStepper
@@ -7,9 +8,46 @@
 
 # ─────────────────────────────────────────────────────────────────────────────
 # TaskManagerScreen
-# Canvas safety: only Rectangle / RoundedRectangle / Ellipse in KV canvas
-# blocks (no Line). All dynamic drawing done in Python.
+# Board B: the selected (or next) task big on the left, the rest grouped
+# on the right. The create panel below is unchanged.
 # ─────────────────────────────────────────────────────────────────────────────
+
+<TmPill@ButtonBehavior+Label>:
+    fill: 1, 1, 1, 0.07
+    line: 0, 0, 0, 0
+    markup: True
+    font_name: 'Nunito'
+    font_size: sp(15)
+    bold: True
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.size
+    canvas.before:
+        Color:
+            rgba: self.fill
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0]
+        Color:
+            rgba: self.line
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2.0]
+            width: dp(1)
+
+<TmIconButton@ButtonBehavior+Label>:
+    fill: 0, 0, 0, 0
+    font_name: 'MaterialIcons'
+    font_size: sp(20)
+    size_hint: None, None
+    size: dp(44), dp(44)
+    pos_hint: {'center_y': 0.5}
+    canvas.before:
+        Color:
+            rgba: self.fill
+        Ellipse:
+            pos: self.pos
+            size: self.size
 
 <TaskManagerScreen>:
     canvas.before:
@@ -19,157 +57,254 @@
             pos: self.pos
             size: self.size
 
-    # ── Main content column ───────────────────────────────────────────────────
+    # ── Main: the selected (or next) task big on the left, the rest beside it ──
     BoxLayout:
-        orientation: 'vertical'
+        orientation: 'horizontal'
         size_hint: 1, 1
 
-        # ── Header bar ────────────────────────────────────────────────────────
+        # Left: Up next card
         BoxLayout:
-            id: header_bar
-            orientation: 'horizontal'
-            size_hint_y: None
-            height: dp(52)
-            padding: [dp(68), dp(8), dp(16), dp(8)]
-            spacing: dp(10)
+            size_hint_x: None
+            width: dp(372)
+            padding: dp(16), dp(72), dp(16), dp(16)
 
-            canvas.before:
-                Color:
-                    rgba: root.header_color
-                Rectangle:
-                    pos: self.pos
-                    size: self.size
+            BoxLayout:
+                orientation: 'vertical'
+                padding: dp(20), dp(18), dp(20), dp(20)
+                spacing: dp(12)
+                canvas.before:
+                    Color:
+                        rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.10
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [dp(22)]
+                    Color:
+                        rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.28
+                    Line:
+                        rounded_rectangle: [self.x, self.y, self.width, self.height, dp(22)]
+                        width: dp(1)
 
-            # Screen icon
-            Label:
-                text: '\ue8b5'
-                font_name: 'MaterialIcons'
-                font_size: '22sp'
-                color: root.accent_color
-                size_hint: None, 1
-                width: dp(28)
-                halign: 'center'
-                valign: 'middle'
-                text_size: self.size
+                # Label row: UP NEXT / SELECTED, repeat, delete
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(32)
+                    spacing: dp(8)
+                    Label:
+                        text: root.card_label
+                        font_name: 'Nunito'
+                        font_size: sp(12)
+                        bold: True
+                        color: root.accent_color
+                        halign: 'left'
+                        valign: 'middle'
+                        text_size: self.size
+                    Label:
+                        markup: True
+                        text: ('[font=MaterialIcons][/font] ' + root.card_repeat) if root.card_repeat else ''
+                        font_name: 'Nunito'
+                        font_size: sp(13)
+                        color: root.muted_color
+                        size_hint_x: None
+                        width: self.texture_size[0]
+                    TmIconButton:
+                        id: card_delete
+                        text: ''
+                        color: root.muted_color
+                        opacity: 1 if root.card_id else 0
+                        disabled: not root.card_id
+                        on_release: root.delete_selected()
 
-            # Screen title
-            Label:
-                text: 'Tasks'
-                font_name: 'Nunito'
-                font_size: '18sp'
-                bold: True
-                color: root.text_color
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.size
-                size_hint_x: 1
+                # Ring + words
+                BoxLayout:
+                    size_hint_y: None
+                    height: max(dp(104), card_words.minimum_height)
+                    spacing: dp(16) if root.card_has_ring else 0
+                    Widget:
+                        id: ring
+                        size_hint: None, None
+                        size: (dp(104), dp(104)) if root.card_has_ring else (0, dp(104))
+                        opacity: 1 if root.card_has_ring else 0
+                        pos_hint: {'center_y': 0.5}
+                        canvas:
+                            Color:
+                                rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.10
+                            Ellipse:
+                                pos: self.pos
+                                size: self.size
+                            Color:
+                                rgba: root.accent_color
+                            Ellipse:
+                                pos: self.pos
+                                size: self.size
+                                angle_start: 0
+                                angle_end: 360 * root.ring_frac
+                            Color:
+                                rgba: root.ring_hole
+                            Ellipse:
+                                pos: self.x + dp(8), self.y + dp(8)
+                                size: self.width - dp(16), self.height - dp(16)
+                        Label:
+                            text: root.card_num
+                            font_name: 'Nunito'
+                            font_size: sp(30)
+                            bold: True
+                            color: root.text_color
+                            size: dp(104), dp(40)
+                            pos: ring.x, ring.center_y - dp(12)
+                        Label:
+                            text: root.card_unit
+                            font_name: 'Nunito'
+                            font_size: sp(12)
+                            bold: True
+                            color: root.muted_color
+                            size: dp(104), dp(16)
+                            pos: ring.x, ring.center_y - dp(28)
+                    BoxLayout:
+                        id: card_words
+                        orientation: 'vertical'
+                        size_hint_y: None
+                        height: self.minimum_height
+                        pos_hint: {'center_y': 0.5}
+                        spacing: dp(4)
+                        Label:
+                            text: root.card_title
+                            font_name: 'Nunito'
+                            font_size: sp(22)
+                            bold: True
+                            color: root.text_color
+                            halign: 'left'
+                            text_size: self.width, None
+                            size_hint_y: None
+                            height: self.texture_size[1]
+                        Label:
+                            text: root.card_desc
+                            font_name: 'Nunito'
+                            font_size: sp(14)
+                            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.78
+                            halign: 'left'
+                            text_size: self.width, None
+                            size_hint_y: None
+                            height: self.texture_size[1] if root.card_desc else 0
+                            opacity: 1 if root.card_desc else 0
+                        Label:
+                            text: root.card_time
+                            font_name: 'Nunito'
+                            font_size: sp(13)
+                            color: root.muted_color
+                            halign: 'left'
+                            text_size: self.width, None
+                            size_hint_y: None
+                            height: self.texture_size[1]
 
-            # Active task count
-            Label:
-                text: str(root.task_count) + ' active'
-                font_name: 'Nunito'
-                font_size: '11sp'
-                color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.6
-                size_hint: None, 1
-                width: dp(56)
-                halign: 'right'
-                valign: 'middle'
-                text_size: self.size
-
-            # Add / toggle button
-            Label:
-                id: add_btn
-                text: '\ue145'
-                font_name: 'MaterialIcons'
-                font_size: '28sp'
-                color: root.accent_color
-                size_hint: None, 1
-                width: dp(40)
-                halign: 'center'
-                valign: 'middle'
-                text_size: self.size
-
-        # ── Section label bar ─────────────────────────────────────────────────
-        BoxLayout:
-            size_hint_y: None
-            height: dp(30)
-            padding: [dp(18), dp(6), dp(16), dp(4)]
-
-            canvas.before:
-                Color:
-                    rgba: root.header_color
-                Rectangle:
-                    pos: self.pos
-                    size: self.size
-
-            Label:
-                text: 'UPCOMING'
-                font_name: 'Nunito'
-                font_size: '10sp'
-                bold: True
-                color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.5
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.size
-
-        # ── Task list (scrollable) ─────────────────────────────────────────────
-        FloatLayout:
-            size_hint: 1, 1
-
-            ScrollView:
-                size_hint: 1, 1
-                do_scroll_x: False
+                Widget:
 
                 BoxLayout:
-                    id: task_scroll
-                    orientation: 'vertical'
                     size_hint_y: None
-                    height: self.minimum_height
-                    spacing: 0
+                    height: dp(48)
+                    spacing: dp(8)
+                    opacity: 1 if root.card_timed else 0
+                    disabled: not root.card_timed
+                    TmPill:
+                        text: '[font=MaterialIcons][/font]  Done early'
+                        fill: root.accent_color
+                        color: 0.118, 0.102, 0.090, 1
+                        on_release: root.done_selected()
+                    TmPill:
+                        text: '[font=MaterialIcons][/font]  Push 1 h'
+                        fill: root.text_color[0], root.text_color[1], root.text_color[2], 0.07
+                        line: root.text_color[0], root.text_color[1], root.text_color[2], 0.16
+                        color: root.text_color
+                        on_release: root.push_selected()
 
-            # Empty state overlay
+        # Right: header, grouped list, footer
+        BoxLayout:
+            orientation: 'vertical'
+            padding: 0, 0, dp(16), 0
+            spacing: dp(4)
+
             BoxLayout:
-                id: empty_state
-                orientation: 'vertical'
-                size_hint: 1, None
-                height: dp(160)
-                pos_hint: {'center_x': 0.5, 'center_y': 0.5}
-                opacity: 0
+                size_hint_y: None
+                height: dp(64)
                 spacing: dp(10)
-                padding: [dp(40), 0, dp(40), 0]
-
                 Label:
-                    text: '\ue8b5'
-                    font_name: 'MaterialIcons'
-                    font_size: '56sp'
-                    color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.25
+                    text: 'Tasks'
+                    font_name: 'Nunito'
+                    font_size: sp(22)
+                    bold: True
+                    color: root.text_color
+                    size_hint_x: None
+                    width: self.texture_size[0]
+                Label:
+                    text: root.upcoming_text
+                    font_name: 'Nunito'
+                    font_size: sp(14)
+                    color: root.muted_color
+                    halign: 'left'
+                    valign: 'middle'
+                    text_size: self.size
+                TmIconButton:
+                    id: add_btn
+                    text: ''
+                    font_size: sp(22)
+                    color: root.text_color
+                    fill: root.text_color[0], root.text_color[1], root.text_color[2], 0.08
+
+            FloatLayout:
+                ScrollView:
+                    pos: self.parent.pos
+                    size: self.parent.size
+                    do_scroll_x: False
+                    bar_width: dp(3)
+                    bar_color: root.accent_color
+                    scroll_type: ['bars', 'content']
+                    BoxLayout:
+                        id: task_scroll
+                        orientation: 'vertical'
+                        size_hint_y: None
+                        height: self.minimum_height
+                        spacing: dp(6)
+                        padding: 0, 0, 0, dp(8)
+                Label:
+                    id: empty_state
+                    text: 'No upcoming tasks.\nTap + to add one.'
+                    font_name: 'Nunito'
+                    font_size: sp(15)
+                    color: root.muted_color
                     halign: 'center'
                     valign: 'middle'
                     text_size: self.size
-                    size_hint_y: None
-                    height: dp(80)
+                    size_hint: None, None
+                    pos: self.parent.pos
+                    size: self.parent.size
+                    opacity: 0
 
+            BoxLayout:
+                size_hint_y: None
+                height: dp(44)
+                spacing: dp(16)
+                canvas.before:
+                    Color:
+                        rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.06
+                    Rectangle:
+                        pos: self.x, self.top - dp(1)
+                        size: self.width, dp(1)
                 Label:
-                    text: 'No tasks scheduled'
+                    markup: True
+                    text: '[b]Knob[/b] turn to pick a task'
                     font_name: 'Nunito'
-                    font_size: '16sp'
-                    color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.5
-                    halign: 'center'
-                    valign: 'top'
+                    font_size: sp(12)
+                    color: root.muted_color
+                    halign: 'left'
+                    valign: 'middle'
                     text_size: self.size
-                    size_hint_y: None
-                    height: dp(28)
-
                 Label:
-                    text: 'Tap + to create your first task'
+                    text: root.done_text
                     font_name: 'Nunito'
-                    font_size: '12sp'
-                    color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.3
-                    halign: 'center'
-                    valign: 'top'
-                    text_size: self.size
-                    size_hint_y: None
-                    height: dp(22)
+                    font_size: sp(12)
+                    color: root.muted_color
+                    size_hint_x: None
+                    width: self.texture_size[0]
 
     # ── Scrim overlay (dims background when create panel is open) ──────────────
     Widget:

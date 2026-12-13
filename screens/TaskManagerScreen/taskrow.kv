@@ -1,119 +1,91 @@
 #:kivy 2.0.0
 #:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 
 <TaskRow>:
-    orientation: 'horizontal'
     size_hint_y: None
-    height: dp(68) + (dp(16) if root.repeat_label else 0)
-    spacing: 0
-    padding: 0
+    height: dp(56)
+    padding: dp(12), 0, dp(14), 0
+    spacing: dp(12)
+    canvas.before:
+        Color:
+            rgba: self.surface
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.text_color if self.selected else self.border
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+            width: dp(1.6) if self.selected else dp(1)
 
-    # Priority colour strip — filled in Python, no canvas block here
-    Widget:
-        id: priority_strip
-        size_hint: None, 1
-        width: dp(4)
+    Label:
+        text: root.glyph
+        font_name: 'MaterialIcons'
+        font_size: sp(18)
+        color: root.tile_fg
+        size_hint: None, None
+        size: dp(34), dp(34)
+        pos_hint: {'center_y': 0.5}
+        canvas.before:
+            Color:
+                rgba: root.tile_bg
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(10)]
 
-    # Main content
     BoxLayout:
-        orientation: 'horizontal'
-        padding: [dp(14), dp(10), dp(8), dp(10)]
-        spacing: dp(8)
-
-        # Left: labels
-        BoxLayout:
-            orientation: 'vertical'
-            spacing: dp(2)
-
-            Label:
-                id: name_lbl
-                text: root.task_name
-                font_name: 'Nunito'
-                font_size: '14sp'
-                bold: True
-                color: root.text_color
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.width, None
-                size_hint_y: None
-                height: dp(24)
-
-            Label:
-                id: desc_lbl
-                text: root.task_description
-                font_name: 'Nunito'
-                font_size: '11sp'
-                color: root.muted_color
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.width, None
-                size_hint_y: None
-                height: dp(16)
-
-            Label:
-                id: due_lbl
-                text: root.due_label
-                font_name: 'Nunito'
-                font_size: '10sp'
-                color: root.accent_color
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.width, None
-                size_hint_y: None
-                height: dp(14)
-
-            # Repeat row — collapses to height 0 when empty
-            BoxLayout:
-                orientation: 'horizontal'
-                spacing: dp(3)
-                size_hint_y: None
-                height: dp(14) if root.repeat_label else 0
-                opacity: 1 if root.repeat_label else 0
-
-                Label:
-                    text: '\ue040'
-                    font_name: 'MaterialIcons'
-                    font_size: '10sp'
-                    color: root.muted_color
-                    size_hint: None, 1
-                    width: dp(12)
-                    halign: 'center'
-                    valign: 'middle'
-                    text_size: self.size
-
-                Label:
-                    id: repeat_lbl
-                    text: root.repeat_label
-                    font_name: 'Nunito'
-                    font_size: '10sp'
-                    color: root.muted_color
-                    halign: 'left'
-                    valign: 'middle'
-                    text_size: self.width, None
-
-        # Passive indicator — visible when task is passive
+        orientation: 'vertical'
+        padding: 0, dp(8)
         Label:
-            id: passive_lbl
-            size_hint: None, 1
-            width: dp(24) if root.is_passive else 0
-            opacity: 1 if root.is_passive else 0
-            text: '\ue8f5'
-            font_name: 'MaterialIcons'
-            font_size: '16sp'
-            color: root.muted_color
-            halign: 'center'
-            valign: 'middle'
+            text: root.name
+            font_name: 'Nunito'
+            font_size: sp(15)
+            bold: True
+            color: root.text_color
+            halign: 'left'
+            valign: 'bottom' if root.meta else 'middle'
             text_size: self.size
-
-        # Right: delete
+            shorten: True
+            shorten_from: 'right'
         Label:
-            id: delete_lbl
-            size_hint: None, 1
-            width: dp(44)
-            text: '\ue872'
-            font_name: 'MaterialIcons'
-            font_size: '20sp'
+            text: root.meta
+            font_name: 'Nunito'
+            font_size: sp(12)
             color: root.muted_color
-            halign: 'center'
-            valign: 'middle'
+            halign: 'left'
+            valign: 'top'
             text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+            size_hint_y: 1 if root.meta else 0.001
+            opacity: 1 if root.meta else 0
+
+    Label:
+        text: 'URGENT'
+        font_name: 'Nunito'
+        font_size: sp(10)
+        bold: True
+        color: root.danger
+        size_hint: None, None
+        size: (dp(62), dp(20)) if root.urgent else (0, dp(20))
+        pos_hint: {'center_y': 0.5}
+        opacity: 1 if root.urgent else 0
+        canvas.before:
+            Color:
+                rgba: root.danger[0], root.danger[1], root.danger[2], (0.16 if root.urgent else 0)
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(10)]
+
+    Label:
+        text: root.time_text
+        font_name: 'Nunito'
+        font_size: sp(13)
+        bold: True
+        color: root.muted_color
+        size_hint_x: None
+        width: self.texture_size[0]
