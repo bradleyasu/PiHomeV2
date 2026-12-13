@@ -40,11 +40,9 @@ class TimerWidget(HomeWidgetProvider):
     def _timers():
         from composites.TimerDrawer.timerdrawer import TIMER_DRAWER
         out = []
-        for tw in list(TIMER_DRAWER.timer_widgets):
-            t = tw.timer
-            if t is None or not t.is_running:
-                continue
-            out.append((t.label or "", t.duration - t.get_elapsed_time(), t.duration))
+        for t in TIMER_DRAWER.ordered():
+            if t.is_running and not t.paused:
+                out.append((t.label or "", t.remaining(), t.duration))
         return out
 
     def status(self):

@@ -1,0 +1,64 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<TimerRing>:
+    canvas:
+        Color:
+            rgba: self.track
+        Ellipse:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: self.color
+        Ellipse:
+            pos: self.pos
+            size: self.size
+            angle_start: 0
+            angle_end: 360 * max(0.0, min(1.0, self.frac))
+        Color:
+            rgba: self.hole
+        Ellipse:
+            pos: self.x + self.thickness, self.y + self.thickness
+            size: self.width - 2 * self.thickness, self.height - 2 * self.thickness
+        Color:
+            rgba: 1, 1, 1, 1
+    Label:
+        text: root.glyph
+        font_name: 'MaterialIcons'
+        font_size: root.glyph_size
+        color: root.color
+        center: root.center
+        size: root.size
+
+<TimerButton>:
+    font_name: 'Nunito'
+    font_size: sp(14)
+    bold: True
+    markup: True
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.size
+    # No Line instructions: these also draw at the app root (see timerparts.py).
+    # Focus is a halo: accent drawn larger, then the ground, then the fill.
+    canvas.before:
+        Color:
+            rgba: self.accent if self.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x - dp(3), self.y - dp(3)
+            size: self.width + dp(6), self.height + dp(6)
+            radius: [(self.height / 2.0 if self.radius < 0 else self.radius) + dp(3)]
+        Color:
+            rgba: self.under if self.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0 if self.radius < 0 else self.radius]
+        Color:
+            rgba: self.fill
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0 if self.radius < 0 else self.radius]
+        Color:
+            rgba: 1, 1, 1, 1

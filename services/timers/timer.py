@@ -4,105 +4,167 @@ import threading
 from events.pihomeevent import PihomeEventFactory
 from util.phlog import PIHOME_LOGGER
 
-"""
-Simple Timer class with start, stop, and reset methods.
-"""
+
 class Timer:
-    # on_complete should be a PihomeEvent
-    def __init__(self, duration = 0, label = None, on_complete = None):
-        self.start_time = 0
-        self.end_time = self.start_time + duration
-        self.elapsed_time = 0
-        self.is_running = False
-        self.listeners = []
-        self.timer_thread = None
-        self._stop_event = threading.Event()
+    """A countdown that can be paused, resumed and lengthened.
+
+    Time is kept as a wall-clock ``deadline`` while running and as a frozen
+    ``paused_left`` while paused, so pausing costs nothing and a restored timer
+    picks up where it was. Listeners fire once, when the timer finishes *or* is
+    cancelled; check ``cancelled`` to tell the two apart. ``on_complete`` (a
+    PihomeEvent dict) runs only when it really finishes.
+    """
+
+    def __init__(self, duration=0, label=None, on_complete=None, remaining=None, paused=False):
         if label is None:
             label = "{} second timer".format(duration)
         self.label = label
-        self.duration = duration
+        self.duration = float(duration)          # the whole length, grows with add_time
         self.on_complete = on_complete
-        self.start_time = time.time()
+        self.listeners = []
+        self.timer_thread = None
+        self._stop_event = threading.Event()
+        self._lock = threading.Lock()
+        self.is_running = False
+        self.paused = bool(paused)
+        self.cancelled = False
+        self.finished = False
+        left = self.duration if remaining is None else max(0.0, float(remaining))
+        self.start_time = time.time() - (self.duration - left)
+        self.deadline = time.time() + left
+        self.paused_left = left
+        self.elapsed_time = self.duration - left
         if self.on_complete is not None:
             self.add_listener(lambda _: self.process_on_complete())
-        
+
+    # ── state ──
+
+    def remaining(self):
+        with self._lock:
+            if self.paused:
+                return max(0.0, self.paused_left)
+            return max(0.0, self.deadline - time.time())
+
     def to_dict(self):
         return {
             "label": self.label,
             "duration": self.duration,
             "start_time": self.start_time,
-            "on_complete": self.on_complete
+            "on_complete": self.on_complete,
+            "remaining": self.remaining(),
+            "deadline": self.deadline,
+            "paused": self.paused,
         }
 
-    def process_on_complete(self):
-        event = self.generate_event(self.on_complete)
-        if event is not None:
-            # execute_safe: listeners fire from the timer's update thread, but
-            # events touch Kivy state — marshal onto the main thread.
-            event.execute_safe()
-    
-    def generate_event(self, event_json):
-        event = None
-        if event_json is None:
-            return event
-        try:
-            event = PihomeEventFactory.create_event_from_dict(event_json)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Error generating event from json: {e}")
-        return event
+    @classmethod
+    def from_dict(cls, d, now=None):
+        """A timer saved by ``to_dict`` (or the older format), or None when it
+        would already have finished."""
+        now = time.time() if now is None else now
+        duration = float(d.get("duration") or 0)
+        if d.get("paused"):
+            left = float(d.get("remaining") or 0)
+        elif d.get("deadline") is not None:
+            left = float(d["deadline"]) - now
+        else:                                  # older saves: start_time + duration
+            left = duration - (now - float(d.get("start_time") or now))
+        if left <= 0:
+            return None
+        return cls(duration, d.get("label"), d.get("on_complete"), remaining=left, paused=bool(d.get("paused")))
 
-    def update(self):
-        while self.is_running:
-            if self.is_running:
-                self.elapsed_time = time.time() - self.start_time
-                if self.elapsed_time >= self.end_time:
-                    self.stop(notify=True)
-            self._stop_event.wait(0.1)
+    # ── control ──
 
+    def pause(self):
+        with self._lock:
+            if self.paused or not self.is_running:
+                return
+            self.paused_left = max(0.0, self.deadline - time.time())
+            self.paused = True
 
-    def add_listener(self, listener):
-        self.listeners.append(listener)
+    def resume(self):
+        with self._lock:
+            if not self.paused:
+                return
+            self.deadline = time.time() + self.paused_left
+            self.paused = False
 
-    def remove_listener(self, listener):
-        self.listeners.remove(listener)
-    
-    def notify_listeners(self):
-        for listener in self.listeners:
-            listener(self.get_elapsed_time())
+    def add_time(self, seconds):
+        with self._lock:
+            self.duration += seconds
+            if self.paused:
+                self.paused_left += seconds
+            else:
+                self.deadline += seconds
 
     def cancel(self):
+        if not self.is_running:
+            return
+        self.cancelled = True
         self.stop(notify=True)
-        self.is_running = False
-    
+
     def start(self):
         if self.is_running:
             return
-        self.start_time = time.time()
         self.is_running = True
         self._stop_event.clear()
-        self.timer_thread = threading.Thread(target=self.update, daemon=True)
+        self.timer_thread = threading.Thread(target=self.update, daemon=True, name="timer")
         self.timer_thread.start()
 
     def stop(self, notify=False):
-        """
-        Stop the timer and notify listeners if requested.
-        notify: bool - If True, notify listeners
-        """
-        self.end_time = time.time()
-        self.elapsed_time = self.end_time - self.start_time
+        """Stop the timer, notifying listeners if asked."""
+        self.elapsed_time = self.duration - self.remaining()
         self.is_running = False
         self._stop_event.set()
         if notify:
             self.notify_listeners()
 
     def reset(self):
-        self.start_time = 0
-        self.end_time = 0
-        self.elapsed_time = 0
         self.is_running = False
+        self.paused = False
+        self.elapsed_time = 0
+
+    def update(self):
+        while self.is_running:
+            if not self.paused and self.remaining() <= 0:
+                self.finished = True
+                self.stop(notify=True)
+                break
+            self._stop_event.wait(0.1)
+
+    # ── listeners ──
+
+    def add_listener(self, listener):
+        self.listeners.append(listener)
+
+    def remove_listener(self, listener):
+        self.listeners.remove(listener)
+
+    def notify_listeners(self):
+        for listener in list(self.listeners):
+            try:
+                listener(self.get_elapsed_time())
+            except Exception as e:
+                PIHOME_LOGGER.error(f"Timer '{self.label}': listener failed: {e}")
 
     def get_elapsed_time(self):
-        rounded = round(self.elapsed_time, 1)
-        return rounded
-            
+        return round(self.duration - self.remaining(), 1)
 
+    # ── on_complete ──
+
+    def process_on_complete(self):
+        if self.cancelled:
+            return
+        event = self.generate_event(self.on_complete)
+        if event is not None:
+            # execute_safe: listeners fire from the timer's update thread, but
+            # events touch Kivy state, so marshal onto the main thread.
+            event.execute_safe()
+
+    def generate_event(self, event_json):
+        if event_json is None:
+            return None
+        try:
+            return PihomeEventFactory.create_event_from_dict(event_json)
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Error generating event from json: {e}")
+        return None

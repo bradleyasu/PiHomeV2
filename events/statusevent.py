@@ -60,11 +60,13 @@ class StatusEvent(PihomeEvent):
             },
             "timers":
                 list(map(lambda t: {
-                    "label": t.timer.label,
-                    "end_time": t.timer.end_time,
-                    "duration": t.timer.duration,
-                    "elapsed_time": t.timer.elapsed_time
-                }, TIMER_DRAWER.timer_widgets))
+                    "label": t.label,
+                    "end_time": t.deadline,
+                    "duration": t.duration,
+                    "elapsed_time": t.get_elapsed_time(),
+                    "remaining": round(t.remaining(), 1),
+                    "paused": t.paused
+                }, TIMER_DRAWER.timers))
             ,
             "screens": {
                 "current": PIHOME_SCREEN_MANAGER.current_screen.name,

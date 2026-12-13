@@ -1,0 +1,12 @@
+{
+    "module": "TimerDone.timerdone",
+    "name": "TimerDoneScreen",
+    "id": "_timer_done",
+    "label": "Timer done",
+    "description": "Shown when a timer finishes: rings until stopped, with +1 min, +5 min and again",
+    "hidden": true,
+    "requires_pin": false,
+    "index": 9000,
+    "icon": "screens/Timers/icon.png",
+    "settings": []
+}

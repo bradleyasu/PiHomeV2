@@ -1,0 +1,151 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<TimerDoneScreen>:
+    canvas.before:
+        Color:
+            rgba: root.bg_color
+        Rectangle:
+            pos: self.pos
+            size: self.size
+        # A soft glow behind the title: a few faint discs, no gradients
+        Color:
+            rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.035
+        Ellipse:
+            pos: self.x - dp(120), self.top - dp(380)
+            size: dp(520), dp(520)
+        Ellipse:
+            pos: self.x - dp(40), self.top - dp(300)
+            size: dp(360), dp(360)
+        Ellipse:
+            pos: self.x + dp(30), self.top - dp(230)
+            size: dp(220), dp(220)
+
+    BoxLayout:
+        padding: dp(40), dp(32), dp(40), dp(40)
+        spacing: dp(36)
+
+        BoxLayout:
+            orientation: 'vertical'
+            spacing: dp(8)
+            Label:
+                text: '[font=MaterialIcons][/font]  TIMER DONE'
+                markup: True
+                font_name: 'Nunito'
+                font_size: sp(12)
+                bold: True
+                color: root.accent_color
+                size_hint: None, None
+                size: self.texture_size[0] + dp(24), dp(28)
+                canvas.before:
+                    Color:
+                        rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.16
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [dp(14)]
+            Label:
+                text: root.title
+                font_name: 'Nunito'
+                font_size: sp(52)
+                bold: True
+                color: root.text_color
+                halign: 'left'
+                valign: 'bottom'
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1] + dp(8)
+                shorten: True
+                max_lines: 2
+            Label:
+                text: root.sub
+                font_name: 'Nunito'
+                font_size: sp(18)
+                color: root.muted_color
+                halign: 'left'
+                valign: 'top'
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1]
+            Widget:
+            BoxLayout:
+                size_hint_y: None
+                height: dp(70)
+                spacing: dp(10)
+                Label:
+                    text: root.over
+                    font_name: 'Nunito'
+                    font_size: sp(64)
+                    bold: True
+                    color: root.accent_color
+                    size_hint_x: None
+                    width: self.texture_size[0]
+                Label:
+                    text: 'over, and counting'
+                    font_name: 'Nunito'
+                    font_size: sp(16)
+                    color: root.muted_color
+                    halign: 'left'
+                    valign: 'bottom'
+                    text_size: self.width, self.height - dp(12)
+            Label:
+                text: root.waiting_text if root.waiting_text else 'Press the knob to choose. Touching the screen quiets the alarm'
+                font_name: 'Nunito'
+                font_size: sp(13)
+                color: root.muted_color
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.width, None
+                size_hint_y: None
+                height: self.texture_size[1]
+
+        BoxLayout:
+            orientation: 'vertical'
+            size_hint_x: None
+            width: dp(300)
+            spacing: dp(12)
+            Widget:
+            TimerButton:
+                text: '[font=MaterialIcons][/font]  Stop'
+                font_size: sp(24)
+                size_hint_y: None
+                height: dp(96)
+                radius: dp(28)
+                fill: root.accent_color
+                color: root.ink_color
+                accent: root.accent_color
+                under: root.bg_color
+                focused: root.focus == 0
+                on_release: root.stop()
+            BoxLayout:
+                size_hint_y: None
+                height: dp(56)
+                spacing: dp(12)
+                TimerButton:
+                    text: '+1 min'
+                    font_size: sp(16)
+                    color: root.text_color
+                    accent: root.accent_color
+                    under: root.bg_color
+                    focused: root.focus == 1
+                    on_release: root.add(60)
+                TimerButton:
+                    text: '+5 min'
+                    font_size: sp(16)
+                    color: root.text_color
+                    accent: root.accent_color
+                    under: root.bg_color
+                    focused: root.focus == 2
+                    on_release: root.add(300)
+            TimerButton:
+                text: '[font=MaterialIcons][/font]  ' + root.again_text
+                font_size: sp(16)
+                size_hint_y: None
+                height: dp(56)
+                color: root.text_color
+                accent: root.accent_color
+                under: root.bg_color
+                focused: root.focus == 3
+                on_release: root.again()
+            Widget:
