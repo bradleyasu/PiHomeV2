@@ -74,3 +74,57 @@ def when_used(used, now=None):
     if days < 7:
         return used.strftime("%A")
     return used.strftime("%b ") + str(used.day)
+
+
+# ── Home's start button (shown when no timer runs) ───────────────────────────
+
+SHOW_ALWAYS = "Always"
+SHOW_HIDDEN = "Hidden"
+SHOW_HOURS = "During set hours"
+SHOW_MODES = (SHOW_ALWAYS, SHOW_HIDDEN, SHOW_HOURS)
+HOME_QUICK = (60, 180, 300, 600, 900, 1800)    # the dropdown's minute buttons
+
+
+def parse_hours(text):
+    """'06:00-09:00, 17:00-20:30' -> [(360, 540), (1020, 1230)] minutes of the day.
+
+    Bad pieces are skipped; a window may wrap past midnight (22:00-02:00).
+    """
+    out = []
+    for piece in str(text or "").replace(";", ",").split(","):
+        try:
+            start, end = piece.split("-")
+            mins = []
+            for part in (start, end):
+                h, m = part.strip().split(":")
+                h, m = int(h), int(m)
+                if not (0 <= h < 24 and 0 <= m < 60):
+                    raise ValueError
+                mins.append(h * 60 + m)
+            if mins[0] != mins[1]:
+                out.append(tuple(mins))
+        except ValueError:
+            continue
+    return out
+
+
+def start_button_visible(mode, hours, now=None):
+    """Whether Home shows its timer start button, per the Timers settings.
+
+    Unknown modes count as Always; "During set hours" with no valid hours shows
+    it always, so a typo never makes the button vanish without a trace.
+    """
+    mode = (mode or "").strip()
+    if mode == SHOW_HIDDEN:
+        return False
+    if mode != SHOW_HOURS:
+        return True
+    windows = parse_hours(hours)
+    if not windows:
+        return True
+    now = now or datetime.now()
+    minute = now.hour * 60 + now.minute
+    for start, end in windows:
+        if (start <= minute < end) if start < end else (minute >= start or minute < end):
+            return True
+    return False

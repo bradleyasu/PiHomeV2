@@ -16,6 +16,7 @@ from composites.WeatherPill.weatherpill import WeatherPill, WeatherPanel, weathe
 from composites.WaveVisualizer.wavevisualizer import WaveVisualizer
 from composites.ContextStrip.contextstrip import ContextStrip  # noqa: F401 - registers the KV class
 from composites.TimerDrawer.homechip import HomeTimerChip  # noqa: F401 - registers the KV class
+from composites.TimerDrawer.homestart import HomeTimerStart, TimerStartPanel  # noqa: F401
 from interface.pihomescreen import PiHomeScreen
 from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
 from listeners.ConfigurationUpdateListener import ConfigurationUpdateListener
@@ -163,6 +164,7 @@ class HomeScreen(PiHomeScreen):
         self.exit_edit_mode()
         self.close_weather_panel(animate=False)
         self.close_quick_controls(animate=False)
+        self.close_timer_start(animate=False)
         pop = self._notif_popover()
         if pop is not None:
             pop.close_panel()
@@ -201,6 +203,36 @@ class HomeScreen(PiHomeScreen):
         if panel.parent is not None:
             panel.parent.remove_widget(panel)
         self._sync_bell()
+
+    # ── Timer start dropdown (boards T, U) ───────────────────────────────────
+
+    _timer_start = None
+
+    def open_timer_start(self):
+        btn = self.ids.timer_start
+        if (self.editing or not btn.shown or btn.opacity < 0.5 or self._timer_start is not None
+                or self._weather_panel is not None or self._quick is not None):
+            return
+        root = self.ids.home_root
+        right, top = root.to_widget(*btn.to_window(btn.right, btn.y))
+        self._timer_start = TimerStartPanel(right, top - dp(10), on_close=self._timer_start_closed)
+        root.add_widget(self._timer_start)
+        btn.active = True
+
+    def close_timer_start(self, animate=True):
+        if self._timer_start is None:
+            return
+        if animate:
+            self._timer_start.close()
+        else:
+            self._timer_start_closed()
+
+    def _timer_start_closed(self):
+        p, self._timer_start = self._timer_start, None
+        if p is not None and p.parent is not None:
+            p.parent.remove_widget(p)
+        self.ids.timer_start.active = False
+        self.ids.timer_chip.refresh()
 
     def _sync_bell(self):
         """Hide the notification bell under Home's own top sheets."""
@@ -252,7 +284,7 @@ class HomeScreen(PiHomeScreen):
             return False
         if self._quick is not None:
             return False
-        if self._weather_panel is not None:
+        if self._weather_panel is not None or self._timer_start is not None:
             return False
         try:
             from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
@@ -263,7 +295,7 @@ class HomeScreen(PiHomeScreen):
         x, y = touch.pos
         if x < dp(70) and y > self.height - dp(70):            # hamburger
             return False
-        for wid in ("context_strip", "weather_widget", "timer_chip"):
+        for wid in ("context_strip", "weather_widget", "timer_chip", "timer_start"):
             w = self.ids.get(wid)
             if w is not None and w.collide_point(x, y):
                 return False
@@ -495,6 +527,9 @@ class HomeScreen(PiHomeScreen):
         if pop is not None:
             pop.knob_press()
             return
+        if self._timer_start is not None:
+            self._timer_start.knob_press()
+            return
         if self._weather_panel is not None:
             self.close_weather_panel()
             return
@@ -516,6 +551,9 @@ class HomeScreen(PiHomeScreen):
         pop = self._notif_popover()
         if pop is not None:
             pop.knob_turn(direction)
+            return
+        if self._timer_start is not None:
+            self._timer_start.knob_turn(direction)
             return
         if self._weather_panel is not None:
             return

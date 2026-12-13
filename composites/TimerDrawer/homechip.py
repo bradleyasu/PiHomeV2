@@ -29,6 +29,7 @@ NAME_MAX = 18      # characters; the row also holds the weather pill and bell
 
 class HomeTimerChip(ButtonBehavior, BoxLayout):
     shown = BooleanProperty(False)
+    idle = BooleanProperty(False)       # no timer, and the start button may show now
     time = StringProperty("")
     name = StringProperty("")
     more = StringProperty("")
@@ -75,7 +76,10 @@ class HomeTimerChip(ButtonBehavior, BoxLayout):
         order = d.ordered()
         if not order:
             self.shown = False
+            from composites.TimerDrawer.homestart import start_button_allowed
+            self.idle = start_button_allowed()
             return
+        self.idle = False
         t = order[0]
         left = t.remaining()
         self.time = tv.clock(left)

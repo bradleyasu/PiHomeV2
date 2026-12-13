@@ -64,3 +64,27 @@ class Recents(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StartButtonTest(unittest.TestCase):
+    def at(self, h, m=0):
+        return datetime(2026, 12, 13, h, m)
+
+    def test_parse_hours(self):
+        self.assertEqual(tv.parse_hours("06:00-09:00, 17:00-20:30"), [(360, 540), (1020, 1230)])
+        self.assertEqual(tv.parse_hours("junk, 25:00-01:00, 7:00-7:00, 22:00-02:00"), [(1320, 120)])
+        self.assertEqual(tv.parse_hours(""), [])
+
+    def test_modes(self):
+        self.assertTrue(tv.start_button_visible("Always", "", self.at(3)))
+        self.assertFalse(tv.start_button_visible("Hidden", "06:00-09:00", self.at(7)))
+        self.assertTrue(tv.start_button_visible("", None, self.at(3)))
+
+    def test_hours(self):
+        hours = "06:00-09:00, 17:00-20:00"
+        self.assertTrue(tv.start_button_visible("During set hours", hours, self.at(6)))
+        self.assertFalse(tv.start_button_visible("During set hours", hours, self.at(9)))
+        self.assertTrue(tv.start_button_visible("During set hours", hours, self.at(19, 59)))
+        self.assertTrue(tv.start_button_visible("During set hours", "22:00-02:00", self.at(1)))
+        self.assertFalse(tv.start_button_visible("During set hours", "22:00-02:00", self.at(12)))
+        self.assertTrue(tv.start_button_visible("During set hours", "nonsense", self.at(12)))

@@ -7,5 +7,32 @@
     "description": "Running timers, and starting new ones",
     "index": 2,
     "hidden": false,
-    "requires_pin": false
+    "requires_pin": false,
+    "settingsLabel": "Timers",
+    "settingsIndex": 60,
+    "settings": [
+        {
+            "type": "title",
+            "title": "Home screen"
+        },
+        {
+            "type": "options",
+            "title": "Start button on Home",
+            "desc": "When no timer is running, a timer button sits beside the weather. Tap it for past timers, quick minutes and New timer",
+            "section": "timers",
+            "key": "home_button",
+            "options": [
+                "Always",
+                "Hidden",
+                "During set hours"
+            ]
+        },
+        {
+            "type": "string",
+            "title": "Set hours",
+            "desc": "For 'During set hours': one or more windows, like 06:00-09:00, 17:00-20:00 (24-hour clock)",
+            "section": "timers",
+            "key": "home_button_hours"
+        }
+    ]
 }

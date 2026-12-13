@@ -157,3 +157,11 @@
             pos: ((weather_widget.x - dp(8) - self.width) if root.weather_on else (root.width - self.width - dp(16) - dp(52) * root.bell_t)) if self.shown else -dp(1000), root.height - self.height - dp(14)
             opacity: root.weather_opacity * (1 - root.edit_t) * (1 if self.shown else 0)
 
+        # ── Timer start button — same place, while no timer runs ────────────
+        HomeTimerStart:
+            id: timer_start
+            shown: timer_chip.idle
+            pos: ((weather_widget.x - dp(8) - self.width) if root.weather_on else (root.width - self.width - dp(16) - dp(52) * root.bell_t)) if self.shown else -dp(1000), root.height - self.height - dp(14)
+            opacity: root.weather_opacity * (1 - root.edit_t) * (1 if self.shown else 0)
+            on_release: root.open_timer_start()
+

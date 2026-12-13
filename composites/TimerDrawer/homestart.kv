@@ -1,0 +1,128 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<HomeTimerStart>:
+    size_hint: None, None
+    size: dp(44), dp(44)
+    canvas.before:
+        Color:
+            rgba: (0.08, 0.09, 0.10, min(1, 0.55 + 0.25 * max(self.pressed_t, 1 if self.active else 0))) if self.shown else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+        Color:
+            rgba: (1, 1, 1, 0.30 if self.active else 0.16) if self.shown else (0, 0, 0, 0)
+        Line:
+            width: dp(1)
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2]
+        Color:
+            rgba: 1, 1, 1, 1
+    Label:
+        pos: root.pos
+        size: root.size
+        text: '' if root.shown else ''
+        font_name: 'MaterialIcons'
+        font_size: sp(22)
+        color: 0.957, 0.937, 0.91, 1
+
+<TsStartRow>:
+    orientation: 'horizontal'
+    size_hint_y: None
+    height: dp(48)
+    padding: dp(14), 0, dp(9), 0
+    spacing: dp(8)
+    canvas.before:
+        Color:
+            rgba: self.accent if self.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x - dp(3), self.y - dp(3)
+            size: self.width + dp(6), self.height + dp(6)
+            radius: [dp(19)]
+        Color:
+            rgba: self.under if self.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: (1, 1, 1, 0.14) if self.state == 'down' else self.fill
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: 1, 1, 1, 1
+    Label:
+        text: root.name
+        font_name: 'Nunito'
+        bold: True
+        font_size: sp(16)
+        color: root.text_color
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+    Label:
+        text: root.length
+        font_name: 'Nunito'
+        bold: True
+        font_size: sp(16)
+        color: root.muted_color
+        size_hint_x: None
+        width: dp(62)
+        halign: 'right'
+        valign: 'middle'
+        text_size: self.size
+    Label:
+        size_hint: None, None
+        size: dp(30), dp(30)
+        pos_hint: {'center_y': 0.5}
+        text: ''
+        font_name: 'MaterialIcons'
+        font_size: sp(16)
+        color: root.text_color
+        canvas.before:
+            Color:
+                rgba: 1, 1, 1, 0.08
+            Ellipse:
+                pos: self.pos
+                size: self.size
+            Color:
+                rgba: 1, 1, 1, 1
+
+<TimerStartPanel>:
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, 0.35
+        Rectangle:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: 1, 1, 1, 1
+    BoxLayout:
+        id: card
+        orientation: 'vertical'
+        size_hint: None, None
+        width: dp(340)
+        height: card_box.minimum_height + dp(24)
+        x: root.card_right - self.width
+        y: root.card_top - self.height
+        padding: dp(12)
+        canvas.before:
+            Color:
+                rgba: root.bg_color
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22)]
+            Color:
+                rgba: 1, 1, 1, 1
+        BoxLayout:
+            id: card_box
+            orientation: 'vertical'
+            size_hint_y: None
+            height: self.minimum_height
+            spacing: dp(8)
