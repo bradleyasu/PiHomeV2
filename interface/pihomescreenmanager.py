@@ -8,7 +8,9 @@ from kivy.graphics import Color, Rectangle
 from kivy.core.window import Window
 from components.CharmWidget.charmwidget import CHARM
 from components.PulseWidget.PulseWidget import PULSER
+import time
 from composites.PinPad.pinpad import PinPad
+from composites.PinPad.pinlogic import UnlockWindow, grace_seconds
 from system.rotary import ROTARY_ENCODER
 from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
@@ -104,6 +106,7 @@ class PiHomeScreenManager(ScreenManager):
 
 
     _pinpad = None
+    _unlock_window = UnlockWindow()
 
     def _rotary_handler(self, direction, pressed):
         if self._pinpad is not None:
@@ -173,11 +176,16 @@ class PiHomeScreenManager(ScreenManager):
                 # No PIN set: nothing to check (the old pad let an empty entry through).
                 self.current = screen_name
                 return
+            if self._unlock_window.unlocked(pin, time.monotonic()):
+                self.current = screen_name
+                return
             host = self.current_screen
 
             def unlock():
                 self._pinpad = None
                 host.locked = False
+                grace = grace_seconds(CONFIG.get('security', 'stay_unlocked', 'Off'))
+                self._unlock_window.start(pin, grace, time.monotonic())
                 self.goto(screen_name, True)
 
             def cancel():

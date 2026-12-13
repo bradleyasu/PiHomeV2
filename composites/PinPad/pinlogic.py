@@ -42,3 +42,29 @@ def knob_focus(current, direction, count=len(KEYS)):
     if current is None or current < 0:
         return 0
     return max(0, min(count - 1, current + direction))
+
+
+# "Stay unlocked" setting: after a correct PIN, PIN screens open without
+# asking again for this long.
+GRACE_OPTIONS = {"Off": 0, "1 minute": 60, "5 minutes": 300, "15 minutes": 900}
+
+
+def grace_seconds(option):
+    return GRACE_OPTIONS.get(str(option or "").strip(), 0)
+
+
+class UnlockWindow:
+    """Remembers a correct PIN for a while. A changed PIN ends the window."""
+
+    def __init__(self):
+        self._until = 0.0
+        self._pin = None
+
+    def unlocked(self, pin, now):
+        return self._pin == pin and now < self._until
+
+    def start(self, pin, seconds, now):
+        self._pin, self._until = pin, now + max(0, seconds)
+
+    def end(self):
+        self._until = 0.0

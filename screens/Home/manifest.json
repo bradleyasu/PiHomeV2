@@ -23,6 +23,14 @@
             "key": "pin"
         },
         {
+            "type": "options",
+            "title": "Stay unlocked",
+            "desc": "After the right PIN, open PIN-protected screens without asking again for this long",
+            "section": "security",
+            "key": "stay_unlocked",
+            "options": ["Off", "1 minute", "5 minutes", "15 minutes"]
+        },
+        {
             "type": "bool",
             "title": "Dark Mode",
             "desc": "Bugs are attracted to the light, use dark mode just to be safe.  Restarting PiHome is required for this setting to be fully applied",
