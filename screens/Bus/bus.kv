@@ -1,12 +1,902 @@
 #:kivy 2.0.0
-<BusScreen>:
-    # size: 800, 480
-    size: root.size
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+#:import NoTransition kivy.uix.screenmanager.NoTransition
+
+# ── Pieces ───────────────────────────────────────────────────────────────
+
+<PrtBadge>:
+    font_name: 'NunitoExtraBold'
+    halign: 'center'
+    valign: 'middle'
+    text_size: self.size
+    shorten: True
+    shorten_from: 'right'
     canvas.before:
         Color:
-            rgba: self.color if self.image is not None else (0,0,0,0)
+            rgba: self.bg
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.radius]
+
+<PrtRing>:
+    canvas:
+        Color:
+            rgba: self.track
+        Ellipse:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: self.color
+        Ellipse:
+            pos: self.pos
+            size: self.size
+            angle_start: 0
+            angle_end: 360 * max(0.0, min(1.0, self.frac))
+        Color:
+            rgba: self.hole
+        Ellipse:
+            pos: self.x + self.thickness, self.y + self.thickness
+            size: self.width - 2 * self.thickness, self.height - 2 * self.thickness
+
+<PrtDot@Widget>:
+    dot: [1, 1, 1, 1]
+    size_hint: None, None
+    size: dp(8), dp(8)
+    pos_hint: {'center_y': 0.5}
+    canvas:
+        Color:
+            rgba: self.dot
+        Ellipse:
+            pos: self.pos
+            size: self.size
+
+<PrtRow>:
+    size_hint_y: None
+    height: dp(52)
+    padding: dp(10), 0, dp(14), 0
+    spacing: dp(12)
+    canvas.before:
+        Color:
+            rgba: self.border_c
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.ground_c
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(13)]
+        Color:
+            rgba: self.fill_c
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(13)]
+    PrtBadge:
+        text: root.name
+        bg: root.badge_bg
+        color: root.badge_fg
+        font_size: sp(16)
+        radius: dp(9)
+        size_hint: None, None
+        size: dp(46), dp(32)
+        pos_hint: {'center_y': 0.5}
+    BoxLayout:
+        orientation: 'vertical'
+        padding: 0, dp(8)
+        Label:
+            text: root.headsign
+            font_name: 'NunitoExtraBold'
+            font_size: sp(15)
+            color: root.text_c
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+        Label:
+            text: root.sub
+            font_name: 'NunitoSemiBold'
+            font_size: sp(12)
+            color: root.muted_c
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+    Label:
+        text: '' if root.has_alert else ''
+        font_name: 'MaterialIcons'
+        font_size: sp(16)
+        color: root.warn_c
+        size_hint_x: None
+        width: dp(18) if root.has_alert else 0
+    BoxLayout:
+        orientation: 'vertical'
+        size_hint_x: None
+        width: dp(78)
+        padding: 0, dp(7)
+        Label:
+            text: root.when
+            font_name: 'NunitoExtraBold'
+            font_size: sp(20)
+            color: root.when_c
+            halign: 'right'
+            valign: 'bottom'
+            text_size: self.size
+        Label:
+            text: root.cap
+            font_name: 'NunitoSemiBold'
+            font_size: sp(11)
+            color: root.muted_c
+            size_hint_y: None
+            height: dp(14)
+            halign: 'right'
+            valign: 'top'
+            text_size: self.size
+
+<PrtGlyphLine@BoxLayout>:
+    glyph: ''
+    text: ''
+    tint: [1, 1, 1, 1]
+    size_hint_y: None
+    height: dp(20)
+    spacing: dp(6)
+    Label:
+        text: root.glyph if root.text else ''
+        font_name: 'MaterialIcons'
+        font_size: sp(17)
+        color: root.tint
+        size_hint_x: None
+        width: dp(18)
+    Label:
+        text: root.text
+        font_name: 'NunitoSemiBold'
+        font_size: sp(14)
+        color: root.tint
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+
+<PrtAlertButton>:
+    padding: dp(12), 0, dp(10), 0
+    spacing: dp(8)
+    canvas.before:
+        Color:
+            rgba: self.tint[:3] + [0.40 * self.opacity]
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.ground
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(13)]
+        Color:
+            rgba: self.tint[:3] + [0.12]
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(13)]
+    Label:
+        text: root.glyph
+        font_name: 'MaterialIcons'
+        font_size: sp(18)
+        color: root.tint
+        size_hint_x: None
+        width: dp(20)
+    Label:
+        text: root.text
+        font_name: 'NunitoExtraBold'
+        font_size: sp(14)
+        color: root.tint
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
+    Label:
+        text: ''
+        font_name: 'MaterialIcons'
+        font_size: sp(18)
+        color: root.tint
+        size_hint_x: None
+        width: dp(18)
+
+<PrtDepRow>:
+    size_hint_y: None
+    height: dp(50)
+    padding: dp(14), 0
+    spacing: dp(12)
+    canvas.before:
+        Color:
+            rgba: self.border_c
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.ground_c
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(13)]
+        Color:
+            rgba: self.fill_c
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(13)]
+    Label:
+        text: root.mins
+        markup: True
+        font_name: 'NunitoExtraBold'
+        font_size: sp(20)
+        color: root.text_c
+        size_hint_x: None
+        width: dp(70)
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+    BoxLayout:
+        orientation: 'vertical'
+        padding: 0, dp(6)
+        Label:
+            text: root.at
+            font_name: 'NunitoSemiBold'
+            font_size: sp(14)
+            color: root.muted_c
+            halign: 'left'
+            valign: 'middle' if not root.load else 'bottom'
+            text_size: self.size
+        Label:
+            text: root.load
+            font_name: 'NunitoSemiBold'
+            font_size: sp(11)
+            color: root.muted_c[:3] + [0.75 * root.muted_c[3]]
+            size_hint_y: None
+            height: dp(15) if root.load else 0
+            halign: 'left'
+            valign: 'top'
+            text_size: self.size
+    PrtDot:
+        dot: root.dot_c
+    Label:
+        text: root.status
+        font_name: 'NunitoExtraBold'
+        font_size: sp(13)
+        color: root.status_c
+        size_hint_x: None
+        width: dp(80)
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+
+<PrtAlertItem>:
+    size_hint_y: None
+    height: inner.minimum_height + dp(24)
+    padding: dp(14), dp(12)
+    spacing: dp(12)
+    canvas.before:
+        Color:
+            rgba: self.border_c
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: self.ground_c
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(15)]
+        Color:
+            rgba: self.fill_c
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(1)
+            size: self.width - dp(2), self.height - dp(2)
+            radius: [dp(15)]
+    AnchorLayout:
+        anchor_y: 'top'
+        size_hint_x: None
+        width: dp(36)
+        Label:
+            text: root.glyph
+            font_name: 'MaterialIcons'
+            font_size: sp(18)
+            color: root.tint
+            size_hint: None, None
+            size: dp(36), dp(36)
+            canvas.before:
+                Color:
+                    rgba: root.tint[:3] + [0.14]
+                Ellipse:
+                    pos: self.pos
+                    size: self.size
+    BoxLayout:
+        id: inner
+        orientation: 'vertical'
+        spacing: dp(3)
+        size_hint_y: None
+        height: self.minimum_height
+        pos_hint: {'top': 1}
+        BoxLayout:
+            size_hint_y: None
+            height: dp(16)
+            Label:
+                text: root.tag
+                font_name: 'NunitoExtraBold'
+                font_size: sp(11)
+                color: root.tint
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            Label:
+                text: root.posted
+                font_name: 'NunitoSemiBold'
+                font_size: sp(12)
+                color: root.muted_c
+                halign: 'right'
+                valign: 'middle'
+                text_size: self.size
+        Label:
+            text: root.title
+            font_name: 'NunitoExtraBold'
+            font_size: sp(16)
+            color: root.text_c
+            size_hint_y: None
+            text_size: self.width, None
+            height: self.texture_size[1]
+            halign: 'left'
+        Label:
+            text: root.body
+            font_name: 'NunitoSemiBold'
+            font_size: sp(13)
+            line_height: 1.15
+            color: root.soft_c
+            size_hint_y: None
+            text_size: self.width, None
+            height: self.texture_size[1] if root.body else 0
+            halign: 'left'
+
+<PrtAlertSheet>:
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, 0.55
         Rectangle:
             pos: self.pos
             size: self.size
-            source: self.image
-    
+    BoxLayout:
+        id: card
+        orientation: 'vertical'
+        size_hint: None, None
+        width: dp(560)
+        height: dp(32) + dp(44) + dp(10) + scroll.height
+        x: root.center_x - self.width / 2
+        y: root.top - dp(16) - self.height
+        padding: dp(18), dp(16), dp(16), dp(16)
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: root.border_c
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(24)]
+            Color:
+                rgba: root.card_c
+            RoundedRectangle:
+                pos: self.x + dp(1), self.y + dp(1)
+                size: self.width - dp(2), self.height - dp(2)
+                radius: [dp(23)]
+        BoxLayout:
+            size_hint_y: None
+            height: dp(44)
+            spacing: dp(12)
+            PrtBadge:
+                text: root.name
+                bg: root.badge_bg
+                color: root.badge_fg
+                font_size: sp(16)
+                radius: dp(9)
+                size_hint: None, None
+                size: dp(46), dp(32)
+                pos_hint: {'center_y': 0.5}
+            BoxLayout:
+                orientation: 'vertical'
+                Label:
+                    text: root.headsign
+                    font_name: 'NunitoExtraBold'
+                    font_size: sp(18)
+                    color: root.text_c
+                    halign: 'left'
+                    valign: 'bottom'
+                    text_size: self.size
+                    shorten: True
+                    shorten_from: 'right'
+                Label:
+                    text: root.sub
+                    font_name: 'NunitoSemiBold'
+                    font_size: sp(13)
+                    color: root.muted_c
+                    halign: 'left'
+                    valign: 'top'
+                    text_size: self.size
+            Button:
+                text: ''
+                font_name: 'MaterialIcons'
+                font_size: sp(20)
+                color: root.text_c
+                background_normal: ''
+                background_down: ''
+                background_color: 0, 0, 0, 0
+                size_hint: None, None
+                size: dp(44), dp(44)
+                on_release: root.close()
+                canvas.before:
+                    Color:
+                        rgba: root.text_c[:3] + [0.08]
+                    Ellipse:
+                        pos: self.pos
+                        size: self.size
+        ScrollView:
+            id: scroll
+            size_hint_y: None
+            height: min(alert_list.height, dp(352))
+            do_scroll_x: False
+            bar_width: dp(3)
+            bar_color: root.muted_c
+            BoxLayout:
+                id: alert_list
+                orientation: 'vertical'
+                size_hint_y: None
+                height: self.minimum_height
+                spacing: dp(10)
+
+# ── The screen ───────────────────────────────────────────────────────────
+
+<BusScreen>:
+    canvas.before:
+        Color:
+            rgba: root.bg_color
+        Rectangle:
+            size: self.size
+            pos: self.pos
+
+    ScreenManager:
+        id: view_manager
+        transition: NoTransition()
+
+        # ── A · Leave by ────────────────────────────────────────────────
+        Screen:
+            name: 'board'
+            BoxLayout:
+                BoxLayout:
+                    size_hint_x: None
+                    width: dp(340)
+                    padding: dp(16), dp(64), dp(12), dp(16)
+                    PrtHeroCard:
+                        orientation: 'vertical'
+                        padding: dp(18), dp(16), dp(18), dp(18)
+                        spacing: dp(10)
+                        on_release: root.open_selected()
+                        canvas.before:
+                            Color:
+                                rgba: root.accent_color[:3] + [0.25]
+                            RoundedRectangle:
+                                pos: self.pos
+                                size: self.size
+                                radius: [dp(22)]
+                            Color:
+                                rgba: root.bg_color
+                            RoundedRectangle:
+                                pos: self.x + dp(1), self.y + dp(1)
+                                size: self.width - dp(2), self.height - dp(2)
+                                radius: [dp(21)]
+                            Color:
+                                rgba: root.accent_color[:3] + [0.08]
+                            RoundedRectangle:
+                                pos: self.x + dp(1), self.y + dp(1)
+                                size: self.width - dp(2), self.height - dp(2)
+                                radius: [dp(21)]
+                        BoxLayout:
+                            size_hint_y: None
+                            height: dp(18)
+                            spacing: dp(6)
+                            Label:
+                                text: 'LEAVE IN'
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(12)
+                                color: root.accent_color
+                                size_hint_x: None
+                                width: self.texture_size[0]
+                            Widget:
+                            PrtDot:
+                                dot: root.h_status_color
+                                opacity: 1 if root.h_status else 0
+                            Label:
+                                text: root.h_status
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(13)
+                                color: root.h_status_color
+                                size_hint_x: None
+                                width: self.texture_size[0]
+                        BoxLayout:
+                            size_hint_y: None
+                            height: dp(124)
+                            spacing: dp(16)
+                            PrtRing:
+                                id: ring
+                                size_hint_x: None
+                                width: dp(124)
+                                frac: root.h_frac
+                                color: root.accent_color
+                                track: root.text_color[:3] + [0.10]
+                                hole: root.bg_color
+                                thickness: dp(7)
+                                BoxLayout:
+                                    orientation: 'vertical'
+                                    size_hint: None, None
+                                    size: dp(110), dp(76)
+                                    center: ring.center
+                                    Label:
+                                        text: root.h_big
+                                        font_name: 'NunitoExtraBold'
+                                        font_size: root.h_big_size
+                                        color: root.h_big_color
+                                    Label:
+                                        text: root.h_unit
+                                        font_name: 'NunitoExtraBold'
+                                        font_size: sp(13)
+                                        color: root.muted_color
+                                        size_hint_y: None
+                                        height: dp(18)
+                            BoxLayout:
+                                orientation: 'vertical'
+                                spacing: dp(6)
+                                Widget:
+                                PrtGlyphLine:
+                                    glyph: ''
+                                    text: root.h_walk
+                                    tint: root.soft_color
+                                PrtGlyphLine:
+                                    glyph: ''
+                                    text: root.h_bus
+                                    tint: root.soft_color
+                                PrtGlyphLine:
+                                    glyph: '\ue7fb'
+                                    text: root.h_load
+                                    tint: root.soft_color
+                                    height: dp(20) if root.h_load else 0
+                                    opacity: 1 if root.h_load else 0
+                                Widget:
+                        BoxLayout:
+                            size_hint_y: None
+                            height: dp(58)
+                            spacing: dp(10)
+                            PrtBadge:
+                                text: root.h_name
+                                bg: root.h_badge_bg
+                                color: root.h_badge_fg
+                                font_size: sp(21)
+                                radius: dp(12)
+                                size_hint: None, None
+                                size: (dp(54) if root.h_name else 0), dp(44)
+                                pos_hint: {'top': 1}
+                                opacity: 1 if root.h_name else 0
+                            Label:
+                                text: root.h_headsign
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(20)
+                                color: root.text_color
+                                halign: 'left'
+                                valign: 'top'
+                                text_size: self.size
+                                max_lines: 2
+                                line_height: 0.9
+                        Label:
+                            text: root.h_stop
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(14)
+                            color: root.soft_color
+                            size_hint_y: None
+                            height: dp(19)
+                            halign: 'left'
+                            valign: 'middle'
+                            text_size: self.size
+                            shorten: True
+                            shorten_from: 'right'
+                        Label:
+                            text: root.h_later
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(14)
+                            color: root.muted_color
+                            size_hint_y: None
+                            height: dp(19)
+                            halign: 'left'
+                            valign: 'middle'
+                            text_size: self.size
+                            shorten: True
+                        Widget:
+                        PrtAlertButton:
+                            size_hint_y: None
+                            height: dp(44) if root.h_alert else 0
+                            opacity: 1 if root.h_alert else 0
+                            glyph: root.h_alert_glyph
+                            text: root.h_alert
+                            tint: root.h_alert_c
+                            ground: root.bg_color
+                            on_release: root.open_alerts()
+
+                BoxLayout:
+                    orientation: 'vertical'
+                    padding: dp(4), 0, dp(16), 0
+                    spacing: dp(6)
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(64)
+                        spacing: dp(10)
+                        Label:
+                            text: 'PRT'
+                            font_name: 'NunitoExtraBold'
+                            font_size: sp(22)
+                            color: root.text_color
+                            size_hint_x: None
+                            width: self.texture_size[0]
+                        Label:
+                            text: root.count_text
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(14)
+                            color: root.muted_color
+                            halign: 'left'
+                            valign: 'middle'
+                            text_size: self.size
+                            shorten: True
+                            shorten_from: 'right'
+                        PrtDot:
+                            dot: root.feed_color
+                        Label:
+                            text: root.feed_text
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(13)
+                            color: root.muted_color
+                            size_hint_x: None
+                            width: self.texture_size[0]
+                    ScrollView:
+                        id: list_scroll
+                        do_scroll_x: False
+                        bar_width: dp(3)
+                        bar_color: root.muted_color[:3] + [0.4]
+                        BoxLayout:
+                            id: rows
+                            orientation: 'vertical'
+                            size_hint_y: None
+                            height: self.minimum_height
+                            spacing: dp(6)
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(40)
+                        spacing: dp(16)
+                        canvas.before:
+                            Color:
+                                rgba: root.text_color[:3] + [0.06]
+                            Rectangle:
+                                pos: self.x, self.top - dp(1)
+                                size: self.width, dp(1)
+                        Label:
+                            text: '[b]Knob[/b] turn to pick, press for the route'
+                            markup: True
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(12)
+                            color: root.muted_color
+                            size_hint_x: None
+                            width: self.texture_size[0]
+                        Widget:
+                        Label:
+                            text: root.foot_text
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(12)
+                            color: root.muted_color
+                            size_hint_x: None
+                            width: self.texture_size[0]
+
+        # ── D · One route ───────────────────────────────────────────────
+        Screen:
+            name: 'route'
+            BoxLayout:
+                BoxLayout:
+                    orientation: 'vertical'
+                    size_hint_x: None
+                    width: dp(344)
+                    padding: dp(16), dp(10), dp(12), dp(16)
+                    spacing: dp(10)
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(44)
+                        Widget:
+                            # the app menu sits here
+                            size_hint_x: None
+                            width: dp(48)
+                        Button:
+                            text: ''
+                            font_name: 'MaterialIcons'
+                            font_size: sp(22)
+                            color: root.text_color
+                            background_normal: ''
+                            background_down: ''
+                            background_color: 0, 0, 0, 0
+                            size_hint_x: None
+                            width: dp(44)
+                            on_release: root.show_board()
+                            canvas.before:
+                                Color:
+                                    rgba: root.text_color[:3] + [0.08]
+                                Ellipse:
+                                    pos: self.pos
+                                    size: self.size
+                        Widget:
+                    BoxLayout:
+                        size_hint_y: None
+                        height: dp(50)
+                        spacing: dp(12)
+                        PrtBadge:
+                            text: root.r_name
+                            bg: root.r_badge_bg
+                            color: root.r_badge_fg
+                            font_size: sp(21)
+                            radius: dp(12)
+                            size_hint: None, None
+                            size: dp(54), dp(44)
+                            pos_hint: {'center_y': 0.5}
+                        BoxLayout:
+                            orientation: 'vertical'
+                            Label:
+                                text: root.r_long
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(13)
+                                color: root.muted_color
+                                halign: 'left'
+                                valign: 'bottom'
+                                text_size: self.size
+                                shorten: True
+                            Label:
+                                text: root.r_headsign
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(22)
+                                color: root.text_color
+                                halign: 'left'
+                                valign: 'middle'
+                                text_size: self.size
+                                shorten: True
+                                shorten_from: 'right'
+                    PrtGlyphLine:
+                        glyph: ''
+                        text: root.r_walk
+                        tint: root.soft_color
+                    Label:
+                        text: 'NEXT BUSES'
+                        font_name: 'NunitoExtraBold'
+                        font_size: sp(12)
+                        color: root.muted_color
+                        size_hint_y: None
+                        height: dp(22)
+                        halign: 'left'
+                        valign: 'bottom'
+                        text_size: self.size
+                    BoxLayout:
+                        id: route_deps
+                        orientation: 'vertical'
+                        size_hint_y: None
+                        height: self.minimum_height
+                        spacing: dp(8)
+                    Widget:
+                    PrtAlertButton:
+                        size_hint_y: None
+                        height: dp(44) if root.r_alert else 0
+                        opacity: 1 if root.r_alert else 0
+                        glyph: root.r_alert_glyph
+                        text: root.r_alert
+                        tint: root.r_alert_c
+                        ground: root.bg_color
+                        on_release: root.open_alerts()
+                    Label:
+                        text: root.r_note
+                        font_name: 'NunitoSemiBold'
+                        font_size: sp(12)
+                        color: root.muted_color
+                        size_hint_y: None
+                        text_size: self.width, None
+                        height: self.texture_size[1] if root.r_note else 0
+                        halign: 'left'
+
+                BoxLayout:
+                    padding: dp(4), dp(16), dp(16), dp(16)
+                    RelativeLayout:
+                        canvas.before:
+                            Color:
+                                rgba: root.text_color[:3] + [0.07]
+                            RoundedRectangle:
+                                pos: 0, 0
+                                size: self.size
+                                radius: [dp(22)]
+                            Color:
+                                rgba: root.map_color
+                            RoundedRectangle:
+                                pos: dp(1), dp(1)
+                                size: self.width - dp(2), self.height - dp(2)
+                                radius: [dp(21)]
+                        PrtRouteMap:
+                            id: route_map
+                            line_c: root.r_badge_bg
+                            hi_c: root.r_line_hi
+                            stop_c: root.muted_color
+                            ground_c: root.map_color
+                            me_c: root.accent_color
+                            end_c: root.text_color
+                        Label:
+                            text: root.map_text
+                            font_name: 'NunitoSemiBold'
+                            font_size: sp(14)
+                            color: root.muted_color
+                        BoxLayout:
+                            size_hint: None, None
+                            size: self.minimum_width, dp(20)
+                            pos: dp(16), self.parent.height - dp(34)
+                            spacing: dp(6)
+                            opacity: 0 if root.map_text else 1
+                            Widget:
+                                size_hint_x: None
+                                width: dp(12)
+                                canvas:
+                                    Color:
+                                        rgba: root.accent_color
+                                    Line:
+                                        circle: self.center_x, self.center_y, dp(5)
+                                        width: dp(1.5)
+                            Label:
+                                text: 'Your stop'
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(12)
+                                color: root.accent_color
+                                size_hint_x: None
+                                width: self.texture_size[0]
+                            Widget:
+                                size_hint_x: None
+                                width: dp(18) if root.bus_count else 0
+                                opacity: 1 if root.bus_count else 0
+                                canvas:
+                                    Color:
+                                        rgba: root.r_badge_bg
+                                    Ellipse:
+                                        pos: self.right - dp(12), self.center_y - dp(6)
+                                        size: dp(12), dp(12)
+                                    Color:
+                                        rgba: root.text_color
+                                    Line:
+                                        circle: self.right - dp(6), self.center_y, dp(6)
+                                        width: dp(1.2)
+                            Label:
+                                text: root.bus_legend
+                                font_name: 'NunitoExtraBold'
+                                font_size: sp(12)
+                                color: root.soft_color
+                                size_hint_x: None
+                                width: self.texture_size[0]
+                        Label:
+                            text: root.r_end
+                            font_name: 'NunitoExtraBold'
+                            font_size: sp(12)
+                            color: root.soft_color
+                            size_hint: None, None
+                            size: self.texture_size[0], dp(20)
+                            pos: self.parent.width - self.width - dp(16), self.parent.height - dp(34)
+                            opacity: 0 if root.map_text else 1

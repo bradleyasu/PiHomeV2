@@ -5,7 +5,7 @@
     "id": "bus",
     "label": "PRT",
     "settingsLabel": "PRT/Bus",
-    "description": "Bus Schedule",
+    "description": "When to leave for your Pittsburgh Regional Transit buses, with live buses on the route map and PRT's service notices",
     "hidden": false,
     "icon": "screens/Bus/icon.png",
     "index": 6,
@@ -18,23 +18,47 @@
         {
             "type": "string",
             "title": "PRT API Key",
-            "desc": "API Key",
+            "desc": "Your BusTime developer key from PRT",
             "section": "prt",
             "key": "api_key"
         },
         {
             "type": "string",
-            "title": "Route",
-            "desc": "Comma delimited bus numbers to monitor",
+            "title": "Routes",
+            "desc": "Comma separated routes to show (e.g. 71A,75,87)",
             "section": "prt",
             "key": "routes"
         },
         {
             "type": "string",
             "title": "Stops",
-            "desc": "Comma delimited bus stop numbers",
+            "desc": "Comma separated stop numbers near you (from the sign or rideprt.org)",
             "section": "prt",
             "key": "stops"
+        },
+        {
+            "type": "string",
+            "title": "Home Latitude",
+            "desc": "Used to count the walk to each stop. Leave blank to use the Weather location",
+            "section": "prt",
+            "key": "home_lat"
+        },
+        {
+            "type": "string",
+            "title": "Home Longitude",
+            "desc": "Leave blank to use the Weather location",
+            "section": "prt",
+            "key": "home_lon"
+        }
+    ],
+    "widgets": [
+        {
+            "id": "prt.next",
+            "label": "Leave for the bus",
+            "description": "When to leave for the next PRT bus you can still walk to",
+            "template": "stat",
+            "provider": "widgets.departures_widget",
+            "priority": 45
         }
     ]
 }
