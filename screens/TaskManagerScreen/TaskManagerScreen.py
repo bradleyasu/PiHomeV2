@@ -163,6 +163,7 @@ class TaskManagerScreen(PiHomeScreen):
         box = self.ids.task_scroll
         box.clear_widgets()
         self._order = []
+        self._rows = {}
         last = None
         for t in tasks:
             start = getattr(t, "start_time", None)
@@ -170,7 +171,9 @@ class TaskManagerScreen(PiHomeScreen):
             if g != last:
                 box.add_widget(self._header(g))
                 last = g
-            box.add_widget(self._make_row(t, now, selected=(shown is not None and t.id == shown.id)))
+            row = self._make_row(t, now, selected=(shown is not None and t.id == shown.id))
+            box.add_widget(row)
+            self._rows[t.id] = row
             self._order.append(t.id)
         self.ids.empty_state.opacity = 0 if tasks else 1
 
@@ -244,9 +247,24 @@ class TaskManagerScreen(PiHomeScreen):
 
     # ── Acting on the card's task ──────────────────────────────────────────────
 
-    def select_task(self, task_id):
+    def select_task(self, task_id, scroll=False):
+        """Move the highlight and the card; the list itself is not rebuilt
+        (that cost a full rebuild per knob detent, which lagged on the Pi)."""
+        task = TASK_MANAGER.get_task_by_id(task_id) if task_id else None
+        rows = getattr(self, "_rows", {})
+        if task is None or task_id not in rows:
+            self._selected = None
+            self.refresh_tasks()
+            return
         self._selected = task_id
-        self.refresh_tasks()
+        self._show_card(task, datetime.now(), picked=True)
+        for tid, row in rows.items():
+            row.selected = tid == task_id
+        if scroll:
+            try:
+                self.ids.task_scroll.parent.scroll_to(rows[task_id], padding=dp(32), animate=False)
+            except Exception:
+                pass
 
     def _card_task(self):
         return TASK_MANAGER.get_task_by_id(self.card_id) if self.card_id else None
@@ -294,14 +312,17 @@ class TaskManagerScreen(PiHomeScreen):
             return False
         cur = self.card_id if self.card_id in self._order else self._order[0]
         i = (self._order.index(cur) + (1 if direction > 0 else -1)) % len(self._order)
-        self.select_task(self._order[i])
+        self.select_task(self._order[i], scroll=True)
         return True
 
     def on_rotary_pressed(self):
         if self._panel_open:
             return False
         self._selected = None          # back to Up next
-        self.refresh_tasks()
+        if self._order:
+            self.select_task(self._order[0], scroll=True)
+            self._selected = None
+            self.card_label = "UP NEXT"
         return True
 
     # ── Date mode toggle ──────────────────────────────────────────────────────
