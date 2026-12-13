@@ -1,0 +1,424 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<NtChip>:
+    markup: True
+    text: ('[b]' + self.label + '[/b]\n[size=' + str(int(sp(11))) + ']' + self.hint + '[/size]') if self.hint else self.label
+    font_name: 'Nunito'
+    font_size: sp(14)
+    bold: not self.hint
+    color: (0.118, 0.102, 0.090, 1) if self.on else self.ink
+    halign: 'left' if self.hint else 'center'
+    valign: 'middle'
+    padding: (dp(30) if self.dot[3] > 0 else dp(14)), 0
+    text_size: self.size if self.hint else (None, None)
+    size_hint_x: 1 if self.hint else None
+    # Hint cards are stretched by their row and wrap to their width: give them
+    # a fixed width outside a layout, never one from texture_size (a loop).
+    width: dp(120) if self.hint else self.texture_size[0] + dp(24)
+    canvas.before:
+        Color:
+            rgba: self.accent if self.on else (self.ink[0], self.ink[1], self.ink[2], 0.05)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14) if self.hint else self.height / 2.0]
+        Color:
+            rgba: self.accent if self.on else (self.ink[0], self.ink[1], self.ink[2], 0.12)
+        Line:
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14) if self.hint else self.height / 2.0]
+            width: dp(1)
+        Color:
+            rgba: ((0.118, 0.102, 0.090, 1) if self.on else self.dot) if self.dot[3] > 0 else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.x + dp(12), self.center_y - dp(5)
+            size: dp(10), dp(10)
+
+
+<NewTaskSheet>:
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, root.scrim_a
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    BoxLayout:
+        id: sheet
+        orientation: 'vertical'
+        size_hint: None, None
+        width: root.width
+        height: dp(444) if root.mode == 'form' else root.height
+        pos: root.x, root.y + root.sheet_y
+        padding: dp(18), dp(8), dp(18), dp(14)
+        spacing: dp(10)
+        canvas.before:
+            Color:
+                rgba: root.sheet_color
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22), dp(22), 0, 0] if root.mode == 'form' else [0]
+            Color:
+                rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.18
+            RoundedRectangle:
+                pos: self.center_x - dp(20), self.top - dp(10)
+                size: dp(40), dp(4)
+                radius: [dp(2)]
+
+        # Header
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40)
+            spacing: dp(10)
+            Label:
+                text: 'New task'
+                font_name: 'Nunito'
+                font_size: sp(20)
+                bold: True
+                color: root.text_color
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            Label:
+                text: root.sentence if root.mode == 'typing' else ''
+                font_name: 'Nunito'
+                font_size: sp(12)
+                color: root.muted_color
+                halign: 'right'
+                valign: 'middle'
+                text_size: self.size
+                shorten: True
+            Button:
+                text: ''
+                font_name: 'MaterialIcons'
+                font_size: sp(22)
+                color: root.muted_color
+                background_normal: ''
+                background_down: ''
+                background_color: 0, 0, 0, 0
+                size_hint_x: None
+                width: dp(44)
+                on_release: root.close()
+
+        # Name and note
+        BoxLayout:
+            size_hint_y: None
+            height: dp(52)
+            spacing: dp(8)
+            PiTextInput:
+                id: name_input
+                hint_text: 'What needs doing?'
+                multiline: False
+                write_tab: False
+                font_name: 'Nunito'
+                font_size: sp(17)
+                bold: True
+                padding: dp(14), (self.height - self.line_height) / 2.0
+                background_normal: ''
+                background_active: ''
+                background_color: root.text_color[0], root.text_color[1], root.text_color[2], 0.07
+                foreground_color: root.text_color
+                cursor_color: root.accent_color
+                hint_text_color: root.muted_color
+                size_hint_x: 2
+                on_focus: root.on_field_focus(self, self.focus)
+                on_text: root.on_name_text()
+                canvas.after:
+                    Color:
+                        rgba: root.accent_color if self.focus or root.mode == 'form' else (0, 0, 0, 0)
+                    Line:
+                        rounded_rectangle: [self.x, self.y, self.width, self.height, dp(4)]
+                        width: dp(1.5)
+            PiTextInput:
+                id: note_input
+                hint_text: 'Add a note'
+                multiline: False
+                write_tab: False
+                font_name: 'Nunito'
+                font_size: sp(15)
+                padding: dp(14), (self.height - self.line_height) / 2.0
+                background_normal: ''
+                background_active: ''
+                background_color: root.text_color[0], root.text_color[1], root.text_color[2], 0.04
+                foreground_color: root.text_color
+                cursor_color: root.accent_color
+                hint_text_color: root.muted_color
+                size_hint_x: 1
+                on_focus: root.on_field_focus(self, self.focus)
+
+        # Past tasks ("Again?" / "Done this before")
+        BoxLayout:
+            size_hint_y: None
+            height: dp(34) if root.suggest_label else 0
+            opacity: 1 if root.suggest_label else 0
+            spacing: dp(8)
+            Label:
+                text: root.suggest_label
+                font_name: 'Nunito'
+                font_size: sp(12)
+                color: root.muted_color
+                size_hint_x: None
+                width: dp(78) if root.mode == 'form' else self.texture_size[0] + dp(4)
+                halign: 'left'
+                valign: 'middle'
+                text_size: (self.width, self.height) if root.mode == 'form' else (None, None)
+            BoxLayout:
+                id: suggest_row
+                spacing: dp(8)
+            Widget:
+                size_hint_x: 0.001
+        Label:
+            text: 'Picking a past task fills in its time, repeat and alert too'
+            font_name: 'Nunito'
+            font_size: sp(12)
+            color: root.muted_color
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            size_hint_y: None
+            height: dp(18) if (root.mode == 'typing' and root.suggest_label) else 0
+            opacity: 1 if (root.mode == 'typing' and root.suggest_label) else 0
+
+        # When / Repeat / Alert (form only)
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40) if root.mode == 'form' else 0
+            opacity: 1 if root.mode == 'form' else 0
+            spacing: dp(8)
+            Label:
+                text: 'WHEN'
+                font_name: 'Nunito'
+                font_size: sp(12)
+                bold: True
+                color: root.muted_color
+                size_hint_x: None
+                width: dp(64)
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            BoxLayout:
+                id: when_row
+                spacing: dp(8)
+            Widget:
+                size_hint_x: 0.001
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40) if root.mode == 'form' else 0
+            opacity: 1 if root.mode == 'form' else 0
+            spacing: dp(8)
+            Label:
+                text: 'REPEAT'
+                font_name: 'Nunito'
+                font_size: sp(12)
+                bold: True
+                color: root.muted_color
+                size_hint_x: None
+                width: dp(64)
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            BoxLayout:
+                id: repeat_row
+                spacing: dp(8)
+            Widget:
+                size_hint_x: 0.001
+        BoxLayout:
+            size_hint_y: None
+            height: dp(52) if root.mode == 'form' else 0
+            opacity: 1 if root.mode == 'form' else 0
+            spacing: dp(8)
+            Label:
+                text: 'ALERT'
+                font_name: 'Nunito'
+                font_size: sp(12)
+                bold: True
+                color: root.muted_color
+                size_hint_x: None
+                width: dp(64)
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            BoxLayout:
+                id: alert_row
+                spacing: dp(8)
+
+        Widget:
+
+        # Sentence + Add (form only)
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48) if root.mode == 'form' else 0
+            opacity: 1 if root.mode == 'form' else 0
+            spacing: dp(14)
+            Label:
+                text: root.sentence
+                font_name: 'Nunito'
+                font_size: sp(14)
+                color: root.muted_color
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+                shorten: True
+            Button:
+                text: '[font=MaterialIcons][/font]  Add task'
+                markup: True
+                font_name: 'Nunito'
+                font_size: sp(16)
+                bold: True
+                color: (0.118, 0.102, 0.090, 1) if root.can_add else root.muted_color
+                background_normal: ''
+                background_down: ''
+                background_color: 0, 0, 0, 0
+                size_hint_x: None
+                width: dp(150)
+                disabled: not root.can_add or root.mode != 'form'
+                on_release: root.add_task()
+                canvas.before:
+                    Color:
+                        rgba: root.accent_color if root.can_add else (root.text_color[0], root.text_color[1], root.text_color[2], 0.08)
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [self.height / 2.0]
+
+
+<NtTimePane>:
+    canvas.before:
+        Color:
+            rgba: root.owner.sheet_color if root.owner else (0.13, 0.12, 0.11, 1)
+        Rectangle:
+            pos: self.pos
+            size: self.size
+    BoxLayout:
+        orientation: 'vertical'
+        pos: root.pos
+        size: root.size
+        padding: dp(18), dp(12), dp(18), dp(14)
+        spacing: dp(10)
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(40)
+            Button:
+                text: '[font=MaterialIcons][/font] Back'
+                markup: True
+                font_name: 'Nunito'
+                font_size: sp(15)
+                bold: True
+                color: root.owner.muted_color if root.owner else (1, 1, 1, 0.6)
+                background_normal: ''
+                background_down: ''
+                background_color: 0, 0, 0, 0
+                size_hint_x: None
+                width: dp(90)
+                on_release: root.owner.time_back()
+            Label:
+                text: 'When should it come up?'
+                font_name: 'Nunito'
+                font_size: sp(18)
+                bold: True
+                color: root.owner.text_color if root.owner else (1, 1, 1, 1)
+            Widget:
+                size_hint_x: None
+                width: dp(90)
+
+        BoxLayout:
+            spacing: dp(18)
+            BoxLayout:
+                id: days
+                orientation: 'vertical'
+                size_hint_x: None
+                width: dp(220)
+                spacing: dp(4)
+            BoxLayout:
+                orientation: 'vertical'
+                padding: dp(18)
+                spacing: dp(14)
+                canvas.before:
+                    Color:
+                        rgba: (root.owner.text_color[0], root.owner.text_color[1], root.owner.text_color[2], 0.04) if root.owner else (1, 1, 1, 0.04)
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [dp(20)]
+                Widget:
+                    size_hint_y: 0.2
+                BoxLayout:
+                    size_hint_y: None
+                    height: dp(64)
+                    spacing: dp(16)
+                    NtChip:
+                        label: '-'
+                        size_hint_x: None
+                        width: dp(64)
+                        font_size: sp(28)
+                        accent: root.owner.accent_color if root.owner else (1, 1, 1, 1)
+                        ink: root.owner.text_color if root.owner else (1, 1, 1, 1)
+                        on_release: root.owner.time_step(-15)
+                    Label:
+                        markup: True
+                        text: '[b]' + root.clock_text + '[/b] [size=' + str(int(sp(22))) + ']' + root.ampm_text + '[/size]'
+                        font_name: 'Nunito'
+                        font_size: sp(58)
+                        color: root.owner.text_color if root.owner else (1, 1, 1, 1)
+                    NtChip:
+                        label: '+'
+                        size_hint_x: None
+                        width: dp(64)
+                        font_size: sp(28)
+                        accent: root.owner.accent_color if root.owner else (1, 1, 1, 1)
+                        ink: root.owner.text_color if root.owner else (1, 1, 1, 1)
+                        on_release: root.owner.time_step(15)
+                Label:
+                    markup: True
+                    text: '[font=MaterialIcons][/font]  Turn the knob: 15 minutes a click. Press to set'
+                    font_name: 'Nunito'
+                    font_size: sp(13)
+                    color: root.owner.muted_color if root.owner else (1, 1, 1, 0.6)
+                    size_hint_y: None
+                    height: dp(20)
+                GridLayout:
+                    id: quick
+                    cols: 3
+                    spacing: dp(8)
+                    size_hint_y: None
+                    height: dp(96)
+                Widget:
+                    size_hint_y: 0.2
+
+        BoxLayout:
+            size_hint_y: None
+            height: dp(48)
+            spacing: dp(14)
+            Label:
+                text: root.summary
+                font_name: 'Nunito'
+                font_size: sp(15)
+                color: root.owner.text_color if root.owner else (1, 1, 1, 1)
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            Button:
+                text: '[font=MaterialIcons][/font]  Set time'
+                markup: True
+                font_name: 'Nunito'
+                font_size: sp(16)
+                bold: True
+                color: (0.118, 0.102, 0.090, 1)
+                background_normal: ''
+                background_down: ''
+                background_color: 0, 0, 0, 0
+                size_hint_x: None
+                width: dp(150)
+                disabled: not root.can_set
+                opacity: 1 if root.can_set else 0.4
+                on_release: root.owner.time_set()
+                canvas.before:
+                    Color:
+                        rgba: root.owner.accent_color if root.owner else (1, 1, 1, 1)
+                    RoundedRectangle:
+                        pos: self.pos
+                        size: self.size
+                        radius: [self.height / 2.0]

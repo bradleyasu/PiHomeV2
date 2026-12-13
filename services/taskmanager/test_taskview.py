@@ -76,5 +76,31 @@ class ListView(unittest.TestCase):
         self.assertEqual(tv.group(None, NOW), "When something happens")
 
 
+class Drawer(unittest.TestCase):
+    def test_when_choices_drop_tonight_late(self):
+        self.assertIn("Tonight 8 PM", [l for l, _, _ in tv.when_choices(NOW)])
+        late = [l for l, _, _ in tv.when_choices(NOW.replace(hour=20))]
+        self.assertEqual(late, ["15 min", "1 hour", "Tomorrow 9 AM"])
+
+    def test_phrases_and_labels(self):
+        self.assertEqual(tv.at_phrase(NOW.replace(hour=20, minute=0), NOW), "today at 8:00 PM")
+        self.assertEqual(tv.pick_label(NOW + timedelta(days=3), NOW), "Tue 8:29 AM")
+        self.assertEqual(tv.pick_label(NOW.replace(hour=20, minute=0), NOW), "Today 8 PM")
+        tomorrow9 = (NOW + timedelta(days=1)).replace(hour=9, minute=0)
+        self.assertEqual(tv.preset_for(tomorrow9, NOW), "Tomorrow 9 AM")
+        self.assertIsNone(tv.preset_for(tomorrow9.replace(minute=30), NOW))
+        self.assertEqual(tv.pick_label(NOW + timedelta(days=12), NOW), "Dec 24")
+
+    def test_sentence(self):
+        self.assertEqual(tv.sentence("Take out the trash", "tonight at 8 PM", 7, 2),
+                         "Take out the trash, tonight at 8 PM, repeats weekly. Action needed.")
+        self.assertEqual(tv.sentence(" ", "in 15 min", 0, 3), "New task, in 15 min. Urgent.")
+
+    def test_day_options(self):
+        days = tv.day_options(NOW)
+        self.assertEqual([d[0] for d in days[:3]], ["Today", "Tomorrow", "Monday"])
+        self.assertEqual(days[0][1], "Sat 12")
+
+
 if __name__ == "__main__":
     unittest.main()

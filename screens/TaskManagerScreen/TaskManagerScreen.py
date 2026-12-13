@@ -1,6 +1,5 @@
 from datetime import datetime, timedelta
 
-from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp, sp
@@ -23,22 +22,6 @@ Builder.load_file("./screens/TaskManagerScreen/TaskManagerScreen.kv")
 
 _WARN   = Theme().get_color(Theme().ALERT_WARNING)
 _DANGER = Theme().get_color(Theme().ALERT_DANGER)
-
-_DUE_PRESETS = [
-    ("15m",   timedelta(minutes=15)),
-    ("30m",   timedelta(minutes=30)),
-    ("1h",    timedelta(hours=1)),
-    ("2h",    timedelta(hours=2)),
-    ("4h",    timedelta(hours=4)),
-    ("1 day", timedelta(days=1)),
-]
-
-# ── Panel heights (dp values — must match KV row heights) ──────────────────
-# Due-in mode:  header 48 + name 48 + desc 44 + priority 42
-#               + toggle row 40 + due-in chips 42 + create btn 54  = 318
-# Date mode:    same base − chips 42 + date picker 96 + repeat 48  = 420
-_PANEL_HEIGHT_DUE_IN = 318
-_PANEL_HEIGHT_DATE   = 420
 
 
 class TaskManagerScreen(PiHomeScreen):
@@ -69,36 +52,13 @@ class TaskManagerScreen(PiHomeScreen):
     upcoming_text = StringProperty("")
     done_text    = StringProperty("")
 
-    _panel_open    = False
-    _panel_closing  = False   # True while the hide animation is running
-    _date_mode     = False       # False = due-in presets, True = specific date
-    _switching     = False       # suppresses toggle handler during panel reset
-    _selected_prio = 2          # MEDIUM default
-    _selected_due  = 2          # "1h" default (index into _DUE_PRESETS)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._selected = None       # task id picked by a tap or the knob
         self._order = []            # task ids in list order
         self._tick = None
-        from kivy.clock import Clock as _Clock
-        _Clock.schedule_once(self._bind_switch)
-
-    def _bind_switch(self, *args):
-        self.ids.date_mode_switch.bind(
-            enabled=lambda sw, v: self.on_date_mode_toggle(v)
-        )
-        # Bind create button directly on the widget — avoids coordinate
-        # conversion issues when checking collide_point at the Screen level.
-        self.ids.create_btn.bind(on_touch_up=self._on_create_btn_touch)
-
-    def _on_create_btn_touch(self, widget, touch):
-        """Direct handler bound on the create_btn label."""
-        if widget.collide_point(*touch.pos):
-            if self._panel_open:
-                self.submit_create()
-                return True
-        return False
+        self._sheet = None          # the new-task drawer while it is up
 
     # ── Screen lifecycle ───────────────────────────────────────────────────────
 
@@ -126,6 +86,8 @@ class TaskManagerScreen(PiHomeScreen):
             self._tick = Clock.schedule_interval(lambda dt: self.refresh_tasks(), 30)
 
     def on_pre_leave(self, *args):
+        if self._sheet_up():
+            self._sheet.close()
         if self._tick is not None:
             self._tick.cancel()
             self._tick = None
@@ -308,7 +270,9 @@ class TaskManagerScreen(PiHomeScreen):
     # ── Knob: turn to move the selection through the list ──────────────────────
 
     def on_rotary_turn(self, direction, button_pressed):
-        if self._panel_open or not self._order:
+        if self._sheet_up():
+            return self._sheet.on_rotary_turn(direction, button_pressed)
+        if not self._order:
             return False
         cur = self.card_id if self.card_id in self._order else self._order[0]
         i = (self._order.index(cur) + (1 if direction > 0 else -1)) % len(self._order)
@@ -316,8 +280,8 @@ class TaskManagerScreen(PiHomeScreen):
         return True
 
     def on_rotary_pressed(self):
-        if self._panel_open:
-            return False
+        if self._sheet_up():
+            return self._sheet.on_rotary_pressed()
         self._selected = None          # back to Up next
         if self._order:
             self.select_task(self._order[0], scroll=True)
@@ -325,255 +289,26 @@ class TaskManagerScreen(PiHomeScreen):
             self.card_label = "UP NEXT"
         return True
 
-    # ── Date mode toggle ──────────────────────────────────────────────────────
+    # ── New-task drawer ────────────────────────────────────────────────────────
 
-    def on_date_mode_toggle(self, enabled):
-        """Called by PiHomeSwitch.on_change."""
-        self._date_mode = enabled
-        self._update_toggle_labels(enabled)
-        from kivy.metrics import dp
-        if enabled:
-            # Hide chips, show date section
-            Animation(height=0, opacity=0, duration=0.15, t='in_cubic').start(
-                self.ids.due_in_row)
-            target_sec = dp(96 + 48)  # date picker + repeat row
-            Animation(height=target_sec, opacity=1, duration=0.2, t='out_cubic').start(
-                self.ids.specific_date_section)
-            # Grow panel
-            Animation(
-                height=dp(_PANEL_HEIGHT_DATE), duration=0.2, t='out_cubic'
-            ).start(self.ids.create_panel)
-        else:
-            # Show chips, hide date section
-            Animation(
-                height=dp(42), opacity=1, duration=0.2, t='out_cubic'
-            ).start(self.ids.due_in_row)
-            Animation(height=0, opacity=0, duration=0.15, t='in_cubic').start(
-                self.ids.specific_date_section)
-            # Shrink panel
-            Animation(
-                height=dp(_PANEL_HEIGHT_DUE_IN), duration=0.2, t='out_cubic'
-            ).start(self.ids.create_panel)
-
-    def _update_toggle_labels(self, date_mode):
-        lbl_in = self.ids.lbl_due_in
-        lbl_sp = self.ids.lbl_specific
-        if date_mode:
-            lbl_in.color  = self.muted_color[:3] + [0.45]
-            lbl_in.bold   = False
-            lbl_sp.color  = self.accent_color
-            lbl_sp.bold   = True
-        else:
-            lbl_in.color  = self.accent_color
-            lbl_in.bold   = True
-            lbl_sp.color  = self.muted_color[:3] + [0.45]
-            lbl_sp.bold   = False
-
-    # ── Priority / due-in selectors ───────────────────────────────────────────
-
-    def toggle_create_panel(self):
-        if self._panel_open:
-            self.hide_create_panel()
-        else:
-            self.show_create_panel()
-
-    def show_create_panel(self):
-        self._panel_open = True
-        from kivy.metrics import dp
-        panel = self.ids.create_panel
-        panel.disabled = False
-        panel.y = 0
-
-        # Reset form to defaults
-        self.ids.name_input.text = ""
-        self.ids.desc_input.text = ""
-        self._select_priority(2)
-        self._select_due(2)
-
-        # Always open in due-in mode
-        self._switching = True
-        self._date_mode = False
-        sw = self.ids.date_mode_switch
-        if sw.enabled:
-            sw.enabled = False
-        self._switching = False
-        self.ids.due_in_row.height      = dp(42)
-        self.ids.due_in_row.opacity     = 1
-        specific = self.ids.specific_date_section
-        specific.height  = 0
-        specific.opacity = 0
-        self._update_toggle_labels(False)
-
-        # Reset date picker to current time — user can adjust from here
-        from datetime import datetime, timedelta as _td
-        self.ids.date_picker.set_date(datetime.now())
-        self.ids.repeat_stepper.value = 0
-
-        target_h = dp(_PANEL_HEIGHT_DUE_IN)
-        anim = Animation(height=target_h, opacity=1,
-                         duration=0.25, transition='out_cubic')
-        anim.start(panel)
-
-        # Fade in scrim overlay
-        Animation(opacity=1, duration=0.25, t='out_cubic').start(self.ids.panel_scrim)
-
-    def hide_create_panel(self):
-        # Unfocus any active text field so focus state doesn't carry over
-        # into the next panel open cycle.
-        for field_id in ('name_input', 'desc_input'):
-            field = self.ids.get(field_id)
-            if field and field.focus:
-                field.focus = False
-        self._panel_open   = False
-        self._panel_closing = True
-        panel = self.ids.create_panel
-        anim = Animation(height=0, opacity=0,
-                         duration=0.18, transition='in_cubic')
-        anim.bind(on_complete=self._on_panel_hidden)
-        anim.start(panel)
-
-        # Fade out scrim overlay
-        Animation(opacity=0, duration=0.18, t='in_cubic').start(self.ids.panel_scrim)
-
-    def _on_panel_hidden(self, *args):
-        self._panel_closing = False
-        panel = self.ids.create_panel
-        panel.disabled = True
-        # Move offscreen so collapsed children can't intercept touches
-        panel.y = -9999
-
-    def _select_priority(self, value):
-        """Highlight the chosen priority pill (1=LOW, 2=MEDIUM, 3=HIGH)."""
-        self._selected_prio = value
-        pill_colors = {
-            1: [0.39, 0.71, 1.00, 1.0],
-            2: [1.00, 0.60, 0.20, 1.0],
-            3: [1.00, 0.28, 0.28, 1.0],
-        }
-        for p, lbl_id in [(1, 'prio_low'), (2, 'prio_med'), (3, 'prio_high')]:
-            lbl = self.ids[lbl_id]
-            if p == value:
-                lbl.color = pill_colors[p]
-                lbl.bold  = True
-            else:
-                lbl.color = [1, 1, 1, 0.30]
-                lbl.bold  = False
-
-    def _select_due(self, index):
-        """Highlight the chosen due-in preset."""
-        self._selected_due = index
-        for i, lbl_id in enumerate(['due_0', 'due_1', 'due_2', 'due_3', 'due_4', 'due_5']):
-            lbl = self.ids[lbl_id]
-            if i == index:
-                lbl.color = self.accent_color
-                lbl.bold  = True
-            else:
-                lbl.color = [1, 1, 1, 0.30]
-                lbl.bold  = False
-
-    def submit_create(self):
-        name = self.ids.name_input.text.strip()
-        if not name:
-            PIHOME_LOGGER.warn("TaskManagerScreen: create attempted with empty name")
+    def open_new_task(self):
+        from screens.TaskManagerScreen.newtask import NewTaskSheet
+        if self._sheet_up():
             return
+        sheet = NewTaskSheet(on_created=self._on_task_created)
+        sheet.sheet_color = self.card_color
+        sheet.text_color = self.text_color
+        sheet.muted_color = self.muted_color
+        sheet.accent_color = self.accent_color
+        self._sheet = sheet
+        self.add_widget(sheet)           # last child: drawn and touched first
+        sheet.open()
 
-        desc  = self.ids.desc_input.text.strip()
-        prio  = self._selected_prio
+    def _on_task_created(self, task, start):
+        self._selected = None
+        self.refresh_tasks()
+        self.select_task(task.id, scroll=True)
+        toast(f"Added: {task.name}, {tv.at_phrase(start, datetime.now())}", "success", 3)
 
-        try:
-            if self._date_mode:
-                chosen_date = self.ids.date_picker.get_date()
-                PIHOME_LOGGER.info(f"TaskManagerScreen: date picker returned {chosen_date}")
-                # TaskEvent.execute() rejects anything where start_time <= now.
-                # Ensure the chosen time is at least 1 minute in the future.
-                min_future = datetime.now() + timedelta(minutes=1)
-                if chosen_date <= datetime.now():
-                    chosen_date = min_future
-                    PIHOME_LOGGER.warn(
-                        "TaskManagerScreen: chosen datetime was in the past, "
-                        "nudged to 1 minute from now"
-                    )
-                start = chosen_date.strftime("%m/%d/%Y %H:%M")
-                PIHOME_LOGGER.info(f"TaskManagerScreen: create with start_time={start}")
-                repeat_days = int(self.ids.repeat_stepper.value)
-            else:
-                offset = _DUE_PRESETS[self._selected_due][1]
-                start  = (datetime.now() + offset).strftime("%m/%d/%Y %H:%M")
-                repeat_days = 0
-                PIHOME_LOGGER.info(f"TaskManagerScreen: due-in create with start_time={start}")
-
-            from events.taskevent import TaskEvent
-            result = TaskEvent(
-                name        = name,
-                description = desc,
-                priority    = prio,
-                start_time  = start,
-                repeat_days = repeat_days,
-            ).execute()
-            PIHOME_LOGGER.info(f"TaskManagerScreen: create result = {result}")
-
-            if result and result.get("code") != 200:
-                PIHOME_LOGGER.error(
-                    f"TaskManagerScreen: task not created — {result.get('body')}"
-                )
-                return
-
-        except Exception as e:
-            PIHOME_LOGGER.error(f"TaskManagerScreen: create failed — {e}")
-            return
-
-        self.hide_create_panel()
-        Clock.schedule_once(lambda dt: self.refresh_tasks(), 0.3)
-
-    # ── Touch handling ─────────────────────────────────────────────────────────
-
-    def on_touch_down(self, touch):
-        if self._panel_closing:
-            return True
-
-        if self._panel_open:
-            panel = self.ids.create_panel
-            if panel.collide_point(*touch.pos):
-                touch.ud['_tm_panel'] = True
-                return panel.on_touch_down(touch)
-            # Block everything outside the panel
-            return True
-
-        return super().on_touch_down(touch)
-
-    def on_touch_move(self, touch):
-        if self._panel_closing or self._panel_open:
-            if touch.ud.get('_tm_panel'):
-                return self.ids.create_panel.on_touch_move(touch)
-            return True
-        return super().on_touch_move(touch)
-
-    def on_touch_up(self, touch):
-        if self._panel_closing:
-            return True
-
-        if self._panel_open:
-            panel = self.ids.create_panel
-            if touch.ud.get('_tm_panel'):
-                if self.ids.close_panel_btn.collide_point(*touch.pos):
-                    self.hide_create_panel()
-                    return True
-                for p, lbl_id in [(1, 'prio_low'), (2, 'prio_med'), (3, 'prio_high')]:
-                    if self.ids[lbl_id].collide_point(*touch.pos):
-                        self._select_priority(p)
-                        return True
-                for i, lbl_id in enumerate(['due_0', 'due_1', 'due_2', 'due_3', 'due_4', 'due_5']):
-                    if self.ids[lbl_id].collide_point(*touch.pos):
-                        self._select_due(i)
-                        return True
-                return panel.on_touch_up(touch)
-            return True
-
-        if not self.collide_point(*touch.pos):
-            return super().on_touch_up(touch)
-
-        if self.ids.add_btn.collide_point(*touch.pos):
-            self.toggle_create_panel()
-            return True
-
-        return super().on_touch_up(touch)
+    def _sheet_up(self):
+        return self._sheet is not None and self._sheet.is_open

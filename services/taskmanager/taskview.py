@@ -157,3 +157,84 @@ def group(start, now):
 
 
 GROUP_ORDER = ("Later today", "Tomorrow", "This week", "Later", "When something happens")
+
+
+# ── New-task drawer ─────────────────────────────────────────────────────────
+
+ALERTS = ((PRIORITY_LOW, "Reminder", "Prompt, no sound"),
+          (PRIORITY_MEDIUM, "Action needed", "Prompt and a chime"),
+          (PRIORITY_HIGH, "Urgent", "Alarm until handled"))
+
+TONIGHT_LAST = (19, 45)    # after this "Tonight 8 PM" is no longer offered
+
+
+def when_choices(now):
+    """[(label, time, phrase)] for the drawer's When chips (Pick... is separate)."""
+    out = [("15 min", now + timedelta(minutes=15), "in 15 min"),
+           ("1 hour", now + timedelta(hours=1), "in 1 hour")]
+    if (now.hour, now.minute) < TONIGHT_LAST:
+        out.append(("Tonight 8 PM", now.replace(hour=20, minute=0, second=0, microsecond=0), "tonight at 8 PM"))
+    tomorrow9 = (now + timedelta(days=1)).replace(hour=9, minute=0, second=0, microsecond=0)
+    out.append(("Tomorrow 9 AM", tomorrow9, "tomorrow at 9 AM"))
+    return out
+
+
+def at_phrase(dt, now):
+    """'today at 8:00 PM' / 'tomorrow at 9:00 AM' / 'Sat, Dec 19 at 8:00 PM'."""
+    day = day_label(dt, now)
+    day = day.lower() if day in ("Today", "Tomorrow") else day
+    return "%s at %s" % (day, clock(dt))
+
+
+def short_clock(dt):
+    """9 AM / 9:30 AM."""
+    return clock(dt).replace(":00 ", " ")
+
+
+def pick_label(dt, now):
+    """Short chip text for a picked time: 'Today 8 PM', 'Tue 9:30 AM', 'Dec 28'."""
+    days = (dt.date() - now.date()).days
+    if days == 0:
+        return "Today " + short_clock(dt)
+    if days < 7:
+        return dt.strftime("%a ") + short_clock(dt)
+    return dt.strftime("%b ") + str(dt.day)
+
+
+def preset_for(dt, now):
+    """The When chip label whose time is *dt*, if one matches."""
+    for label, t, _phrase in when_choices(now):
+        if label not in ("15 min", "1 hour") and t == dt:
+            return label
+    return None
+
+
+def alert_label(priority):
+    p = prio(priority)
+    for value, label, _hint in ALERTS:
+        if value == p:
+            return label
+    return ALERTS[0][1]
+
+
+def sentence(name, when_phrase, repeat_days, priority):
+    """'Take out the trash, tonight at 8 PM, repeats weekly. Action needed.'"""
+    parts = [name.strip() or "New task", when_phrase]
+    rep = repeat_label(repeat_days)
+    if rep:
+        parts.append("repeats " + rep.lower())
+    return ", ".join(p for p in parts if p) + ". " + alert_label(priority) + "."
+
+
+def day_options(now, count=7):
+    """[(label, sub, date)] for the time picker's day list."""
+    out = []
+    for i in range(count):
+        d = (now + timedelta(days=i)).date()
+        label = "Today" if i == 0 else ("Tomorrow" if i == 1 else d.strftime("%A"))
+        out.append((label, d.strftime("%a ") + str(d.day) if i < 2 else d.strftime("%b ") + str(d.day), d))
+    return out
+
+
+QUICK_TIMES = (("Morning 7 AM", 7 * 60), ("9 AM", 9 * 60), ("Noon", 12 * 60),
+               ("Evening 6 PM", 18 * 60), ("Tonight 8 PM", 20 * 60), ("Bedtime 10 PM", 22 * 60))
