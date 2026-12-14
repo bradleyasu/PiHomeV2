@@ -52,6 +52,11 @@ class SectionsTest(unittest.TestCase):
         self.assertEqual(bambu.enable_switch.key, "enabled")
         self.assertEqual(bambu.widgets, ["bambu.print"])
 
+    def test_glyph_wins_over_settings_icon(self):
+        self.assertEqual(sections_from_manifests([BAMBU])[0].icon, "print")
+        newer = (BAMBU[0], dict(BAMBU[1], glyph="precision_manufacturing"))
+        self.assertEqual(sections_from_manifests([newer])[0].icon, "precision_manufacturing")
+
     def test_hidden_and_empty_skipped(self):
         self.assertEqual(sections_from_manifests([("X", {"hidden": True, "settings": BAMBU[1]["settings"]}),
                                                   ("Y", {"label": "Y"})]), [])

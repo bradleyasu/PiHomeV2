@@ -295,7 +295,7 @@ class HomeScreen(PiHomeScreen):
         except Exception:
             pass
         x, y = touch.pos
-        if x < dp(70) and y > self.height - dp(70):            # hamburger
+        if x < dp(136) and y > self.height - dp(70):           # Apps button
             return False
         for wid in ("context_strip", "weather_widget", "timer_chip", "timer_start"):
             w = self.ids.get(wid)
@@ -468,6 +468,10 @@ class HomeScreen(PiHomeScreen):
         from composites.HomeAssistant.quickcontrols import QuickControls
         self._quick = QuickControls(on_close=self._quick_closed, on_edit=self._edit_ha_favorites)
         self.ids.home_root.add_widget(self._quick)
+        try:
+            get_app().menu_button.disable()     # the sheet's header sits under it
+        except Exception:
+            pass
         self._sync_bell()
 
     def close_quick_controls(self, animate=True):
@@ -480,6 +484,10 @@ class HomeScreen(PiHomeScreen):
 
     def _quick_closed(self):
         q, self._quick = self._quick, None
+        try:
+            get_app().menu_button.enable()
+        except Exception:
+            pass
         if q is not None and q.parent is not None:
             q.parent.remove_widget(q)
         self._sync_bell()
@@ -552,7 +560,11 @@ class HomeScreen(PiHomeScreen):
         if self._quick is not None:
             self._quick.knob_press()
             return
-        WALLPAPER_SERVICE.shuffle()
+        # Nothing open on Home: the knob opens the app menu.
+        try:
+            get_app().set_app_menu_open(True, by_knob=True)
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Home: cannot open the app menu: {e}")
 
     def on_rotary_turn(self, direction, pressed):
         if self.ids.context_strip.peek_open:

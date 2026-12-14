@@ -3,6 +3,8 @@
     "name": "TaskManagerScreen",
     "id": "_task_manager",
     "label": "Tasks",
+    "glyph": "checklist",
+    "category": "plan",
     "icon": "./screens/TaskManagerScreen/icon.png",
     "description": "View and manage scheduled tasks",
     "index": 3,

@@ -1,9 +1,282 @@
 #:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+# App-root overlay: Lines are width 1 only (a wider translucent Line uses the
+# stencil, which the Pi's root doesn't have; see components/Toast/toast.kv).
+
 <AppMenu>:
-    size_hint: 1, 1
     canvas.before:
         Color:
-            rgba: 0, 0, 0, 0.82
+            rgba: (0.086, 0.078, 0.071, 0.98) if root.mode == "menu" else (0, 0, 0, 0.45)
         Rectangle:
             pos: self.pos
             size: self.size
+
+<AppMenuHeading>:
+    size_hint_y: None
+    height: dp(16)
+    font_name: "NunitoExtraBold"
+    font_size: sp(11.5)
+    color: 0.941, 0.647, 0.498, 1
+    text_size: self.size
+    halign: "left"
+    valign: "middle"
+    padding: dp(4), 0, 0, 0
+
+<AppTile>:
+    canvas.before:
+        # Knob focus: a solid ring drawn as a slightly larger tile behind the icon.
+        Color:
+            rgba: root.accent_color if root.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.center_x - dp(27), self.top - dp(55)
+            size: dp(54), dp(54)
+            radius: [dp(18)]
+        Color:
+            rgba: (0.086, 0.078, 0.071, 1) if root.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.center_x - dp(25), self.top - dp(53)
+            size: dp(50), dp(50)
+            radius: [dp(16)]
+        Color:
+            rgba: (root.hue[0], root.hue[1], root.hue[2], 0.17 + 0.10 * root.pressed) if not root.texture else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.center_x - dp(24), self.top - dp(52)
+            size: dp(48), dp(48)
+            radius: [dp(15)]
+        Color:
+            rgba: (1, 1, 1, 0.10) if root.texture else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.center_x - dp(24), self.top - dp(52)
+            size: dp(48), dp(48)
+            radius: [dp(15)]
+        Color:
+            rgba: (1, 1, 1, 1) if root.texture else (0, 0, 0, 0)
+        Rectangle:
+            pos: self.center_x - dp(24) + dp(10), self.top - dp(52) + dp(10)
+            size: dp(48) - 2 * dp(10), dp(48) - 2 * dp(10)
+            texture: root.texture
+        # PIN badge
+        Color:
+            rgba: (0.149, 0.137, 0.122, 1) if root.locked else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.center_x + dp(13), self.top - dp(57)
+            size: dp(20), dp(20)
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(24)
+        color: root.hue
+        center_x: root.center_x
+        center_y: root.top - dp(28)
+        size: dp(48), dp(48)
+    Label:
+        text: "" if root.locked else ""
+        font_name: "MaterialIcons"
+        font_size: sp(11)
+        color: 0.725, 0.686, 0.639, 1
+        center: root.center_x + dp(23), root.top - dp(47)
+        size: dp(20), dp(20)
+    Label:
+        text: root.label
+        font_name: "NunitoSemiBold"
+        font_size: sp(12)
+        color: 0.914, 0.886, 0.847, 1
+        size: root.width - dp(4), dp(16)
+        text_size: self.size
+        halign: "center"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+        x: root.x + dp(2)
+        y: root.top - dp(72)
+
+<AppRecentCard>:
+    canvas.before:
+        Color:
+            rgba: root.accent_color if root.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x - dp(2), self.y - dp(2)
+            size: self.width + dp(4), self.height + dp(4)
+            radius: [dp(18)]
+        Color:
+            rgba: (0.13, 0.122, 0.114, 1) if not root.pressed else (0.18, 0.17, 0.16, 1)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: 1, 1, 1, 0.08
+        Line:
+            width: 1
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(16)]
+        Color:
+            rgba: (root.hue[0], root.hue[1], root.hue[2], 0.17) if not root.texture else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(10), self.center_y - dp(19)
+            size: dp(38), dp(38)
+            radius: [dp(12)]
+        Color:
+            rgba: (1, 1, 1, 0.10) if root.texture else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(10), self.center_y - dp(19)
+            size: dp(38), dp(38)
+            radius: [dp(12)]
+        Color:
+            rgba: (1, 1, 1, 1) if root.texture else (0, 0, 0, 0)
+        Rectangle:
+            pos: self.x + dp(10) + dp(8), self.center_y - dp(19) + dp(8)
+            size: dp(38) - 2 * dp(8), dp(38) - 2 * dp(8)
+            texture: root.texture
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(20)
+        color: root.hue
+        center: root.x + dp(29), root.center_y
+        size: dp(38), dp(38)
+    Label:
+        text: root.label
+        font_name: "NunitoExtraBold"
+        font_size: sp(14.5)
+        color: 0.957, 0.937, 0.91, 1
+        x: root.x + dp(58)
+        y: root.center_y + (dp(0) if root.status else -dp(10))
+        size: root.width - dp(68), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.status
+        font_name: "NunitoSemiBold"
+        font_size: sp(12.5)
+        color: root.status_color
+        x: root.x + dp(58)
+        y: root.center_y - dp(19)
+        size: root.width - dp(68), dp(18)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+
+<AppMenuPill>:
+    canvas.before:
+        Color:
+            rgba: root.fill_color[0], root.fill_color[1], root.fill_color[2], 1 - 0.2 * root.pressed
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(19)
+        color: root.text_color
+        center: root.x + dp(24), root.center_y
+        size: dp(24), dp(24)
+    Label:
+        text: root.text
+        font_name: "NunitoExtraBold"
+        font_size: sp(14)
+        color: root.text_color
+        x: root.x + dp(40)
+        center_y: root.center_y
+        size: root.width - dp(52), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+
+<AppSwitcherCard>:
+    orientation: "vertical"
+    padding: dp(8)
+    spacing: 0
+    canvas.before:
+        Color:
+            rgba: 0.125, 0.118, 0.11, 0.98
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(18)]
+        Color:
+            rgba: 1, 1, 1, 0.14
+        Line:
+            width: 1
+            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(18)]
+
+<AppSwitcherRow>:
+    canvas.before:
+        Color:
+            rgba: root.accent_color if root.focused else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x - dp(1), self.y - dp(1)
+            size: self.width + dp(2), self.height + dp(2)
+            radius: [dp(13)]
+        Color:
+            rgba: (1, 1, 1, 0.07 + 0.08 * root.pressed) if (root.filled or root.pressed) else ((0.125, 0.118, 0.11, 1) if root.focused else (0, 0, 0, 0))
+        RoundedRectangle:
+            pos: self.x + (dp(1) if root.focused else 0), self.y + (dp(1) if root.focused else 0)
+            size: self.width - (dp(2) if root.focused else 0), self.height - (dp(2) if root.focused else 0)
+            radius: [dp(12)]
+        Color:
+            rgba: (root.hue[0], root.hue[1], root.hue[2], 0.17) if not (root.texture or root.plain_icon) else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(12), self.center_y - dp(15)
+            size: dp(30), dp(30)
+            radius: [dp(9)]
+        Color:
+            rgba: (1, 1, 1, 0.10) if root.texture else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(12), self.center_y - dp(15)
+            size: dp(30), dp(30)
+            radius: [dp(9)]
+        Color:
+            rgba: (1, 1, 1, 1) if root.texture else (0, 0, 0, 0)
+        Rectangle:
+            pos: self.x + dp(12) + dp(6), self.center_y - dp(15) + dp(6)
+            size: dp(30) - 2 * dp(6), dp(30) - 2 * dp(6)
+            texture: root.texture
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(20) if root.plain_icon else sp(16)
+        color: root.hue
+        center: root.x + dp(27), root.center_y
+        size: dp(30), dp(30)
+    Label:
+        text: root.label
+        font_name: "NunitoExtraBold" if root.filled else "NunitoSemiBold"
+        font_size: sp(15)
+        color: 0.957, 0.937, 0.91, 1
+        x: root.x + dp(54)
+        center_y: root.center_y
+        size: root.width - dp(64) - (dp(96) if root.status else 0), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.status
+        font_name: "NunitoSemiBold"
+        font_size: sp(12.5)
+        color: 0.663, 0.631, 0.596, 1
+        right: root.right - dp(12)
+        center_y: root.center_y
+        size: dp(96), dp(18)
+        text_size: self.size
+        halign: "right"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: "" if root.chevron else ""
+        font_name: "MaterialIcons"
+        font_size: sp(18)
+        color: 0.494, 0.467, 0.435, 1
+        right: root.right - dp(8)
+        center_y: root.center_y
+        size: dp(24), dp(24)

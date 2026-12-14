@@ -37,6 +37,7 @@ class NotificationBanner(FloatLayout):
     icon = StringProperty("")
     action = StringProperty("")
     tone = ColorProperty([1, 1, 1, 1])
+    inset_x = NumericProperty(dp(66))    # clear of the corner button (wider on Home)
 
     _th = Theme()
     card_color = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
@@ -95,6 +96,7 @@ class NotificationBanner(FloatLayout):
         # Topmost: (re)add as the current screen's last child.
         if self.parent is not None:
             self.parent.remove_widget(self)
+        self.inset_x = dp(132) if getattr(host, "name", "") == "_home" else dp(66)
         host.add_widget(self)
         Animation.cancel_all(self)
         Animation(show_t=1, t="out_cubic", d=0.28).start(self)

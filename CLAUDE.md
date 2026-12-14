@@ -32,7 +32,8 @@ Create the complete screen directory with all required files (see structure belo
 ### Step 4: Inform the User
 
 After creating the screen, remind them to:
-- Replace `icon.png` in the screen directory with their own 100x100px PNG icon
+- Check the `glyph` (MaterialIcons name) and `category` picked for the app menu; an `icon.png`
+  is only needed for a brand logo (`"iconStyle": "brand"`, square PNG, 144x144 or larger)
 - Configure any required settings (API keys, etc.) in the PiHome Settings panel
 - Declare any pip dependencies in the manifest's `dependencies` array (see below) —
   PiHome auto-installs missing ones at startup; no manual `pip install` needed
@@ -49,7 +50,7 @@ screens/
     ├── manifest.json      # Screen metadata & settings definitions
     ├── myscreen.py        # Python class (lowercase filename)
     ├── myscreen.kv        # Kivy layout (lowercase filename)
-    ├── icon.png           # Screen icon (user replaces this)
+    ├── icon.png           # Optional: image icon (brand logo, or fallback for no glyph)
     ├── audio/             # Optional: screen-specific sound effects
     │   └── example.mp3
     └── events/            # Optional: screen-specific PihomeEvent subclasses
@@ -78,6 +79,8 @@ screens/
     "requires_pin": false,
     "index": 50,
     "icon": "screens/MyScreen/icon.png",
+    "glyph": "widgets",
+    "category": "devices",
     "settings": []
 }
 ```
@@ -103,8 +106,27 @@ screens/
 | `settingsIndex` | int | Settings panel sort order (default 9999) |
 | `disabled` | bool | If `true`, screen is not loaded at all |
 | `dependencies` | array | pip requirement strings for this screen's extra Python packages (see below) |
-| `settingsIcon` | string | MaterialIcons name for this screen's tile in Settings (e.g. `"print"`, `"bolt"`) |
+| `glyph` | string | MaterialIcons name for this screen's icon everywhere: app menu, switcher, Settings tile (e.g. `"print"`, `"bolt"`). The older `settingsIcon` is still read as a fallback |
+| `category` | string | App menu group and tile tint: `devices`, `media`, `plan`, `fun` or `system`. Anything else goes under "More" |
+| `iconStyle` | string | `"glyph"` (default) or `"brand"`: show the `icon` image, inset on a neutral tile, untinted, in the app menu and switcher. Falls back to `glyph` if the image is missing or remote |
 | `settingsSplit` | bool | Split the settings into one Settings section per `title` entry (Home uses it) |
+
+### Icons and the app menu
+
+The app menu (`composites/AppMenu/`, rules in the Kivy-free `appmodel.py`, tests beside it)
+draws every app from its manifest, so a screen never supplies its own artwork for it:
+
+- **Icon:** `glyph` (verify the name exists in the bundled font, gotcha #9), else
+  `settingsIcon`, else the `icon` image, else a generic icon. With `"iconStyle": "brand"` the
+  `icon` image is used instead (white or full-colour logo on a transparent or filled square).
+- **Group and tint:** `category`. Developers pick a category, never a colour, so the menu
+  stays one palette. Within a group, apps sort by `index`, then label.
+- **Status line:** the Recent row and the switcher show each app's first Home widget value
+  (`chip_content()`), so declaring a widget also gives the app a live status in the menu.
+- **Navigation:** the corner button is *Apps* on Home and *Back* elsewhere (tap: back through
+  history, `PIHOME_SCREEN_MANAGER.back()`; hold: switcher). A knob press on idle Home opens the
+  menu; while it is open the knob moves the focus and a press opens. Recent apps persist in
+  `cache/app_recents.json`. `hidden` screens are never listed, remembered or returned to.
 
 ### Screen Dependencies (`dependencies`)
 
@@ -788,7 +810,7 @@ enabled = CONFIG.get("section", "key", "0").strip().lower() in ("1", "true")
 
 1. **Always start with** `#:kivy 2.0.0` and import `dp`/`sp`
 2. **NO f-strings in KV** — use pre-computed `StringProperty` values from Python
-3. **Header left padding: `dp(54)`** — clears the hamburger menu overlay (40dp icon + padding at top-left)
+3. **Header left padding: `dp(54)`** — clears the corner Back button (40dp at the top-left, drawn by `components/NavButton/` over every screen but Home)
 4. **Use `dp()` for all sizes/positions**, `sp()` for all font sizes
 5. **Fonts:** `Nunito` (body text), `MaterialIcons` (icon glyphs), `ArialUnicode` (extended characters)
    - **Watch non-ASCII punctuation in text strings.** `Nunito` only covers basic Latin/ASCII. Any non-ASCII character — including punctuation that *looks* harmless inside a sentence — renders as a **tofu square (□)** in a `Nunito` label. This applies to Python message/`StringProperty` strings too, not just KV. Common offenders: arrows `→ ← ↑ ↓`, em/en dashes `— –`, bullets `•`, check/cross `✓ ✗ ×`, degree `°`, ellipsis `…`, curly quotes `" " ' '`.

@@ -41,7 +41,7 @@ from composites.TimerDrawer.timerdrawer import TIMER_DRAWER
 from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
 from services.taskmanager.taskmanager import TASK_MANAGER
 from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
-from components.Hamburger.hamburger import Hamburger
+from components.NavButton.navbutton import NavButton
 from util.phlog import PIHOME_LOGGER
 
 from server.server import SERVER
@@ -92,7 +92,7 @@ class PiHome(App):
         self.width = CONFIG.get_int('window', 'width', 800)
         self.toast = ToastStack(app_layout=self.layout)
 
-        self.menu_button = Hamburger()
+        self.menu_button = NavButton()
 
         # Flag to indicate the application is running
         self.is_running = True
@@ -127,16 +127,13 @@ class PiHome(App):
         self.layout.bind(on_touch_move=lambda _, touch:self.on_touch_move(touch))
 
 
-        self.menu_button.event_handler = lambda value: self.set_app_menu_open(value)
-        self.menu_button.size_hint = (None, None)
-
-        # Position hamburger at top-left; bind to Window size so it tracks
-        # the actual coordinate system regardless of density or resize behavior.
-        def _update_menu_pos(*_):
-            self.menu_button.pos = (dp(10), Window.height - self.menu_button.height - dp(5))
-        self.menu_button.bind(size=_update_menu_pos)
-        Window.bind(size=_update_menu_pos)
-        _update_menu_pos()
+        # The corner button: Apps on Home, Back elsewhere (hold: switcher).
+        btn = self.menu_button
+        btn.on_apps = lambda: self.set_app_menu_open(True)
+        btn.on_close = lambda: self.set_app_menu_open(False)
+        btn.on_back = PIHOME_SCREEN_MANAGER.back
+        btn.on_hold = self.show_app_switcher
+        PIHOME_SCREEN_MANAGER.bind(current=lambda _i, name: setattr(btn, "screen", name))
         
         # Load default background into ScreenManager canvas
         try:
@@ -216,19 +213,20 @@ class PiHome(App):
     #     else:
     #         self.menu_button.opacity = 1
 
-    def set_app_menu_open(self, open):
-        # if self.pinpad.opacity == 1:
-            # return
-        self.app_menu_open = open
-        if open == True:
-            # self.layout.add_widget(self.appmenu, index=1)
-            # self.appmenu.show_apps()
-            PIHOME_SCREEN_MANAGER.app_menu.show()
+    def set_app_menu_open(self, open, by_knob=False):
+        menu = PIHOME_SCREEN_MANAGER.app_menu
+        if menu is None:
+            return
+        if open:
+            menu.show_menu(by_knob=by_knob)
         else:
-            # self.appmenu.reset()
-            # self.layout.remove_widget(self.appmenu)
-            PIHOME_SCREEN_MANAGER.app_menu.dismiss()
-            self.menu_button.is_open = False
+            menu.dismiss()
+        self.app_menu_open = menu.mode == "menu"
+
+    def show_app_switcher(self):
+        menu = PIHOME_SCREEN_MANAGER.app_menu
+        if menu is not None:
+            menu.show_switcher()
 
     def toggle_app_menu(self):
         self.set_app_menu_open(not self.app_menu_open)

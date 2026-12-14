@@ -3,6 +3,8 @@
     "name": "ThemeScreenScreen",
     "id": "_theme",
     "label": "Themes",
+    "glyph": "palette",
+    "category": "system",
     "settingsLabel": "Themes",
     "settingsIndex": 60,
     "description": "Browse and apply visual themes that recolor PiHome instantly",

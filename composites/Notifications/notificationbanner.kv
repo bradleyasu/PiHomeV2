@@ -4,10 +4,10 @@
 #:import Window kivy.core.window.Window
 
 <NotificationBanner>:
-    # Top-left, clear of the hamburger; slides down from above the screen edge.
-    width: min(dp(440), Window.width - dp(82))
+    # Top-left, clear of the corner button; slides down from above the screen edge.
+    width: min(dp(440), Window.width - self.inset_x - dp(16))
     height: dp(70)
-    x: dp(66)
+    x: self.inset_x
     y: Window.height - dp(12) - self.height + dp(84) * (1 - self.show_t)
     opacity: self.show_t
     canvas.before:

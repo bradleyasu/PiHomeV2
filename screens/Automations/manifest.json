@@ -8,5 +8,7 @@
     "requires_pin": false,
     "index": 60,
     "icon": "screens/Automations/icon.png",
+    "glyph": "autorenew",
+    "category": "devices",
     "settings": []
 }

@@ -3,6 +3,8 @@
     "name": "WhiteBoard",
     "id": "_whiteboard",
     "label": "Whiteboard",
+    "glyph": "draw",
+    "category": "plan",
     "icon": "./screens/WhiteBoard/icon.png",
     "description": "Freehand drawing canvas",
     "index": 4,

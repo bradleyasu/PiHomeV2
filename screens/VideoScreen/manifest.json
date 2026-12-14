@@ -3,6 +3,7 @@
     "name": "VideoScreenScreen",
     "id": "_video",
     "label": "Video",
+    "category": "media",
     "description": "Plays video and live streams from YouTube, any yt-dlp-supported site, direct media URLs or local files",
     "hidden": true,
     "requires_pin": false,

@@ -16,6 +16,27 @@ from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 from kivy.clock import Clock
 
+_RECENTS_FILE = "cache/app_recents.json"
+
+
+def _load_recents():
+    try:
+        with open(_RECENTS_FILE) as f:
+            data = json.load(f)
+        return [str(x) for x in data if isinstance(x, str)][:8]
+    except (OSError, ValueError, TypeError):
+        return []
+
+
+def _save_recents(recents):
+    try:
+        os.makedirs(os.path.dirname(_RECENTS_FILE), exist_ok=True)
+        with open(_RECENTS_FILE, "w") as f:
+            json.dump(recents, f)
+    except OSError as e:
+        PIHOME_LOGGER.warn(f"Could not save recent apps: {e}")
+
+
 class PiHomeScreenManager(ScreenManager):
     screens_loaded = False
     loaded_screens = {}
@@ -48,6 +69,39 @@ class PiHomeScreenManager(ScreenManager):
         # Up/Down arrows simulate rotary turn; Space simulates rotary press
         if platform.system() != 'Linux':
             Window.bind(on_key_down=self._on_key_down)
+
+        # Where Back goes, and the app menu's Recent row (composites/AppMenu/appmodel.py).
+        self.nav_history = []
+        self.recents = _load_recents()
+        self._nav_prev = None
+        self._nav_going_back = False
+        self.bind(current=self._on_nav)
+
+    def _nav_valid(self):
+        return {k for k, s in self.loaded_screens.items() if not getattr(s, "is_hidden", False)}
+
+    def _on_nav(self, _inst, current):
+        from composites.AppMenu import appmodel
+        prev, self._nav_prev = self._nav_prev, current
+        valid = self._nav_valid()
+        if not self._nav_going_back:
+            self.nav_history = appmodel.push_history(self.nav_history, prev, current, valid)
+        recents = appmodel.push_recent(self.recents, current, valid)
+        if recents != self.recents:
+            self.recents = recents
+            _save_recents(recents)
+
+    def back(self):
+        """Go to the previous screen (Back in the corner); Home when there is none."""
+        from composites.AppMenu import appmodel
+        target, self.nav_history = appmodel.pop_back(self.nav_history, self.current, self._nav_valid())
+        if target not in self.loaded_screens:
+            target = appmodel.HOME_ID
+        self._nav_going_back = True
+        try:
+            self.goto(target)
+        finally:
+            self._nav_going_back = False
     
     def _on_key_down(self, window, key, scancode, codepoint, modifier):
         """Simulate rotary encoder via keyboard for local testing."""
@@ -108,9 +162,20 @@ class PiHomeScreenManager(ScreenManager):
     _pinpad = None
     _unlock_window = UnlockWindow()
 
+    def _nav_overlay(self):
+        """The open app menu or switcher, which takes the knob while it is up."""
+        menu = self.app_menu
+        if menu is not None and getattr(menu, "is_active", False):
+            return menu
+        return None
+
     def _rotary_handler(self, direction, pressed):
         if self._pinpad is not None:
             self._pinpad.knob_turn(direction)
+            return
+        overlay = self._nav_overlay()
+        if overlay is not None and not CHARM.is_open:
+            overlay.knob_turn(direction)
             return
         if CHARM.is_open:
             CHARM.adjust_brightness(direction * 5)
@@ -141,6 +206,10 @@ class PiHomeScreenManager(ScreenManager):
         if self._pinpad is not None:
             if not long_press:
                 self._pinpad.knob_press()
+            return
+        overlay = self._nav_overlay()
+        if overlay is not None and not long_press:
+            overlay.knob_press()
             return
         try:
             if long_press:

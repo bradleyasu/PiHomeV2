@@ -6,6 +6,8 @@
     "description": "",
     "hidden": false,
     "icon": "screens/Settings/icon.png",
+    "glyph": "settings",
+    "category": "system",
     "requires_pin": true ,
     "index": 1000
 }

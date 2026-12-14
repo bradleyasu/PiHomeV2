@@ -6,7 +6,7 @@ into *groups* (the cards on its page).
 
 Optional manifest fields read here (all have fallbacks):
 
-* ``settingsIcon`` - MaterialIcons name for the section's tile.
+* ``glyph`` (or the older ``settingsIcon``) - MaterialIcons name for the section's tile.
 * ``settingsSplit`` - true: each ``title`` entry becomes its own section on the
   hub (used by General, whose titles are Display & lock, Weather, ...). A title
   entry may then carry an ``icon``.
@@ -168,7 +168,7 @@ def sections_from_manifests(manifests):
                     chunks.append(current)
                 else:
                     if current is None:
-                        current = {"title": label, "icon": m.get("settingsIcon"), "items": []}
+                        current = {"title": label, "icon": (m.get("glyph") or m.get("settingsIcon")), "items": []}
                         chunks.append(current)
                     current["items"].append(item)
             for i, chunk in enumerate(chunks):
@@ -178,7 +178,7 @@ def sections_from_manifests(manifests):
                 if sec.groups:
                     out.append(sec)
             continue
-        sec = Section(dir_name, label, m.get("settingsIcon") or "settings", GROUP_SCREENS,
+        sec = Section(dir_name, label, (m.get("glyph") or m.get("settingsIcon")) or "settings", GROUP_SCREENS,
                       (order, 0), m.get("id", ""), widgets)
         sec.groups = _groups_from(items)
         if sec.groups:

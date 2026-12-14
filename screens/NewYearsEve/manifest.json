@@ -6,5 +6,7 @@
     "description": "",
     "hidden": false,
     "icon": "screens/NewYearsEve/icon.png",
+    "glyph": "celebration",
+    "category": "fun",
     "requires_pin": false
 }

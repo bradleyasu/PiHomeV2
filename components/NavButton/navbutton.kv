@@ -1,0 +1,37 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<NavButton>:
+    canvas.before:
+        # Pill (Apps / close): the glass of the weather pill. Back: a faint disc
+        # in the theme's text colour, like the Settings back button.
+        Color:
+            rgba: ((0.08, 0.09, 0.10, 0.62 + 0.2 * root.pressed) if root.kind != "back" else (root.text_color[0], root.text_color[1], root.text_color[2], 0.08 + 0.12 * root.pressed))
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2]
+        Color:
+            rgba: (1, 1, 1, 0.16) if root.kind != "back" else (0, 0, 0, 0)
+        Line:
+            width: 1
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2]
+    Label:
+        text: {"apps": "", "close": "", "back": ""}[root.kind]
+        font_name: "MaterialIcons"
+        font_size: sp(24) if root.kind == "back" else sp(21)
+        color: (0.957, 0.937, 0.91, 1) if root.kind != "back" else root.text_color
+        center: (root.x + dp(24), root.center_y) if root.kind != "back" else root.center
+        size: dp(24), dp(24)
+    Label:
+        text: "Apps" if root.kind != "back" else ""
+        font_name: "NunitoExtraBold"
+        font_size: sp(15)
+        color: 0.957, 0.937, 0.91, 1
+        x: root.x + dp(43)
+        center_y: root.center_y
+        size: dp(50), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
