@@ -203,11 +203,14 @@ when the user leaves Settings. Optional hints on a setting:
 
 | Field | On | Effect |
 |-------|----|--------|
-| `"keyboard": "number"` / `"ip"` | string, numeric | Edit with a keypad instead of the keyboard (numeric settings get `number` already) |
+| `"keyboard": "number"` / `"ip"` / `"pin"` | string, numeric | Edit with a keypad instead of the keyboard (numeric settings get `number` already; `pin` is digits only, masked) |
+| `"labels": ["Dark", "Light"]` | bool | Show as a two-way segmented control, `[on, off]`, instead of a switch |
+| `"style": "swatches"` (+ `"swatches": ["#RRGGBB", ...]`) | options | Show the choices as picture tiles, one colour each (Wallpaper source uses it; the chosen tile shows the current wallpaper) |
 | `"secret": true` | string | Show as asterisks. Keys like `token`, `password`, `api_key`, `access_code`, `pin` are secret without it |
 | `"icon": "<name>"` | title | Icon for that section when the manifest uses `settingsSplit` |
 
 Options with up to 4 short choices show as a segmented control; longer lists open a picker.
+The hub's search button finds any setting by title, section or description (`search()`).
 A Home chip that needs setup opens its screen's section directly (`request_section()`).
 
 ---

@@ -119,6 +119,33 @@ class SettingTest(unittest.TestCase):
         self.assertEqual(option_value(s, "bogus"), "Off")
 
 
+class PresentationTest(unittest.TestCase):
+    def test_bool_labels(self):
+        s = Setting({"type": "bool", "key": "dark_mode", "labels": ["Dark", "Light"]})
+        self.assertEqual(s.bool_labels, ["Dark", "Light"])
+        self.assertTrue(s.segmented)
+        self.assertIsNone(Setting({"type": "bool", "key": "x", "labels": ["One"]}).bool_labels)
+        self.assertIsNone(Setting({"type": "string", "key": "x", "labels": ["A", "B"]}).bool_labels)
+        self.assertFalse(Setting({"type": "bool", "key": "x"}).segmented)
+
+    def test_swatches(self):
+        s = Setting({"type": "options", "key": "source", "options": ["A", "B", "C"],
+                     "style": "swatches", "swatches": ["#112233", "nope"]})
+        self.assertEqual(s.style, "swatches")
+        self.assertFalse(s.segmented)
+        self.assertEqual(s.swatch_colors, ["#112233", None, None])
+        self.assertEqual(Setting({"type": "string", "key": "x", "style": "swatches"}).style, "")
+
+    def test_pin_keypad(self):
+        s = Setting({"type": "string", "key": "pin", "keyboard": "pin"})
+        self.assertEqual(s.keypad, "pin")
+        self.assertTrue(s.secret)
+        self.assertTrue(keypad_accepts("pin", "123", "4"))
+        self.assertFalse(keypad_accepts("pin", "123", "."))
+        self.assertFalse(keypad_accepts("pin", "", "-"))
+        self.assertFalse(keypad_accepts("pin", "12345678", "9"))
+
+
 class KeypadTest(unittest.TestCase):
     def test_ip(self):
         self.assertTrue(keypad_accepts("ip", "192", "."))

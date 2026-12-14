@@ -24,6 +24,7 @@ from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
 from kivy.uix.widget import Widget
+from kivy.utils import escape_markup, get_color_from_hex
 
 from components.Keyboard.keyboard import PiTextInput
 from components.Switch.switch import PiHomeSwitch
@@ -38,6 +39,22 @@ from util.phlog import PIHOME_LOGGER
 Builder.load_file("./screens/Settings/settings.kv")
 
 _TILE_COLS = 4
+
+
+def _field_bg(widget, colors):
+    """A rounded field: faint fill and a 1px accent ring (never wider: see settings.kv)."""
+    from kivy.graphics import Color, Line, RoundedRectangle
+    with widget.canvas.before:
+        Color(*(list(colors["text"][:3]) + [0.07]))
+        fill = RoundedRectangle(radius=[dp(20)])
+        Color(*colors["accent"])
+        ring = Line(width=1)
+
+    def place(*_):
+        fill.pos, fill.size = widget.pos, widget.size
+        ring.rounded_rectangle = [widget.x, widget.y, widget.width, widget.height, dp(20)]
+    widget.bind(pos=place, size=place)
+    place()
 
 
 class _Tappable:
@@ -99,6 +116,7 @@ class SettingsCard(BoxLayout):
 
 class SettingsRow(_Tappable, BoxLayout):
     title = StringProperty("")
+    markup = BooleanProperty(False)
     sub = StringProperty("")
     divider = BooleanProperty(False)
     right_width = NumericProperty(dp(120))
@@ -142,6 +160,55 @@ class SettingsSegmented(BoxLayout):
         for o, cell in self._cells:
             cell.selected = (o == opt)
         self._on_pick(opt)
+
+
+class SettingsSwatches(BoxLayout):
+    """A titled block of picture tiles, one per option, inside a card."""
+    title = StringProperty("")
+    sub = StringProperty("")
+    divider = BooleanProperty(False)
+    text_color = ColorProperty([1, 1, 1, 1])
+    muted_color = ColorProperty([0.6, 0.6, 0.6, 1])
+    line_color = ColorProperty([1, 1, 1, 0.07])
+
+
+class SettingsSwatch(_Tappable, Widget):
+    label = StringProperty("")
+    selected = BooleanProperty(False)
+    tint = ColorProperty([0.3, 0.3, 0.3, 1])
+    texture = ObjectProperty(None, allownone=True)
+    tex_coords = ListProperty([0, 0, 1, 0, 1, 1, 0, 1])
+    accent_color = ColorProperty([1, 0.6, 0.4, 1])
+    text_color = ColorProperty([1, 1, 1, 1])
+    muted_color = ColorProperty([0.6, 0.6, 0.6, 1])
+
+    def on_texture(self, *_):
+        self._cover()
+
+    def on_size(self, *_):
+        self._cover()
+
+    def _cover(self):
+        """Crop the picture to fill the tile (like CSS background-size: cover)."""
+        tex = self.texture
+        w, h = self.width, max(1.0, self.height - dp(24))
+        if tex is None or not tex.width or not tex.height or not w:
+            return
+        tr, br = tex.width / float(tex.height), w / float(h)
+        if tr > br:      # picture wider than the tile: trim the sides
+            f = br / tr
+            u0, u1, v0, v1 = (1 - f) / 2, (1 + f) / 2, 0, 1
+        else:            # taller: trim top and bottom
+            f = tr / br
+            u0, u1, v0, v1 = 0, 1, (1 - f) / 2, (1 + f) / 2
+        # Texture rows may be stored top-down; Kivy's tex_coords handle the flip.
+        base = tex.tex_coords
+        flip = base[1] > base[5]
+        if flip:
+            v0, v1 = 1 - v1, 1 - v0
+            self.tex_coords = [u0, v1, u1, v1, u1, v0, u0, v0]
+        else:
+            self.tex_coords = [u0, v0, u1, v0, u1, v1, u0, v1]
 
 
 class SettingsIconButton(_Tappable, Widget):
@@ -216,8 +283,8 @@ class SettingsSheet(FloatLayout):
                                   padding=[dp(16), 0])
             self._display.bind(size=lambda w, s: setattr(w, "text_size", s))
             box.add_widget(self._display)
-            self.bind(value=lambda *_: setattr(self._display, "text", self.value + "|"))
-            self._display.text = self.value + "|"
+            self.bind(value=self._show_value)
+            self._show_value()
             self._build_keypad(colors)
         else:
             ti = PiTextInput(text=self.value, multiline=False, font_size=sp(17),
@@ -254,12 +321,19 @@ class SettingsSheet(FloatLayout):
             self.card_size = [w - dp(32), ch]
             self.card_pos = [dp(16), h - dp(12) - ch]
 
+    def _show_value(self, *_):
+        shown = "*" * len(self.value) if self.setting.secret else self.value
+        self._display.text = shown + "|"
+
     def _build_keypad(self, colors):
         grid = self.ids.keypad
         # On the number pad "." types a minus sign into an empty field (for
-        # latitude and longitude); see press().
+        # latitude and longitude); see press(). A PIN pad has no "." at all.
         keys = list("123456789") + [".", "0", "back"]
         for k in keys:
+            if k == "." and self.keypad == "pin":
+                grid.add_widget(Widget())
+                continue
             btn = SettingsIconButton(size_hint=(1, 1), radius=dp(14))
             btn.fill_color = list(colors["text"][:3]) + [0.08]
             btn.text_color = colors["text"]
@@ -372,6 +446,7 @@ class SettingsScreen(PiHomeScreen):
 
     page_title = StringProperty("Settings")
     page_glyph = StringProperty("")
+    searching = BooleanProperty(False)
 
     def __init__(self, callback=None, **kwargs):
         super().__init__(**kwargs)
@@ -451,13 +526,20 @@ class SettingsScreen(PiHomeScreen):
 
     def show_hub(self):
         self.close_sheet()
+        self._end_search()
         self._current = None
         self.page_title = "Settings"
         self.page_glyph = ""
-        self.ids.header_right.clear_widgets()
+        right = self.ids.header_right
+        right.clear_widgets()
+        colors = self._colors()
+        find = SettingsIconButton(glyph=icon_glyph("search"), pos_hint={"center_y": 0.5},
+                                  fill_color=list(colors["text"][:3]) + [0.08],
+                                  text_color=colors["text"])
+        find.tap_callback = self.show_search
+        right.add_widget(find)
         body = self.ids.body
         body.clear_widgets()
-        colors = self._colors()
         statuses = self._widget_status()
         self._tiles = []
         groups = []
@@ -538,7 +620,17 @@ class SettingsScreen(PiHomeScreen):
                           text_color=colors["text"], muted_color=colors["muted"],
                           line_color=colors["line"], accent_color=colors["accent"])
         right = row.ids.right
-        if setting.type == "bool":
+        if setting.style == "swatches":
+            return self._swatches(setting, raw, colors, divider)
+        labels = setting.bool_labels
+        if labels:
+            row.sub = ascii_text(setting.desc)
+            seg = SettingsSegmented(labels, labels[0] if sm.is_true(raw) else labels[1], colors,
+                                    lambda v, s=setting, on=labels[0]: self._set(s, "1" if v == on else "0"))
+            row.right_width = seg.width or dp(160)
+            seg.bind(width=lambda w, v: setattr(row, "right_width", v))
+            right.add_widget(seg)
+        elif setting.type == "bool":
             row.sub = ascii_text(setting.desc)
             sw = PiHomeSwitch(size=(dp(46), dp(26)), size_hint=(None, None))
             sw.set_state(sm.is_true(raw), animate=False)
@@ -567,6 +659,56 @@ class SettingsScreen(PiHomeScreen):
             row.tap_callback = lambda s=setting: self.edit(section, s)
         return row
 
+    def _swatches(self, setting, raw, colors, divider):
+        """An options setting drawn as picture tiles. The chosen one shows the
+        current wallpaper when there is one to show."""
+        current = sm.option_value(setting, raw)
+        block = SettingsSwatches(title=ascii_text(setting.title), sub=ascii_text(setting.desc),
+                                 divider=divider, text_color=colors["text"],
+                                 muted_color=colors["muted"], line_color=colors["line"])
+        tints = setting.swatch_colors
+        tiles = []
+
+        def pick(opt):
+            for o, t in tiles:
+                t.selected = (o == opt)
+            self._set(setting, opt)
+
+        for i, opt in enumerate(setting.options):
+            tint = get_color_from_hex(tints[i]) if tints[i] else list(colors["text"][:3]) + [0.10]
+            tile = SettingsSwatch(label=ascii_text(opt), selected=(opt == current), tint=tint,
+                                  accent_color=colors["accent"], text_color=colors["text"],
+                                  muted_color=colors["muted"])
+            tile.tap_callback = lambda o=opt: pick(o)
+            tiles.append((opt, tile))
+            block.ids.grid.add_widget(tile)
+            if opt == current:
+                self._wallpaper_into(tile)
+        return block
+
+    def _wallpaper_into(self, tile):
+        try:
+            from services.wallpaper.wallpaper import WALLPAPER_SERVICE
+            src = getattr(WALLPAPER_SERVICE, "current", "") or ""
+        except Exception:
+            src = ""
+        if not src:
+            return
+        from kivy.loader import Loader
+        try:
+            proxy = Loader.image(src)
+        except Exception as e:
+            PIHOME_LOGGER.warn("Settings: wallpaper preview failed: {}".format(e))
+            return
+        tile._proxy = proxy           # keep the loader's proxy alive
+
+        def loaded(*_):
+            tex = proxy.texture
+            if tex is not None and proxy.loaded:
+                tile.texture = tex
+        proxy.bind(on_load=loaded)
+        loaded()
+
     # ── edit sheet ────────────────────────────────────────────────────────────
 
     def edit(self, section, setting):
@@ -583,10 +725,89 @@ class SettingsScreen(PiHomeScreen):
     def _save_from_sheet(self, setting, value):
         self._set(setting, value)
         self.close_sheet()
-        if self._current is not None:
-            y = self.ids.scroll.scroll_y
+        y = self.ids.scroll.scroll_y
+        if self.searching:
+            self._show_results()
+        elif self._current is not None:
             self.open_section(self._current)
-            self.ids.scroll.scroll_y = y
+        self.ids.scroll.scroll_y = y
+
+    # ── search ────────────────────────────────────────────────────────────────
+
+    def show_search(self):
+        """Swap the header for a search field; results list as rows."""
+        self.close_sheet()
+        self._current = None
+        self.searching = True
+        self.page_title = ""
+        self.page_glyph = ""
+        colors = self._colors()
+        right = self.ids.header_right
+        right.clear_widgets()
+        box = BoxLayout(spacing=dp(6), padding=[dp(14), 0, dp(4), 0])
+        _field_bg(box, colors)
+        box.add_widget(Label(text=icon_glyph("search"), font_name="MaterialIcons", font_size=sp(19),
+                             color=colors["muted"], size_hint_x=None, width=dp(22)))
+        ti = PiTextInput(multiline=False, font_size=sp(16), hint_text="Search settings",
+                         padding=[dp(4), dp(10)], write_tab=False)
+        ti.background_normal = ""
+        ti.background_active = ""
+        ti.background_color = [0, 0, 0, 0]
+        ti.foreground_color = colors["text"]
+        ti.cursor_color = colors["accent"]
+        ti.hint_text_color = list(colors["muted"][:3]) + [0.8]
+        ti.bind(text=lambda *_: self._show_results())
+        box.add_widget(ti)
+        right.add_widget(box)
+        cancel = SettingsButton(text="Cancel", size_hint=(None, None), size=(dp(76), dp(40)),
+                                pos_hint={"center_y": 0.5}, font_size=sp(14))
+        cancel.fill_color = [0, 0, 0, 0]
+        cancel.label_color = colors["accent"]
+        cancel.tap_callback = self.show_hub
+        right.add_widget(cancel)
+        self._search_input = ti
+        # Room to scroll every result above the on-screen keyboard
+        self.ids.body.padding = [dp(16), 0, dp(16), dp(280)]
+        self._show_results()
+        Clock.schedule_once(lambda dt: setattr(ti, "focus", True), 0.1)
+
+    def _end_search(self):
+        if not self.searching:
+            return
+        ti = getattr(self, "_search_input", None)
+        if ti is not None:
+            ti.focus = False
+        self._search_input = None
+        self.searching = False
+        self.ids.body.padding = [dp(16), 0, dp(16), dp(16)]
+
+    def _show_results(self):
+        ti = getattr(self, "_search_input", None)
+        query = ti.text if ti is not None else ""
+        colors = self._colors()
+        body = self.ids.body
+        body.clear_widgets()
+        if not query.strip():
+            body.add_widget(SettingsHeading(text="TYPE TO FIND ANY SETTING", color=colors["muted"]))
+            return
+        found = sm.search(self.sections, query, limit=20)
+        count = "1 SETTING" if len(found) == 1 else "{} SETTINGS".format(len(found))
+        body.add_widget(SettingsHeading(text=count if found else "NO SETTINGS MATCH",
+                                        color=colors["accent"] if found else colors["muted"]))
+        if not found:
+            return
+        card = SettingsCard(card_color=colors["card"])
+        muted = "#%02x%02x%02x" % tuple(int(c * 255) for c in colors["muted"][:3])
+        for i, (sec, setting) in enumerate(found):
+            row = self._row(sec, setting, colors, divider=i > 0)
+            if isinstance(row, SettingsRow):
+                row.markup = True
+                row.title = "{}  [size={}][color={}]in {}[/color][/size]".format(
+                    escape_markup(ascii_text(setting.title)), int(sp(12)), muted,
+                    escape_markup(ascii_text(sec.label)))
+                row.sub = ""
+            card.add_widget(row)
+        body.add_widget(card)
 
     def close_sheet(self):
         if self._sheet is not None:
@@ -599,6 +820,8 @@ class SettingsScreen(PiHomeScreen):
     def _back(self):
         if self._sheet is not None:
             self.close_sheet()
+        elif self.searching:
+            self.show_hub()
         elif self._current is not None:
             sec = self._current
             self.show_hub()
@@ -629,6 +852,7 @@ class SettingsScreen(PiHomeScreen):
 
     def on_pre_leave(self, *args):
         self.close_sheet()
+        self._end_search()
         if self._dirty:
             self._dirty = False
             # Apply everything changed here: CONFIG reload, theme, wallpaper,

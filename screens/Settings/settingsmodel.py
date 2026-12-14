@@ -35,6 +35,10 @@ def is_true(raw):
     return str(raw or "").strip().lower() in _TRUE
 
 
+_HEX = re.compile(r"^#[0-9a-fA-F]{6}$")
+PIN_MAX = 8
+
+
 class Setting:
     """One editable setting (not a title)."""
 
@@ -55,16 +59,45 @@ class Setting:
 
     @property
     def keypad(self):
-        """"number", "ip" or "" (the full keyboard)."""
+        """"number", "ip", "pin" (digits only) or "" (the full keyboard)."""
         kind = str(self.item.get("keyboard", "")).strip().lower()
-        if kind in ("number", "ip"):
+        if kind in ("number", "ip", "pin"):
             return kind
         return "number" if self.type == "numeric" else ""
 
     @property
     def segmented(self):
-        return (self.type == "options" and 0 < len(self.options) <= SEGMENT_MAX
+        """Options with a few short choices, or a bool with two ``labels``."""
+        if self.bool_labels:
+            return True
+        return (self.type == "options" and self.style != "swatches"
+                and 0 < len(self.options) <= SEGMENT_MAX
                 and sum(len(o) for o in self.options) <= SEGMENT_CHARS)
+
+    @property
+    def bool_labels(self):
+        """A bool's ``labels``, ``[on, off]`` (e.g. ``["Dark", "Light"]``), or None."""
+        labels = self.item.get("labels")
+        if (self.type == "bool" and isinstance(labels, list) and len(labels) == 2
+                and all(isinstance(x, str) and x.strip() for x in labels)):
+            return [labels[0].strip(), labels[1].strip()]
+        return None
+
+    @property
+    def style(self):
+        """"swatches" for options drawn as picture tiles, else ""."""
+        style = str(self.item.get("style", "")).strip().lower()
+        return "swatches" if style == "swatches" and self.type == "options" and self.options else ""
+
+    @property
+    def swatch_colors(self):
+        """One "#RRGGBB" per option (None where missing or malformed)."""
+        raw = self.item.get("swatches") or []
+        out = []
+        for i in range(len(self.options)):
+            c = raw[i] if i < len(raw) else None
+            out.append(c if isinstance(c, str) and _HEX.match(c) else None)
+        return out
 
     @property
     def is_enable_switch(self):
@@ -204,11 +237,11 @@ def option_value(setting, raw):
 def keypad_accepts(kind, text, ch):
     """Whether the keypad may add *ch* to *text*."""
     if ch.isdigit():
-        return True
+        return kind != "pin" or len(text) < PIN_MAX
     if ch == ".":
         if kind == "ip":
             return text.count(".") < 3 and not text.endswith(".") and text != ""
-        return "." not in text
+        return kind == "number" and "." not in text
     if ch == "-":
         return kind == "number" and text == ""
     return False
