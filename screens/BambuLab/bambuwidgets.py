@@ -654,23 +654,29 @@ def sheet_header(colors, title, subtitle, on_close):
     return head
 
 
+class SegOption(KitTap, Label):
+    """One option of a segmented control: centred text on its own fill."""
+
+
 def segmented(colors, labels, index, on_pick, height=dp(38)):
     seg = BoxLayout(orientation="horizontal", size_hint_y=None, height=height + dp(6),
                     spacing=dp(2), padding=dp(3))
     paint(seg, with_alpha(colors["text"], 0.07), (height + dp(6)) / 2.0)
-    buttons = []
+    options = []
 
     def show(i):
-        for j, btn in enumerate(buttons):
-            btn.fill_color = with_alpha(colors["text"], 0.16) if j == i else CLEAR
-            btn.label_color = colors["text"] if j == i else colors["muted"]
+        for j, (opt, bg) in enumerate(options):
+            bg.rgba = with_alpha(colors["text"], 0.16) if j == i else CLEAR
+            opt.color = colors["text"] if j == i else colors["muted"]
 
     for i, text in enumerate(labels):
-        btn = KitButton(text=text, height=height, font_size=sp(13))
-        btn.size_hint_x = 1
-        btn.tap_callback = lambda i=i: (show(i), on_pick(i))
-        buttons.append(btn)
-        seg.add_widget(btn)
+        opt = SegOption(text=text, font_name="NunitoExtraBold", font_size=sp(13),
+                        halign="center", valign="middle")
+        opt.bind(size=lambda w, sz: setattr(w, "text_size", sz))
+        bg = fill(opt, CLEAR, height / 2.0)
+        opt.tap_callback = lambda i=i: (show(i), on_pick(i))
+        options.append((opt, bg))
+        seg.add_widget(opt)
     show(index)
     return seg, show
 
