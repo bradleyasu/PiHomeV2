@@ -157,6 +157,13 @@ class PiHomeScreenManager(ScreenManager):
         
 
     def goto(self, screen_name, pin_verified = False):
+        # A restart (an update deploying, a new dependency) must not wait on a
+        # PIN prompt someone walked away from: the prompt locks the screen, and
+        # the lock would refuse the shutdown screen forever.
+        if screen_name == "_shutdown" and self._pinpad is not None:
+            PIHOME_LOGGER.info("Closing the PIN prompt for a restart.")
+            self._pinpad._close(self._pinpad._on_cancel)
+
         # make sure screen isn't locked (and that there is a current screen)
         if self.current_screen and self.current_screen.locked:
             PIHOME_LOGGER.info("Screen is locked, cannot change screens.")
