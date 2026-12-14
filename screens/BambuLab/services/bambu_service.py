@@ -23,6 +23,8 @@ is missed.
 
 import json
 import os
+import re
+import socket
 import ssl
 import threading
 import time
@@ -94,6 +96,14 @@ RULES = RuleStore(
     ],
 )
 
+
+
+def _client_id():
+    """One MQTT client id per PiHome. The printer drops a connection when another
+    client logs in with the same id, so two PiHomes sharing one would knock each
+    other off every few seconds."""
+    host = re.sub(r"[^A-Za-z0-9_-]", "", socket.gethostname().split(".")[0])[:20]
+    return "pihome_bambulab_" + (host or "pi")
 
 class BambuService:
     def __init__(self):
@@ -188,10 +198,10 @@ class BambuService:
             if _MQTT_V2:
                 client = _mqtt_lib.Client(
                     callback_api_version=_mqtt_lib.CallbackAPIVersion.VERSION1,
-                    client_id="pihome_bambulab",
+                    client_id=_client_id(),
                 )
             else:
-                client = _mqtt_lib.Client(client_id="pihome_bambulab")
+                client = _mqtt_lib.Client(client_id=_client_id())
 
             client.username_pw_set(_MQTT_USER, self._access_code)
 
@@ -288,6 +298,11 @@ class BambuService:
             return False
         PIHOME_LOGGER.info(f"BambuLab service: sent {kind} {value if value is not None else ''}")
         return True
+
+    @property
+    def job_started(self):
+        """time.time() when the current print began (estimated if joined mid-print)."""
+        return self._job_started
 
     # ── History ──
 

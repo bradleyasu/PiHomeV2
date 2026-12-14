@@ -30,6 +30,32 @@
             "template": "segments",
             "provider": "widgets.layers_widget",
             "priority": 41
+        },
+        {
+            "id": "bambu.finish",
+            "label": "Print finish time",
+            "description": "The print from start to finish on a timeline, with when it will be done",
+            "template": "timeline",
+            "size": "wide",
+            "provider": "widgets.finish_widget",
+            "priority": 42
+        },
+        {
+            "id": "bambu.filament",
+            "label": "Filament",
+            "description": "The loaded spool; hold to see every AMS spool and the humidity",
+            "template": "stat",
+            "provider": "widgets.filament_widget",
+            "priority": 43
+        },
+        {
+            "id": "bambu.panel",
+            "label": "Printer",
+            "description": "The print while it runs, else the last print and your spools",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.panel_widget",
+            "priority": 44
         }
     ],
     "settings": [

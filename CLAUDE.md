@@ -679,7 +679,8 @@ class StatusWidget(HomeWidgetProvider):
 - **Optional extras** (any template; leave them out and the chip is unchanged; bad values
   are dropped, never an error; parsed in `chip_content()`):
   `lead` = `{"text", "color": "#RRGGBB"}`, a short tag before the value (≤4 chars, e.g. a bus
-  route; the only place a payload sends a colour, and only for a brand like a route) ·
+  route; the only place a payload sends a colour, and only for an identity colour: a route's
+  brand, a filament spool's colour) ·
   `ring` = `{"frac": 0..1, "text"}`, a ring left of the text (≤3 chars inside) ·
   `progress` + `"style": "ring"` draws the percent as that ring instead of the bottom bar ·
   `spark` = recent values, oldest first (thinned to 48), with `spark_label` (e.g. `"1 hr"`).
@@ -688,7 +689,8 @@ class StatusWidget(HomeWidgetProvider):
   `rows`, long-press runs the declared `tap` as before. `list` widgets get it for free.
   References: `screens/Bus/widgets/departures_widget.py` (lead + ring + rows),
   `screens/EmporiumPower/widgets/power_widget.py` (spark + rows; history kept by its service),
-  `screens/BambuLab/widgets/print_widget.py` (ring-style progress).
+  `screens/BambuLab/widgets/print_widget.py` (ring-style progress; also the printer panel,
+  the wide finish timeline and the filament chip whose peek lists every spool).
   Graphic templates: `screens/Bus/widgets/timeline_widget.py` (wide timeline),
   `screens/EmporiumPower/widgets/history_widget.py` (wide bars),
   `screens/BambuLab/widgets/layers_widget.py` (segments),
