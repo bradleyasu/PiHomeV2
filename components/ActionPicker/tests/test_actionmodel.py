@@ -22,7 +22,18 @@ class DescribeTest(unittest.TestCase):
         self.assertEqual(m.describe_action(None), "Nothing")
 
     def test_unknown_falls_back(self):
-        self.assertEqual(m.describe_action({"type": "shell", "command": "ls"}), "shell: ls")
+        self.assertEqual(m.describe_action({"type": "notify", "title": "Hi"}), "notify: Hi")
+
+    def test_multi_shell_favorite(self):
+        two = {"type": "multi", "events": [{"type": "sfx", "name": "pop"},
+                                            {"type": "toast", "message": "Hi"}]}
+        self.assertEqual(m.describe_action(two), 'Play the pop sound, then show "Hi"')
+        three = {"type": "multi", "events": [{"type": "sfx", "name": "pop"}] * 3}
+        self.assertEqual(m.describe_action(three), "Run 3 actions")
+        self.assertEqual(m.describe_action({"type": "shell", "command": "/home/pi/ir_blast.sh"}),
+                         "Run ir_blast.sh")
+        self.assertEqual(m.describe_action({"type": "favorite", "name": "Lamp"}),
+                         "Run the Lamp favorite")
 
     def test_screen_choices_value_optional(self):
         self.assertEqual(len(m.screen_choices(False)), len(m.BRIGHTNESS_LEVELS))

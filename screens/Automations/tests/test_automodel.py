@@ -135,6 +135,13 @@ class PayloadTest(unittest.TestCase):
         self.assertEqual(m.replaced_rule_to_remove("a", {"rule": {"id": "c"}}), "a")
         self.assertIsNone(m.replaced_rule_to_remove(None, {"id": "b"}))
 
+    def test_wait_text(self):
+        self.assertEqual(m.wait_text(5), "5 s")
+        self.assertEqual(m.wait_text(300), "5 min")
+        self.assertEqual(m.wait_text(3600), "1 hour")
+        self.assertEqual(m.wait_text(7200), "2 hours")
+        self.assertEqual(m.wait_text(90), "2 min")
+
     def test_wait_index(self):
         self.assertEqual(m.wait_index(0), 0)
         self.assertEqual(m.wait_index(300), 1)

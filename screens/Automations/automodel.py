@@ -200,6 +200,22 @@ def wait_index(seconds):
     return min(range(len(WAITS)), key=lambda i: abs(WAITS[i][0] - seconds))
 
 
+def wait_text(seconds):
+    """'30 s', '10 min', '1 hour', '2 days': the exact wait, for any value."""
+    try:
+        seconds = int(float(seconds or 0))
+    except (TypeError, ValueError):
+        return ""
+    for size, one, many in ((86400, "1 day", "days"), (3600, "1 hour", "hours"),
+                            (60, "1 min", "min")):
+        if seconds >= size and seconds % size == 0:
+            n = seconds // size
+            return one if n == 1 else f"{n} {many}"
+    if seconds >= 60:
+        return f"{round(seconds / 60.0)} min"
+    return f"{seconds} s"
+
+
 def build_payload(create_event, definition, fields, values, event, wait=None, rule_id=None):
     """The create event to send, exactly as the HTTP API would receive it."""
     payload = {"type": create_event}
@@ -291,7 +307,7 @@ def card(source, rule, trigger, action, now=None):
         meta = "Never ran"
     cooldown = rule.get("cooldown") or 0
     if enabled and cooldown:
-        meta += " - waits " + WAITS[wait_index(cooldown)][1]
+        meta += " - waits " + wait_text(cooldown)
     return {
         "source": source["key"],
         "id": str(rule.get("id") or ""),

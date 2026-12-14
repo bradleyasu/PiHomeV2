@@ -215,6 +215,17 @@ def describe_action(event, names=None):
         verb = _HA_VERBS.get(event.get("state"), str(event.get("state") or "Set").capitalize())
         name = names.get(entity) or entity.split(".", 1)[-1].replace("_", " ").capitalize()
         return ascii_text(f"{verb} {name}")
+    if etype == "multi":
+        steps = [describe_action(e, names) for e in event.get("events") or []
+                 if isinstance(e, dict)]
+        if len(steps) == 2:
+            return ascii_text(f"{steps[0]}, then {steps[1][:1].lower()}{steps[1][1:]}")
+        return f"Run {len(steps)} actions" if steps else "Nothing"
+    if etype == "favorite":
+        return ascii_text(f"Run the {event.get('name', '')} favorite")
+    if etype == "shell":
+        command = str(event.get("command") or "").strip().split("/")[-1]
+        return ascii_text(f"Run {command}" if command else "Run a command")
     if etype == "alert":
         return ascii_text(f"Show an alert: {event.get('title') or event.get('message', '')}")
     from util.rulestore import describe_event
