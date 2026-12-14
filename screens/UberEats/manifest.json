@@ -3,6 +3,7 @@
     "name": "UberEatsScreen",
     "id": "ubereats",
     "label": "Uber Eats",
+    "settingsIcon": "delivery_dining",
     "settingsLabel": "Uber Eats",
     "settingsIndex": 5,
     "description": "Live Uber Eats order tracking",

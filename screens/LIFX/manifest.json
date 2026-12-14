@@ -3,6 +3,7 @@
     "name": "LIFXScreen",
     "id": "_lifx",
     "label": "LIFX",
+    "settingsIcon": "lightbulb",
     "settingsLabel": "LIFX",
     "settingsIndex": 21,
     "description": "Discover and control LIFX bulbs by room - power, brightness, colour, white temperature and scenes",
@@ -79,7 +80,8 @@
             "title": "Broadcast Address",
             "desc": "Leave blank to auto-detect. Set to e.g. 192.168.1.255 if discovery misses bulbs on a segmented network.",
             "section": "lifx",
-            "key": "broadcast_address"
+            "key": "broadcast_address",
+            "keyboard": "ip"
         },
         {
             "type": "numeric",

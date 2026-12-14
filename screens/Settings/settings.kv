@@ -1,10 +1,12 @@
 #:kivy 2.0.0
 #:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 #:import PiHomeSwitch components.Switch.switch.PiHomeSwitch
 #:import PiTextInput components.Keyboard.keyboard.PiTextInput
 
 # ─────────────────────────────────────────────────────────────────────────────
-# PiTextInput global style — rounded, no default background chrome
+# PiTextInput global style — rounded, no default background chrome.
+# App-wide: other screens rely on this rule being loaded here.
 # ─────────────────────────────────────────────────────────────────────────────
 <PiTextInput>:
     background_normal: ''
@@ -16,307 +18,372 @@
     padding: [dp(10), dp(9)]
     multiline: False
 
+# NOTE: no Line wider than 1 anywhere here. A translucent wide Line is drawn
+# through the stencil buffer; see components/Toast/toast.kv.
+
 # ─────────────────────────────────────────────────────────────────────────────
-# Sidebar category pill
+# Hub tile
 # ─────────────────────────────────────────────────────────────────────────────
-<SettingsSidebarItem>:
-    orientation: 'horizontal'
+<SettingsTile>:
     size_hint_y: None
-    height: dp(42)
-    padding: [dp(14), dp(4), dp(10), dp(4)]
-    spacing: dp(8)
-
+    height: dp(70)
     canvas.before:
-        # Highlight background for selected item
         Color:
-            rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.14 if root.is_selected else 0
+            rgba: root.accent_color if root.focused else (0, 0, 0, 0)
         RoundedRectangle:
-            pos:  self.pos[0] + dp(4), self.pos[1] + dp(2)
-            size: self.width - dp(8), self.height - dp(4)
-            radius: [dp(8)]
-        # Left accent bar for selected item
+            pos: self.x - dp(2), self.y - dp(2)
+            size: self.width + dp(4), self.height + dp(4)
+            radius: [dp(18)]
         Color:
-            rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.9 if root.is_selected else 0
+            rgba: root.tile_color
         RoundedRectangle:
-            pos:  self.pos[0] + dp(4), self.pos[1] + dp(6)
-            size: dp(3), self.height - dp(12)
-            radius: [dp(2)]
-
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.07
+        RoundedRectangle:
+            pos: self.x + dp(12), self.center_y - dp(19)
+            size: dp(38), dp(38)
+            radius: [dp(11)]
+    Label:
+        text: root.glyph
+        font_name: 'MaterialIcons'
+        font_size: sp(21)
+        color: root.text_color
+        size: dp(38), dp(38)
+        pos: root.x + dp(12), root.center_y - dp(19)
+        halign: 'center'
+        valign: 'middle'
+        text_size: self.size
     Label:
         text: root.label
-        font_name: 'Nunito'
-        font_size: '13sp'
-        bold: root.is_selected
-        color: (root.accent_color[0], root.accent_color[1], root.accent_color[2], 1) if root.is_selected else (root.text_color[0], root.text_color[1], root.text_color[2], 0.75)
+        font_name: 'NunitoExtraBold'
+        font_size: sp(14.5)
+        color: root.text_color
+        size: root.width - dp(64), dp(20)
+        pos: root.x + dp(60), root.center_y + dp(1)
         halign: 'left'
         valign: 'middle'
         text_size: self.size
-
+        shorten: True
+        shorten_from: 'right'
+    Widget:
+        size: dp(7), dp(7)
+        pos: root.x + dp(61), root.center_y - dp(14)
+        canvas:
+            Color:
+                rgba: root.status_color
+            Ellipse:
+                pos: self.pos
+                size: self.size
+    Label:
+        text: root.status
+        font_name: 'NunitoSemiBold'
+        font_size: sp(12)
+        color: root.status_color
+        size: root.width - dp(78), dp(18)
+        pos: root.x + dp(73), root.center_y - dp(19)
+        halign: 'left'
+        valign: 'middle'
+        text_size: self.size
+        shorten: True
+        shorten_from: 'right'
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Section title row
+# Small caps heading above a card or a group of tiles
 # ─────────────────────────────────────────────────────────────────────────────
-<SettingsTitleRow>:
+<SettingsHeading>:
+    font_name: 'NunitoExtraBold'
+    font_size: sp(11)
+    size_hint_y: None
+    height: dp(26)
+    halign: 'left'
+    valign: 'bottom'
+    text_size: self.width - dp(8), self.height - dp(4)
+    padding: [dp(4), 0]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Card: rows on a rounded surface
+# ─────────────────────────────────────────────────────────────────────────────
+<SettingsCard>:
     orientation: 'vertical'
     size_hint_y: None
-    height: dp(44)
-    padding: [dp(6), dp(14), dp(6), dp(2)]
+    height: self.minimum_height
+    canvas.before:
+        Color:
+            rgba: root.card_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
 
+# ─────────────────────────────────────────────────────────────────────────────
+# A row: title (+ one line of help) on the left, a control or value on the right
+# ─────────────────────────────────────────────────────────────────────────────
+<SettingsRow>:
+    orientation: 'horizontal'
+    size_hint_y: None
+    height: dp(64) if root.sub else dp(52)
+    padding: [dp(14), 0, dp(12), 0]
+    spacing: dp(10)
+    canvas.before:
+        Color:
+            rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.10 if root.pressed else 0
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: root.line_color if root.divider else (0, 0, 0, 0)
+        Rectangle:
+            pos: self.x + dp(14), self.top - 1
+            size: self.width - dp(28), 1
+    BoxLayout:
+        orientation: 'vertical'
+        padding: [0, dp(9) if root.sub else 0]
+        Label:
+            text: root.title
+            font_name: 'NunitoSemiBold'
+            font_size: sp(14.5)
+            color: root.text_color
+            halign: 'left'
+            valign: 'middle'
+            text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+        Label:
+            text: root.sub
+            font_name: 'Nunito'
+            font_size: sp(11.5)
+            color: root.muted_color
+            size_hint_y: 0.8 if root.sub else 0.0001
+            opacity: 1 if root.sub else 0
+            halign: 'left'
+            valign: 'top'
+            text_size: self.size
+            shorten: True
+            shorten_from: 'right'
+    AnchorLayout:
+        id: right
+        anchor_x: 'right'
+        anchor_y: 'center'
+        size_hint_x: None
+        width: root.right_width
+
+<SettingsValue>:
+    orientation: 'horizontal'
+    size_hint: None, None
+    height: dp(30)
+    width: self.minimum_width
+    spacing: dp(2)
     Label:
-        text: root.title.upper()
-        font_name: 'Nunito'
-        font_size: '10sp'
-        bold: True
-        color: root.line_color[0], root.line_color[1], root.line_color[2], 0.7
-        halign: 'left'
-        valign: 'bottom'
+        text: root.text
+        font_name: 'NunitoSemiBold'
+        font_size: sp(14)
+        color: root.color
+        size_hint_x: None
+        width: self.texture_size[0]
+    Label:
+        text: '\ue5cc' if root.chevron else ''
+        font_name: 'MaterialIcons'
+        font_size: sp(18)
+        color: root.chev_color
+        size_hint_x: None
+        width: dp(18) if root.chevron else 0
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Segmented control (options with a few short choices)
+# ─────────────────────────────────────────────────────────────────────────────
+<SettingsSegment>:
+    font_name: 'NunitoExtraBold'
+    font_size: sp(12.5)
+    color: root.sel_text_color if root.selected else root.off_color
+    size_hint: None, 1
+    width: self.texture_size[0] + dp(22)
+    canvas.before:
+        Color:
+            rgba: root.accent_color if root.selected else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0]
+
+<SettingsSegmented>:
+    orientation: 'horizontal'
+    size_hint: None, None
+    height: dp(34)
+    width: self.minimum_width
+    padding: [dp(3), dp(3)]
+    spacing: dp(2)
+    canvas.before:
+        Color:
+            rgba: root.track_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Round icon button (back, keypad keys share the look)
+# ─────────────────────────────────────────────────────────────────────────────
+<SettingsIconButton>:
+    size_hint: None, None
+    size: dp(40), dp(40)
+    canvas.before:
+        Color:
+            rgba: root.fill_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [root.radius if root.radius >= 0 else self.height / 2.0]
+    Label:
+        text: root.glyph
+        font_name: root.font
+        font_size: root.font_size
+        color: root.text_color
+        size: root.size
+        pos: root.pos
+        halign: 'center'
+        valign: 'middle'
         text_size: self.size
 
-
-# ─────────────────────────────────────────────────────────────────────────────
-# String input row
-# ─────────────────────────────────────────────────────────────────────────────
-<SettingsStringRow>:
-    orientation: 'horizontal'
+# A pill button with a text label (Save, Cancel)
+<SettingsButton>:
     size_hint_y: None
-    height: dp(68)
-    padding: [dp(16), dp(8), dp(16), dp(8)]
-    spacing: dp(12)
-
+    height: dp(48)
+    font_name: 'NunitoExtraBold'
+    font_size: sp(15)
+    color: root.label_color
     canvas.before:
         Color:
-            rgba: root.bg_color
+            rgba: root.fill_color
         RoundedRectangle:
-            pos:  self.pos[0] + dp(4), self.pos[1] + dp(2)
-            size: self.width - dp(8), self.height - dp(4)
-            radius: [dp(10)]
-
-    BoxLayout:
-        orientation: 'vertical'
-        size_hint_x: 1
-        spacing: dp(2)
-        Label:
-            text: root.title
-            font_name: 'Nunito'
-            font_size: '14sp'
-            bold: True
-            color: root.text_color
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-        Label:
-            text: root.desc
-            font_name: 'Nunito'
-            font_size: '11sp'
-            color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.8
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-
-    PiTextInput:
-        text: root.value
-        size_hint: None, None
-        size: dp(210), dp(38)
-        pos_hint: {'center_y': 0.5}
-        font_name: 'Nunito'
-        font_size: '13sp'
-        foreground_color: root.text_color
-        background_color: root.text_color[0], root.text_color[1], root.text_color[2], 0.10
-        cursor_color: root.accent_color
-        on_text: root.value = self.text
-
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0]
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Numeric input row
+# Edit sheet: one value, its help, Save/Cancel; a keypad for numbers/addresses
 # ─────────────────────────────────────────────────────────────────────────────
-<SettingsNumericRow>:
-    orientation: 'horizontal'
-    size_hint_y: None
-    height: dp(68)
-    padding: [dp(16), dp(8), dp(16), dp(8)]
-    spacing: dp(12)
-
+<SettingsSheet>:
     canvas.before:
         Color:
-            rgba: root.bg_color
-        RoundedRectangle:
-            pos:  self.pos[0] + dp(4), self.pos[1] + dp(2)
-            size: self.width - dp(8), self.height - dp(4)
-            radius: [dp(10)]
-
-    BoxLayout:
-        orientation: 'vertical'
-        size_hint_x: 1
-        spacing: dp(2)
-        Label:
-            text: root.title
-            font_name: 'Nunito'
-            font_size: '14sp'
-            bold: True
-            color: root.text_color
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-        Label:
-            text: root.desc
-            font_name: 'Nunito'
-            font_size: '11sp'
-            color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.8
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-
-    PiTextInput:
-        text: root.value
+            rgba: 0, 0, 0, 0.55
+        Rectangle:
+            pos: self.pos
+            size: self.size
+    FloatLayout:
+        id: card
         size_hint: None, None
-        size: dp(110), dp(38)
-        pos_hint: {'center_y': 0.5}
-        font_name: 'Nunito'
-        font_size: '13sp'
-        foreground_color: root.text_color
-        background_color: root.text_color[0], root.text_color[1], root.text_color[2], 0.10
-        cursor_color: root.accent_color
-        input_filter: 'float'
-        on_text: root.value = self.text
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Bool toggle row — tap anywhere on the row to toggle
-# ─────────────────────────────────────────────────────────────────────────────
-<SettingsBoolRow>:
-    orientation: 'horizontal'
-    size_hint_y: None
-    height: dp(68)
-    padding: [dp(16), dp(8), dp(16), dp(8)]
-    spacing: dp(12)
-
-    canvas.before:
-        Color:
-            rgba: root.bg_color
-        RoundedRectangle:
-            pos:  self.pos[0] + dp(4), self.pos[1] + dp(2)
-            size: self.width - dp(8), self.height - dp(4)
-            radius: [dp(10)]
-
-    BoxLayout:
-        orientation: 'vertical'
-        size_hint_x: 1
-        spacing: dp(2)
-        Label:
-            text: root.title
-            font_name: 'Nunito'
-            font_size: '14sp'
-            bold: True
-            color: root.text_color
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-        Label:
-            text: root.desc
-            font_name: 'Nunito'
-            font_size: '11sp'
-            color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.8
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-
-    PiHomeSwitch:
-        size_hint: None, None
-        size: dp(52), dp(30)
-        pos_hint: {'center_y': 0.5}
-        enabled: root.value
-        on_enabled: root.value = self.enabled
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Options popup row — tap the pill to open a dropdown
-# ─────────────────────────────────────────────────────────────────────────────
-<SettingsOptionsRow>:
-    orientation: 'horizontal'
-    size_hint_y: None
-    height: dp(68)
-    padding: [dp(16), dp(8), dp(16), dp(8)]
-    spacing: dp(12)
-
-    canvas.before:
-        Color:
-            rgba: root.bg_color
-        RoundedRectangle:
-            pos:  self.pos[0] + dp(4), self.pos[1] + dp(2)
-            size: self.width - dp(8), self.height - dp(4)
-            radius: [dp(10)]
-
-    BoxLayout:
-        orientation: 'vertical'
-        size_hint_x: 1
-        spacing: dp(2)
-        Label:
-            text: root.title
-            font_name: 'Nunito'
-            font_size: '14sp'
-            bold: True
-            color: root.text_color
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-        Label:
-            text: root.desc
-            font_name: 'Nunito'
-            font_size: '11sp'
-            color: root.muted_color[0], root.muted_color[1], root.muted_color[2], 0.8
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-
-    # Pill button — shows current value, opens dropdown on tap
-    BoxLayout:
-        size_hint: None, None
-        size: dp(180), dp(38)
-        pos_hint: {'center_y': 0.5}
-        padding: [dp(14), 0, dp(10), 0]
-        spacing: 0
-        on_touch_down: self.collide_point(*args[1].pos) and root.open_dropdown()
-
+        size: root.card_size
+        pos: root.card_pos
         canvas.before:
-            # Border ring
             Color:
-                rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.38
+                rgba: root.card_color
             RoundedRectangle:
-                pos:  self.pos[0] - dp(1), self.pos[1] - dp(1)
-                size: self.width + dp(2), self.height + dp(2)
-                radius: [dp(10)]
-            # Fill
-            Color:
-                rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.11
-            RoundedRectangle:
-                pos:  self.pos
+                pos: self.pos
                 size: self.size
-                radius: [dp(9)]
-
-        Label:
-            text: root.value
-            font_name: 'Nunito'
-            font_size: '13sp'
-            bold: True
-            color: root.accent_color
-            halign: 'left'
-            valign: 'middle'
-            text_size: self.size
-            size_hint_x: 1
-
-        Label:
-            text: '\u2304'
-            font_name: 'ArialUnicode'
-            font_size: '16sp'
-            color: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.65
-            size_hint: None, 1
-            width: dp(18)
-            halign: 'center'
-            valign: 'middle'
-            text_size: self.size
+                radius: [dp(22)]
+            Color:
+                rgba: 1, 1, 1, 0.08
+            Line:
+                rounded_rectangle: [self.x, self.y, self.width, self.height, dp(22)]
+                width: 1
+        BoxLayout:
+            id: left
+            orientation: 'vertical'
+            spacing: dp(10)
+            size_hint: None, None
+            pos: card.x + dp(22), card.y + dp(18)
+            size: (card.width - dp(44) - (root.pad_width + dp(24) if root.keypad else 0)), card.height - dp(36)
+            Label:
+                text: root.kicker
+                font_name: 'NunitoExtraBold'
+                font_size: sp(11)
+                color: root.accent_color
+                size_hint_y: None
+                height: dp(14)
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+            Label:
+                text: root.heading
+                font_name: 'NunitoExtraBold'
+                font_size: sp(21)
+                color: root.text_color
+                size_hint_y: None
+                height: dp(30)
+                halign: 'left'
+                valign: 'middle'
+                text_size: self.size
+                shorten: True
+                shorten_from: 'right'
+            # The field (a keypad display, a text input or a list of choices),
+            # with Save/Cancel beside it when typing on the keyboard.
+            BoxLayout:
+                id: field_row
+                size_hint_y: None
+                height: field_box.height
+                spacing: dp(10) if root.compact else 0
+                BoxLayout:
+                    id: field_box
+                    size_hint_y: None
+                    height: dp(56)
+                    canvas.before:
+                        Color:
+                            rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.07
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(14)]
+                        Color:
+                            rgba: root.accent_color
+                        Line:
+                            rounded_rectangle: [self.x, self.y, self.width, self.height, dp(14)]
+                            width: 1
+                BoxLayout:
+                    id: inline_btns
+                    size_hint: None, None
+                    size: (dp(230), dp(56)) if root.compact else (0, dp(56))
+                    spacing: dp(8)
+            Label:
+                text: root.help
+                font_name: 'Nunito'
+                font_size: sp(12.5)
+                color: root.muted_color
+                size_hint_y: None
+                height: max(dp(18), self.texture_size[1]) if root.help else 0
+                halign: 'left'
+                valign: 'top'
+                text_size: self.width, None
+                max_lines: 3
+                shorten: True
+            Widget:
+                size_hint_y: 0.0001 if root.compact else 1
+            BoxLayout:
+                id: bottom_row
+                size_hint_y: None
+                height: 0 if root.compact else dp(48)
+                opacity: 0 if root.compact else 1
+                spacing: dp(10)
+                SettingsButton:
+                    id: cancel_btn
+                    text: 'Cancel'
+                SettingsButton:
+                    id: save_btn
+                    text: 'Save'
+        GridLayout:
+            id: keypad
+            cols: 3
+            spacing: dp(8)
+            size_hint: None, None
+            size: (root.pad_width, card.height - dp(40)) if root.keypad else (0, 0)
+            pos: card.right - dp(22) - root.pad_width, card.y + dp(20)
+            opacity: 1 if root.keypad else 0
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Root screen
+# Root screen: a header, then the hub or a section page
 # ─────────────────────────────────────────────────────────────────────────────
 <SettingsScreen>:
     canvas.before:
@@ -326,106 +393,73 @@
             pos:  self.pos
             size: self.size
 
-    BoxLayout:
-        orientation: 'vertical'
-        size_hint: 1, 1
+    FloatLayout:
+        id: stage
 
-        # ── Header ────────────────────────────────────────────────────────────
         BoxLayout:
-            orientation: 'horizontal'
-            size_hint_y: None
-            height: dp(52)
-            padding: [dp(68), dp(8), dp(14), dp(8)]
-            spacing: dp(10)
-
-            canvas.before:
-                Color:
-                    rgba: root.header_color
-                Rectangle:
-                    pos:  self.pos
-                    size: self.size
-
-            # Back / done button
-            BoxLayout:
-                size_hint: None, None
-                size: dp(36), dp(36)
-                pos_hint: {'center_y': 0.5}
-                canvas.before:
-                    Color:
-                        rgba: root.text_color[0], root.text_color[1], root.text_color[2], 0.07
-                    RoundedRectangle:
-                        pos:  self.pos
-                        size: self.size
-                        radius: [dp(9)]
-                on_touch_down:
-                    if self.collide_point(*args[1].pos): root._save_and_close()
-                Label:
-                    text: '\u2039'
-                    font_name: 'ArialUnicode'
-                    font_size: '26sp'
-                    color: root.text_color
-                    halign: 'center'
-                    valign: 'middle'
-                    pos_hint: {'center_y': 0.6}
-                    text_size: self.parent.size if self.parent else self.size
-
-            Label:
-                text: 'Settings'
-                font_name: 'Nunito'
-                font_size: '18sp'
-                bold: True
-                color: root.text_color
-                halign: 'left'
-                valign: 'middle'
-                text_size: self.size
-                size_hint_x: 1
-
-        # ── Body: sidebar + content ───────────────────────────────────────────
-        BoxLayout:
-            orientation: 'horizontal'
+            orientation: 'vertical'
             size_hint: 1, 1
+            pos_hint: {'x': 0, 'y': 0}
 
-            # Left sidebar (scrollable)
+            # ── Header ───────────────────────────────────────────────────────
             BoxLayout:
-                orientation: 'vertical'
-                size_hint_x: None
-                width: dp(175)
+                id: header
+                orientation: 'horizontal'
+                size_hint_y: None
+                height: dp(60)
+                padding: [dp(54), dp(10), dp(16), dp(10)]
+                spacing: dp(12)
 
-                canvas.before:
-                    Color:
-                        rgba: root.sidebar_color
-                    Rectangle:
-                        pos:  self.pos
-                        size: self.size
+                SettingsIconButton:
+                    id: back_btn
+                    glyph: ''
+                    fill_color: root.text_color[0], root.text_color[1], root.text_color[2], 0.08
+                    text_color: root.text_color
+                    pos_hint: {'center_y': 0.5}
 
-                ScrollView:
-                    do_scroll_x: False
-                    bar_width: 0
-                    scroll_type: ['content']
+                Widget:
+                    size_hint: None, None
+                    size: (dp(32), dp(32)) if root.page_glyph else (0, dp(32))
+                    pos_hint: {'center_y': 0.5}
+                    canvas.before:
+                        Color:
+                            rgba: root.accent_color[0], root.accent_color[1], root.accent_color[2], 0.18 if root.page_glyph else 0
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(9)]
+                    Label:
+                        text: root.page_glyph
+                        font_name: 'MaterialIcons'
+                        font_size: sp(19)
+                        color: root.accent_color
+                        pos: self.parent.pos
+                        size: self.parent.size
+                        halign: 'center'
+                        valign: 'middle'
+                        text_size: self.size
 
-                    BoxLayout:
-                        id: settings_sidebar
-                        orientation: 'vertical'
-                        size_hint_y: None
-                        height: self.minimum_height
-                        padding: [dp(6), dp(10), dp(6), dp(10)]
-                        spacing: dp(2)
+                Label:
+                    text: root.page_title
+                    font_name: 'NunitoExtraBold'
+                    font_size: sp(19)
+                    color: root.text_color
+                    halign: 'left'
+                    valign: 'middle'
+                    text_size: self.size
+                    shorten: True
+                    shorten_from: 'right'
 
-            # Thin divider
-            Widget:
-                size_hint_x: None
-                width: dp(1)
-                canvas:
-                    Color:
-                        rgba: root.divider_color
-                    Rectangle:
-                        pos:  self.pos
-                        size: self.size
+                BoxLayout:
+                    id: header_right
+                    orientation: 'horizontal'
+                    size_hint_x: None
+                    width: self.minimum_width
+                    spacing: dp(10)
 
-            # Scrollable right panel
+            # ── Body ─────────────────────────────────────────────────────────
             ScrollView:
-                id: settings_scroll
-                size_hint: 1, 1
+                id: scroll
                 do_scroll_x: False
                 bar_width: dp(3)
                 bar_color: root.accent_color
@@ -433,10 +467,9 @@
                 scroll_type: ['bars', 'content']
 
                 BoxLayout:
-                    id: settings_content
+                    id: body
                     orientation: 'vertical'
                     size_hint_y: None
                     height: self.minimum_height
-                    padding: [dp(10), dp(10), dp(10), dp(10)]
-                    spacing: dp(4)
-
+                    padding: [dp(16), 0, dp(16), dp(16)]
+                    spacing: dp(8)

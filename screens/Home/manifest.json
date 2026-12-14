@@ -5,6 +5,8 @@
     "name": "HomeScreen",
     "id": "_home",
     "label": "PiHome",
+    "settingsIcon": "settings",
+    "settingsSplit": true,
     "settingsLabel": "General",
     "description": "PiHome Home Screen",
     "icon": "./screens/Home/icon.png",
@@ -13,7 +15,8 @@
     "settings": [
         {
             "type": "title",
-            "title": "General"
+            "title": "Display & lock",
+            "icon": "lock"
         },
         {
             "type": "string",
@@ -54,7 +57,8 @@
         },
         {
             "type": "title",
-            "title": "Weather"
+            "title": "Weather",
+            "icon": "cloud"
         },
         {
             "type": "bool",
@@ -75,18 +79,21 @@
             "title": "Latitude Coordinate",
             "desc": "Your current location's latitude coordinate",
             "section": "weather",
-            "key": "latitude"
+            "key": "latitude",
+            "keyboard": "number"
         },
         {
             "type": "string",
             "title": "Longitude Coordinate",
             "desc": "Your current location's Longitude coordinate",
             "section": "weather",
-            "key": "longitude"
+            "key": "longitude",
+            "keyboard": "number"
         },
         {
             "type": "title",
-            "title": "Wallpaper"
+            "title": "Wallpaper",
+            "icon": "wallpaper"
         },
         {
             "type": "options",
@@ -119,7 +126,8 @@
         },
         {
             "type": "title",
-            "title": "MQTT"
+            "title": "MQTT",
+            "icon": "hub"
         },
         {
             "type": "string",

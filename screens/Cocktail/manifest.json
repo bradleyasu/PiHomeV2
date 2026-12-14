@@ -3,6 +3,7 @@
     "name": "CocktailScreen",
     "id": "_cocktail",
     "label": "Cocktails",
+    "settingsIcon": "local_bar",
     "settingsLabel": "Cocktails",
     "settingsIndex": 10,
     "description": "Browse and search cocktail recipes via TheCocktailDB",

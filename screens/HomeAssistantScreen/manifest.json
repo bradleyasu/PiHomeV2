@@ -3,6 +3,7 @@
     "name": "HomeAssistantScreen",
     "id": "_home_assistant_screen",
     "label": "Home Assistant",
+    "settingsIcon": "home",
     "settingsLabel": "Home Assistant",
     "description": "Home Assistant Interface",
     "hidden": false,

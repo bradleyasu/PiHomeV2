@@ -3,6 +3,7 @@
     "name": "EmporiumPowerScreen",
     "id": "_emporiumpower",
     "label": "Power",
+    "settingsIcon": "bolt",
     "settingsLabel": "Emporia Power",
     "settingsIndex": 35,
     "description": "Live home power usage from an Emporia Vue monitor, with per-circuit ranking and a daily usage trend chart",

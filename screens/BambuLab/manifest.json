@@ -3,6 +3,7 @@
     "name": "BambuLabScreen",
     "id": "_bambulab",
     "label": "BambuLab",
+    "settingsIcon": "print",
     "settingsLabel": "BambuLab",
     "settingsIndex": 10,
     "description": "BambuLab 3D Printer Monitor",
@@ -47,7 +48,8 @@
             "title": "Printer IP Address",
             "desc": "Local IP address of the BambuLab printer (e.g. 192.168.1.100)",
             "section": "bambulab",
-            "key": "ip"
+            "key": "ip",
+            "keyboard": "ip"
         },
         {
             "type": "string",
@@ -79,7 +81,8 @@
             "title": "Camera FPS",
             "desc": "Frames per second for the camera feed (1-30). Lower values reduce CPU load. Recommended: 5 for Pi 3, 15 for Pi 4+",
             "section": "bambulab",
-            "key": "camera_fps"
+            "key": "camera_fps",
+            "keyboard": "number"
         }
     ]
 }

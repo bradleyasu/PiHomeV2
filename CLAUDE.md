@@ -103,6 +103,8 @@ screens/
 | `settingsIndex` | int | Settings panel sort order (default 9999) |
 | `disabled` | bool | If `true`, screen is not loaded at all |
 | `dependencies` | array | pip requirement strings for this screen's extra Python packages (see below) |
+| `settingsIcon` | string | MaterialIcons name for this screen's tile in Settings (e.g. `"print"`, `"bolt"`) |
+| `settingsSplit` | bool | Split the settings into one Settings section per `title` entry (Home uses it) |
 
 ### Screen Dependencies (`dependencies`)
 
@@ -189,6 +191,24 @@ Settings defined here are automatically rendered in the PiHome Settings screen. 
 ```
 
 The `section` and `key` fields map to the INI config file (`base.ini`). Use a consistent section name for your screen (e.g., `"myscreen"`).
+
+**How Settings shows them** (`screens/Settings/`; rules in the Kivy-free `settingsmodel.py`,
+tests in `screens/Settings/tests/`). Settings opens on a hub of tiles, one per screen, under
+*This PiHome* and *Screens*. Each tile shows a status: **Off** when the screen's `enabled` bool
+is off, the Home widget's status if the screen has one, **Not set up** when two or more text
+settings are all empty, else **On** or a count. A tile opens a section page: `title` entries
+become card headings, and a bool with key `enabled` becomes the switch in the page header.
+Text and numbers open an edit sheet; values save to `base.ini` straight away and are applied
+when the user leaves Settings. Optional hints on a setting:
+
+| Field | On | Effect |
+|-------|----|--------|
+| `"keyboard": "number"` / `"ip"` | string, numeric | Edit with a keypad instead of the keyboard (numeric settings get `number` already) |
+| `"secret": true` | string | Show as asterisks. Keys like `token`, `password`, `api_key`, `access_code`, `pin` are secret without it |
+| `"icon": "<name>"` | title | Icon for that section when the manifest uses `settingsSplit` |
+
+Options with up to 4 short choices show as a segmented control; longer lists open a picker.
+A Home chip that needs setup opens its screen's section directly (`request_section()`).
 
 ---
 

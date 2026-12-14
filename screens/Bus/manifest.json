@@ -4,6 +4,7 @@
     "name": "BusScreen",
     "id": "bus",
     "label": "PRT",
+    "settingsIcon": "directions_bus",
     "settingsLabel": "PRT/Bus",
     "description": "When to leave for your Pittsburgh Regional Transit buses, with live buses on the route map and PRT's service notices",
     "hidden": false,
@@ -41,14 +42,16 @@
             "title": "Home Latitude",
             "desc": "Used to count the walk to each stop. Leave blank to use the Weather location",
             "section": "prt",
-            "key": "home_lat"
+            "key": "home_lat",
+            "keyboard": "number"
         },
         {
             "type": "string",
             "title": "Home Longitude",
             "desc": "Leave blank to use the Weather location",
             "section": "prt",
-            "key": "home_lon"
+            "key": "home_lon",
+            "keyboard": "number"
         }
     ],
     "widgets": [

@@ -1,464 +1,679 @@
-import json
+"""Settings: a hub of sections, a page per section, and a sheet to edit a value.
+
+Every screen's manifest ``settings`` array still drives its section (see
+``settingsmodel.py`` for the optional manifest hints). Values are written to
+``base.ini`` as soon as they change; leaving the screen applies them app-wide
+with ``reload_configuration()``.
+"""
+
 import glob
+import json
 import os
 
 from kivy.clock import Clock
-from kivy.lang import Builder
-from kivy.metrics import dp
 from kivy.config import ConfigParser
+from kivy.lang import Builder
+from kivy.metrics import dp, sp
 from kivy.properties import (
-    BooleanProperty, ColorProperty, ListProperty,
+    BooleanProperty, ColorProperty, ListProperty, NumericProperty,
     ObjectProperty, StringProperty,
 )
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.modalview import ModalView
 from kivy.uix.widget import Widget
 
-from components.Switch.switch import PiHomeSwitch  # noqa — registers kv rules
-from components.Keyboard.keyboard import PiTextInput  # noqa — registers kv class
+from components.Keyboard.keyboard import PiTextInput
+from components.Switch.switch import PiHomeSwitch
+from components.Toast.toastmodel import ascii_text, icon_glyph
 from interface.pihomescreen import PiHomeScreen
-from theme import theme as t
+from screens.Settings import settingsmodel as sm
+from theme.theme import Theme
+from util.configuration import CONFIG
 from util.const import CONF_FILE
+from util.phlog import PIHOME_LOGGER
 
 Builder.load_file("./screens/Settings/settings.kv")
 
+_TILE_COLS = 4
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Sidebar category pill
-# ─────────────────────────────────────────────────────────────────────────────
-class SettingsSidebarItem(BoxLayout):
-    label        = StringProperty('')
-    is_selected  = BooleanProperty(False)
-    tap_callback = ObjectProperty(lambda: None)
-    text_color   = ColorProperty([1, 1, 1, 1])
-    accent_color = ColorProperty([0.737, 0.384, 0.251, 1.0])
+
+class _Tappable:
+    """Mixin: calls ``tap_callback`` on a tap. Children (a switch, a segment)
+    get the touch first. Grabs the touch, because a ScrollView replays a short
+    tap to its children and sends the touch-up only to widgets that grabbed it;
+    a drag is taken by the ScrollView and never reaches here."""
+
+    pressed = BooleanProperty(False)
+    tap_callback = ObjectProperty(None, allownone=True)
 
     def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self.tap_callback()
+        if self.disabled or not self.collide_point(*touch.pos):
+            return super().on_touch_down(touch)
+        # A switch toggles itself but doesn't consume the touch; it marks it.
+        if super().on_touch_down(touch) or touch.ud.get("ph_control_touch"):
             return True
-        return super().on_touch_down(touch)
+        if self.tap_callback is None:
+            return False
+        self.pressed = True
+        touch.grab(self)
+        return True
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self:
+            return True
+        return super().on_touch_move(touch)
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            was = self.pressed
+            self.pressed = False
+            if was and self.collide_point(*touch.pos) and self.tap_callback is not None:
+                cb = self.tap_callback
+                Clock.schedule_once(lambda dt: cb(), 0)
+            return True
+        return super().on_touch_up(touch)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Section title separator
-# ─────────────────────────────────────────────────────────────────────────────
-class SettingsTitleRow(BoxLayout):
-    title      = StringProperty('')
+class SettingsTile(_Tappable, Widget):
+    label = StringProperty("")
+    glyph = StringProperty("")
+    status = StringProperty("")
+    status_color = ColorProperty([0.6, 0.6, 0.6, 1])
     text_color = ColorProperty([1, 1, 1, 1])
-    line_color = ColorProperty([0.737, 0.384, 0.251, 1.0])
+    tile_color = ColorProperty([1, 1, 1, 0.05])
+    accent_color = ColorProperty([1, 0.6, 0.4, 1])
+    focused = BooleanProperty(False)
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Base row — shared properties for all key/value rows
-# ─────────────────────────────────────────────────────────────────────────────
-class SettingsRowBase(BoxLayout):
-    title        = StringProperty('')
-    desc         = StringProperty('')
-    section      = StringProperty('')
-    key          = StringProperty('')
-    text_color   = ColorProperty([1, 1, 1, 1])
-    muted_color  = ColorProperty([0.5, 0.5, 0.5, 1])
-    accent_color = ColorProperty([0.737, 0.384, 0.251, 1.0])
-    bg_color     = ColorProperty([0, 0, 0, 0])
-
-
-# ─────────────────────────────────────────────────────────────────────────────
-# String / Numeric rows
-# ─────────────────────────────────────────────────────────────────────────────
-class SettingsStringRow(SettingsRowBase):
-    value = StringProperty('')
-
-    def __init__(self, config, **kwargs):
-        super().__init__(**kwargs)
-        self.config = config
-
-    def on_value(self, instance, val):
-        if self.section and self.key:
-            self.config.adddefaultsection(self.section)
-            self.config.set(self.section, self.key, val)
-            self.config.write()
-
-
-class SettingsNumericRow(SettingsStringRow):
+class SettingsHeading(Label):
     pass
 
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Bool toggle row
-# ─────────────────────────────────────────────────────────────────────────────
-class SettingsBoolRow(SettingsRowBase):
-    value = BooleanProperty(False)
+class SettingsCard(BoxLayout):
+    card_color = ColorProperty([1, 1, 1, 0.05])
 
-    def __init__(self, config, **kwargs):
+
+class SettingsRow(_Tappable, BoxLayout):
+    title = StringProperty("")
+    sub = StringProperty("")
+    divider = BooleanProperty(False)
+    right_width = NumericProperty(dp(120))
+    text_color = ColorProperty([1, 1, 1, 1])
+    muted_color = ColorProperty([0.6, 0.6, 0.6, 1])
+    line_color = ColorProperty([1, 1, 1, 0.07])
+    accent_color = ColorProperty([1, 0.6, 0.4, 1])
+
+
+class SettingsValue(BoxLayout):
+    text = StringProperty("")
+    color = ColorProperty([0.6, 0.6, 0.6, 1])
+    chev_color = ColorProperty([0.5, 0.5, 0.5, 1])
+    chevron = BooleanProperty(True)
+
+
+class SettingsSegment(_Tappable, Label):
+    selected = BooleanProperty(False)
+    accent_color = ColorProperty([1, 0.6, 0.4, 1])
+    sel_text_color = ColorProperty([0.12, 0.1, 0.09, 1])
+    off_color = ColorProperty([0.6, 0.6, 0.6, 1])
+
+
+class SettingsSegmented(BoxLayout):
+    track_color = ColorProperty([1, 1, 1, 0.07])
+
+    def __init__(self, options, value, colors, on_pick, **kwargs):
         super().__init__(**kwargs)
-        self.config = config
+        self._on_pick = on_pick
+        self._cells = []
+        for opt in options:
+            cell = SettingsSegment(text=ascii_text(opt), selected=(opt == value),
+                                   accent_color=colors["accent"], off_color=colors["muted"],
+                                   sel_text_color=colors["on_accent"])
+            cell.tap_callback = lambda o=opt: self.pick(o)
+            self._cells.append((opt, cell))
+            self.add_widget(cell)
+        self.track_color = list(colors["text"][:3]) + [0.07]
 
-    def toggle(self):
-        self.value = not self.value
+    def pick(self, opt):
+        for o, cell in self._cells:
+            cell.selected = (o == opt)
+        self._on_pick(opt)
 
-    def on_value(self, instance, val):
-        if self.section and self.key:
-            self.config.adddefaultsection(self.section)
-            self.config.set(self.section, self.key, '1' if val else '0')
-            self.config.write()
+
+class SettingsIconButton(_Tappable, Widget):
+    glyph = StringProperty("")
+    font = StringProperty("MaterialIcons")
+    font_size = NumericProperty(sp(22))
+    radius = NumericProperty(-1)            # -1: fully round
+    fill_color = ColorProperty([1, 1, 1, 0.08])
+    text_color = ColorProperty([1, 1, 1, 1])
+
+
+class SettingsButton(_Tappable, Label):
+    fill_color = ColorProperty([1, 1, 1, 0.08])
+    label_color = ColorProperty([1, 1, 1, 1])
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Options dropdown popup
+# Edit sheet
 # ─────────────────────────────────────────────────────────────────────────────
-class OptionsDropdown(ModalView):
-    """Full-screen scrim with a centred card listing all choices."""
-    title        = StringProperty('')
-    options      = ListProperty([])
-    text_color   = ColorProperty([1, 1, 1, 1])
-    muted_color  = ColorProperty([0.5, 0.5, 0.5, 1])
-    accent_color = ColorProperty([0.737, 0.384, 0.251, 1.0])
-    card_color   = ColorProperty([0.12, 0.12, 0.14, 1])
-    on_pick      = ObjectProperty(lambda val: None)
 
-    def __init__(self, **kwargs):
+class SettingsSheet(FloatLayout):
+    """Edits one value. Mounted inside the Settings screen (never the app root)."""
+
+    kicker = StringProperty("")
+    heading = StringProperty("")
+    help = StringProperty("")
+    keypad = StringProperty("")             # "", "number", "ip"
+    compact = BooleanProperty(False)        # typing: Save/Cancel sit beside the field
+    pad_width = NumericProperty(dp(290))
+    card_size = ListProperty([dp(768), dp(200)])
+    card_pos = ListProperty([dp(16), dp(264)])
+    card_color = ColorProperty([0.16, 0.15, 0.14, 1])
+    text_color = ColorProperty([1, 1, 1, 1])
+    muted_color = ColorProperty([0.6, 0.6, 0.6, 1])
+    accent_color = ColorProperty([1, 0.6, 0.4, 1])
+    value = StringProperty("")
+
+    def __init__(self, section, setting, raw, colors, on_save, on_close, **kwargs):
         super().__init__(**kwargs)
-        self.background_color = [0, 0, 0, 0.55]
-        self.background       = ''
-        self.auto_dismiss     = True
-        Clock.schedule_once(self._build, 0)
+        self.setting = setting
+        self._on_save = on_save
+        self._on_close = on_close
+        self.kicker = ascii_text(section.label).upper()
+        self.heading = ascii_text(setting.title)
+        self.help = ascii_text(setting.desc)
+        self.keypad = setting.keypad
+        self.card_color = colors["sheet"]
+        self.text_color = colors["text"]
+        self.muted_color = colors["muted"]
+        self.accent_color = colors["accent"]
+        self.value = raw or ""
+        self._input = None
+        self._display = None
+        self.bind(size=self._place)
+        self._place()
 
-    def _build(self, dt):
-        self.clear_widgets()
+        btn_fill = list(colors["text"][:3]) + [0.08]
+        self.ids.cancel_btn.fill_color = btn_fill
+        self.ids.cancel_btn.label_color = colors["text"]
+        self.ids.cancel_btn.tap_callback = self.cancel
+        self.ids.save_btn.fill_color = colors["accent"]
+        self.ids.save_btn.label_color = colors["on_accent"]
+        self.ids.save_btn.tap_callback = self.save
 
-        row_h  = dp(48)
-        hdr_h  = dp(52)
-        pad    = dp(16)
-        card_w = dp(340)
-        card_h = hdr_h + len(self.options) * row_h + pad
+        self._build_field(colors)
 
-        from kivy.graphics import Color as KColor, RoundedRectangle as RR
+    def _build_field(self, colors):
+        box = self.ids.field_box
+        if self.keypad:
+            self._display = Label(text=self.value, font_name="NunitoExtraBold", font_size=sp(24),
+                                  color=colors["text"], halign="left", valign="middle",
+                                  padding=[dp(16), 0])
+            self._display.bind(size=lambda w, s: setattr(w, "text_size", s))
+            box.add_widget(self._display)
+            self.bind(value=lambda *_: setattr(self._display, "text", self.value + "|"))
+            self._display.text = self.value + "|"
+            self._build_keypad(colors)
+        else:
+            ti = PiTextInput(text=self.value, multiline=False, font_size=sp(17),
+                             padding=[dp(14), dp(16)], write_tab=False)
+            ti.background_normal = ""
+            ti.background_active = ""
+            ti.background_color = [0, 0, 0, 0]
+            ti.foreground_color = colors["text"]
+            ti.cursor_color = colors["accent"]
+            ti.bind(on_text_validate=lambda *_: self.save())
+            box.add_widget(ti)
+            self._input = ti
+            self._inline_buttons()
+            Clock.schedule_once(lambda dt: setattr(ti, "focus", True), 0.15)
 
-        card = BoxLayout(
-            orientation='vertical',
-            size_hint=(None, None),
-            size=(card_w, card_h),
-            pos_hint={'center_x': 0.5, 'center_y': 0.5},
-        )
+    def _inline_buttons(self):
+        """Typing: Save/Cancel move beside the field so the card stays short."""
+        self.compact = True
+        for btn in (self.ids.cancel_btn, self.ids.save_btn):
+            btn.parent.remove_widget(btn)
+            btn.size_hint = (1, 1)
+            self.ids.inline_btns.add_widget(btn)
+        self._place()
 
-        with card.canvas.before:
-            KColor(rgba=self.card_color)
-            self._card_bg = RR(pos=card.pos, size=card.size, radius=[dp(18)])
-        card.bind(pos=lambda *_: setattr(self._card_bg, 'pos', card.pos),
-                  size=lambda *_: setattr(self._card_bg, 'size', card.size))
+    def _place(self, *_):
+        w, h = self.size
+        if self.keypad:
+            self.card_size = [w - dp(32), h - dp(56)]
+            self.card_pos = [dp(16), dp(16)]
+        else:
+            # Short, at the top: the on-screen keyboard takes the bottom ~270dp.
+            lines = max(1, min(3, len(self.help) // 95 + 1)) if self.help else 0
+            ch = dp(36) + dp(14) + dp(30) + dp(56) + dp(10) * 3 + dp(17) * lines
+            self.card_size = [w - dp(32), ch]
+            self.card_pos = [dp(16), h - dp(12) - ch]
 
-        # Header
-        hdr = BoxLayout(
-            orientation='horizontal',
-            size_hint_y=None, height=hdr_h,
-            padding=[dp(20), 0, dp(14), 0],
-        )
-        hdr_lbl = Label(
-            text=self.title,
-            font_name='Nunito', font_size='14sp', bold=True,
-            color=(self.text_color[0], self.text_color[1], self.text_color[2], 0.6),
-            halign='left', valign='middle',
-            size_hint_x=1,
-        )
-        hdr_lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', val))
-        hdr.add_widget(hdr_lbl)
+    def _build_keypad(self, colors):
+        grid = self.ids.keypad
+        # On the number pad "." types a minus sign into an empty field (for
+        # latitude and longitude); see press().
+        keys = list("123456789") + [".", "0", "back"]
+        for k in keys:
+            btn = SettingsIconButton(size_hint=(1, 1), radius=dp(14))
+            btn.fill_color = list(colors["text"][:3]) + [0.08]
+            btn.text_color = colors["text"]
+            if k == "back":
+                btn.glyph = ""
+            else:
+                btn.glyph = k
+                btn.font = "NunitoExtraBold"
+                btn.font_size = sp(21)
+            btn.tap_callback = lambda k=k: self.press(k)
+            grid.add_widget(btn)
 
-        # Close X
-        close_box = BoxLayout(size_hint=(None, None), size=(dp(32), dp(32)),
-                              pos_hint={'center_y': 0.5})
-        close_lbl = Label(text='✕', font_name='ArialUnicode', font_size='14sp',
-                          color=(self.text_color[0], self.text_color[1], self.text_color[2], 0.45))
-        close_box.add_widget(close_lbl)
-        close_box.bind(on_touch_down=lambda inst, touch:
-                       inst.collide_point(*touch.pos) and self.dismiss())
-        hdr.add_widget(close_box)
-        card.add_widget(hdr)
-
-        # Option rows
-        for opt in self.options:
-            row = self._make_option_row(opt, row_h, card_w)
-            card.add_widget(row)
-
-        # Bottom padding spacer
-        card.add_widget(Widget(size_hint_y=None, height=pad))
-
-        self.add_widget(card)
-
-    def _make_option_row(self, opt, row_h, card_w):
-        from kivy.graphics import (
-            Color as KColor, RoundedRectangle as RR, Rectangle as Rect
-        )
-
-        row = BoxLayout(
-            orientation='horizontal',
-            size_hint_y=None, height=row_h,
-            padding=[dp(20), dp(4), dp(16), dp(4)],
-            spacing=dp(10),
-        )
-
-        # Subtle divider at top
-        with row.canvas.before:
-            KColor(rgba=(1, 1, 1, 0.05))
-            Rect(pos=row.pos, size=(card_w, dp(1)))
-
-        lbl = Label(
-            text=opt,
-            font_name='Nunito', font_size='15sp',
-            color=self.text_color,
-            halign='left', valign='middle',
-            size_hint_x=1,
-        )
-        lbl.bind(size=lambda inst, val: setattr(inst, 'text_size', val))
-        row.add_widget(lbl)
-
-        check = Label(
-            text='✓',
-            font_name='ArialUnicode', font_size='16sp',
-            color=(self.accent_color[0], self.accent_color[1], self.accent_color[2], 0),
-            size_hint=(None, 1), width=dp(24),
-        )
-        row.add_widget(check)
-
-        # Highlight the row on touch
-        def _on_touch(inst, touch):
-            if inst.collide_point(*touch.pos):
-                self.on_pick(opt)
-                self.dismiss()
-                return True
-        row.bind(on_touch_down=_on_touch)
-        row._check = check
-        return row
-
-    def set_current(self, current_value):
-        """Highlight the currently-selected option after build."""
-        if not self.children:
+    def press(self, key):
+        if key == "back":
+            self.value = self.value[:-1]
             return
-        card = self.children[0]   # BoxLayout card added directly
-        for child in card.children:
-            check = getattr(child, '_check', None)
-            if check is None:
-                continue
-            lbl = child.children[-1]           # first Label in row
-            is_sel = (lbl.text == current_value)
-            check.color = (
-                self.accent_color[0], self.accent_color[1],
-                self.accent_color[2], 1.0 if is_sel else 0
-            )
-            lbl.bold = is_sel
+        if key == "." and self.keypad == "number" and self.value == "":
+            self.value = "-"
+            return
+        if sm.keypad_accepts(self.keypad, self.value, key):
+            self.value += key
+
+    def current(self):
+        return self._input.text if self._input is not None else self.value
+
+    def save(self):
+        if self._input is not None:
+            self._input.focus = False
+        self._on_save(self.current().strip())
+
+    def cancel(self):
+        if self._input is not None:
+            self._input.focus = False
+        self._on_close()
+
+    def on_touch_down(self, touch):
+        # Modal: swallow touches outside the card; a tap on the scrim cancels.
+        if not self.ids.card.collide_point(*touch.pos):
+            touch.ud["settings_scrim"] = True
+            return True
+        super().on_touch_down(touch)
+        return True
+
+    def on_touch_up(self, touch):
+        if touch.ud.get("settings_scrim") and not self.ids.card.collide_point(*touch.pos):
+            self.cancel()
+            return True
+        super().on_touch_up(touch)
+        return True
+
+    def on_touch_move(self, touch):
+        super().on_touch_move(touch)
+        return True
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Options row
+# Options picker for lists too long for a segmented control
 # ─────────────────────────────────────────────────────────────────────────────
-class SettingsOptionsRow(SettingsRowBase):
-    options = ListProperty([])
-    value   = StringProperty('')
 
-    def __init__(self, config, **kwargs):
-        super().__init__(**kwargs)
-        self.config = config
+class OptionsPicker(SettingsSheet):
+    """A sheet listing every choice; tapping one saves it."""
 
-    def open_dropdown(self):
-        # Derive an opaque card colour from the row's background
-        c = self.bg_color
-        card_c = (c[0] * 0.80, c[1] * 0.80, c[2] * 0.80, 1.0)
-        dropdown = OptionsDropdown(
-            title=self.title,
-            options=self.options,
-            text_color=self.text_color,
-            muted_color=self.muted_color,
-            accent_color=self.accent_color,
-            card_color=card_c,
-        )
-        def _pick(val):
-            self.value = val
-        dropdown.on_pick = _pick
-        dropdown.open()
-        Clock.schedule_once(lambda dt: dropdown.set_current(self.value), 0.05)
+    def __init__(self, section, setting, raw, colors, on_save, on_close, **kwargs):
+        self._options = list(setting.options)
+        self._picked = sm.option_value(setting, raw)
+        super().__init__(section, setting, raw, colors, on_save, on_close, **kwargs)
+        self.ids.save_btn.opacity = 0
+        self.ids.save_btn.tap_callback = None
 
-    def on_value(self, instance, val):
-        if self.section and self.key:
-            self.config.adddefaultsection(self.section)
-            self.config.set(self.section, self.key, val)
-            self.config.write()
+    def _build_field(self, colors):
+        box = self.ids.field_box
+        box.canvas.before.clear()
+        box.orientation = "vertical"
+        box.height = dp(46) * len(self._options)
+        for opt in self._options:
+            row = SettingsRow(title=ascii_text(opt), right_width=dp(30),
+                              text_color=colors["text"], muted_color=colors["muted"],
+                              accent_color=colors["accent"], line_color=colors["line"])
+            row.height = dp(46)
+            if opt == self._picked:
+                row.ids.right.add_widget(Label(text="\ue5ca", font_name="MaterialIcons", font_size=sp(20),
+                                               color=colors["accent"], size_hint=(None, None), size=(dp(24), dp(24))))
+            row.tap_callback = lambda o=opt: self._on_save(o)
+            box.add_widget(row)
+
+    def _place(self, *_):
+        w, h = self.size
+        ch = min(h - dp(32), dp(210) + dp(46) * len(getattr(self, "_options", [])))
+        self.card_size = [min(dp(460), w - dp(32)), ch]
+        self.card_pos = [(w - self.card_size[0]) / 2.0, (h - ch) / 2.0]
+
+    def _build_keypad(self, colors):
+        pass
 
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Main Settings Screen
 # ─────────────────────────────────────────────────────────────────────────────
+
 class SettingsScreen(PiHomeScreen):
 
-    bg_color      = ColorProperty([0, 0, 0, 1])
-    header_color  = ColorProperty([0, 0, 0, 1])
-    sidebar_color = ColorProperty([0, 0, 0, 0.5])
-    divider_color = ColorProperty([0.2, 0.2, 0.2, 1])
-    text_color    = ColorProperty([1, 1, 1, 1])
-    muted_color   = ColorProperty([0.5, 0.5, 0.5, 1])
-    accent_color  = ColorProperty([0.737, 0.384, 0.251, 1.0])
-    row_bg_color  = ColorProperty([0, 0, 0, 0.35])
+    _th = Theme()
+    bg_color = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
+    header_color = ColorProperty(_th.get_color(_th.BACKGROUND_SECONDARY))
+    surface_color = ColorProperty(_th.get_color(_th.BACKGROUND_SURFACE))
+    border_color = ColorProperty(_th.get_color(_th.BACKGROUND_BORDER))
+    text_color = ColorProperty(_th.get_color(_th.TEXT_PRIMARY))
+    muted_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    accent_color = ColorProperty(_th.get_color(_th.ACCENT_PRIMARY))
+
+    page_title = StringProperty("Settings")
+    page_glyph = StringProperty("")
 
     def __init__(self, callback=None, **kwargs):
         super().__init__(**kwargs)
         self.callback = callback
+        self.config = ConfigParser()
+        self.config.read(CONF_FILE)
+        self.sections = sm.sections_from_manifests(self._manifests())
+        for sec in self.sections:
+            for s in sec.settings:
+                self.config.adddefaultsection(s.section)
+                self.config.setdefault(s.section, s.key, "")
+        self._current = None          # the open Section, or None on the hub
+        self._tiles = []
+        self._focus = 0
+        self._sheet = None
+        self._dirty = False
+        self._pending = None          # screen dir to open on the next entry
+        Clock.schedule_once(lambda dt: self._wire(), 0)
 
-        theme = t.Theme()
-        self.bg_color     = theme.get_color(t.Theme.BACKGROUND_PRIMARY)
-        self.header_color = theme.get_color(t.Theme.BACKGROUND_SECONDARY)
-        self.text_color   = theme.get_color(t.Theme.TEXT_PRIMARY)
-        self.muted_color  = theme.get_color(t.Theme.TEXT_SECONDARY)
-        self.accent_color = theme.get_color(t.Theme.ACCENT_PRIMARY)
-        # Mode-correct elevation from explicit surface/border tokens (matches
-        # the base PiHomeScreen.on_config_update so reloads stay consistent).
-        surface = theme.get_color(t.Theme.BACKGROUND_SURFACE)
-        self.sidebar_color = theme.get_color(t.Theme.BACKGROUND_SECONDARY)
-        self.divider_color = theme.get_color(t.Theme.BACKGROUND_BORDER)
-        self.row_bg_color  = (surface[0], surface[1], surface[2], 0.7)
+    @staticmethod
+    def _manifests():
+        out = []
+        for path in sorted(glob.glob("./screens/*/manifest.json")):
+            try:
+                with open(path) as f:
+                    out.append((os.path.basename(os.path.dirname(path)), json.load(f)))
+            except Exception as e:
+                PIHOME_LOGGER.error("Settings: bad manifest {}: {}".format(path, e))
+        return out
 
-        config = ConfigParser()
-        config.read(CONF_FILE)
-        self.config = config
+    def _wire(self):
+        self.ids.back_btn.tap_callback = self._back
+        self.show_hub()
 
-        if hasattr(self, '_panels'):
-            self._panels.clear()
+    # ── colours ───────────────────────────────────────────────────────────────
+
+    def _colors(self):
+        th = Theme()
+        text = list(self.text_color)
+        surface = th.get_color(th.BACKGROUND_SURFACE)
+        border = th.get_color(th.BACKGROUND_BORDER)
+        accent = list(self.accent_color)
+        lum = 0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]
+        sheet = th.get_color(th.BACKGROUND_SECONDARY)
+        return {
+            "text": text,
+            "muted": list(self.muted_color),
+            "accent": accent,
+            "on_accent": [0.12, 0.1, 0.09, 1] if lum > 0.5 else [1, 1, 1, 1],
+            "card": [surface[0], surface[1], surface[2], 1.0],
+            "line": [border[0], border[1], border[2], 1.0],
+            "sheet": [sheet[0], sheet[1], sheet[2], 1.0],
+            "good": th.get_color(th.ALERT_SUCCESS),
+            "warn": th.get_color(th.ALERT_WARNING),
+        }
+
+    # ── config ────────────────────────────────────────────────────────────────
+
+    def _get(self, section, key):
+        try:
+            return self.config.get(section, key) if self.config.has_option(section, key) else ""
+        except Exception:
+            return ""
+
+    def _set(self, setting, value):
+        """Write one value now; re-read first so values written at runtime survive."""
+        try:
+            self.config.read(CONF_FILE)
+            self.config.adddefaultsection(setting.section)
+            self.config.set(setting.section, setting.key, value)
+            self.config.write()
+            self._dirty = True
+        except Exception as e:
+            PIHOME_LOGGER.error("Settings: could not save {}.{}: {}".format(setting.section, setting.key, e))
+
+    # ── hub ───────────────────────────────────────────────────────────────────
+
+    def show_hub(self):
+        self.close_sheet()
+        self._current = None
+        self.page_title = "Settings"
+        self.page_glyph = ""
+        self.ids.header_right.clear_widgets()
+        body = self.ids.body
+        body.clear_widgets()
+        colors = self._colors()
+        statuses = self._widget_status()
+        self._tiles = []
+        groups = []
+        for sec in self.sections:
+            if not groups or groups[-1][0] != sec.group:
+                groups.append((sec.group, []))
+            groups[-1][1].append(sec)
+        for name, secs in groups:
+            body.add_widget(SettingsHeading(text=name.upper(), color=colors["accent"]))
+            grid = GridLayout(cols=_TILE_COLS, spacing=dp(10), size_hint_y=None)
+            grid.bind(minimum_height=grid.setter("height"))
+            for sec in secs:
+                text, tone = sm.section_status(sec, self._get, statuses)
+                tile = SettingsTile(
+                    label=ascii_text(sec.label), glyph=icon_glyph(sec.icon) or icon_glyph("settings"),
+                    status=text, status_color=colors.get(tone, colors["muted"]) if tone != "muted" else colors["muted"],
+                    text_color=colors["text"], tile_color=colors["card"], accent_color=colors["accent"])
+                tile.tap_callback = lambda s=sec: self.open_section(s)
+                grid.add_widget(tile)
+                self._tiles.append(tile)
+            body.add_widget(grid)
+        self._focus = min(self._focus, max(0, len(self._tiles) - 1))
+        self.ids.scroll.scroll_y = 1
+
+    def _widget_status(self):
+        try:
+            from util.homewidgets import HOME_WIDGETS
+            return HOME_WIDGETS.status_of
+        except Exception:
+            return None
+
+    def _set_focus(self, index):
+        if not self._tiles:
+            return
+        self._focus = index % len(self._tiles)
+        for i, tile in enumerate(self._tiles):
+            tile.focused = (i == self._focus)
+        self.ids.scroll.scroll_to(self._tiles[self._focus], padding=dp(30), animate=True)
+
+    # ── a section ─────────────────────────────────────────────────────────────
+
+    def open_section(self, section):
+        self.close_sheet()
+        self._current = section
+        self.page_title = ascii_text(section.label)
+        self.page_glyph = icon_glyph(section.icon) or icon_glyph("settings")
+        colors = self._colors()
+
+        # The section's own Enabled switch lives in the header
+        right = self.ids.header_right
+        right.clear_widgets()
+        enable = section.enable_switch
+        if enable is not None:
+            right.add_widget(Label(text="Enabled", font_name="NunitoExtraBold", font_size=sp(13.5),
+                                   color=colors["muted"], size_hint_x=None, width=dp(64)))
+            sw = PiHomeSwitch(size=(dp(46), dp(26)), size_hint=(None, None), pos_hint={"center_y": 0.5})
+            sw.set_state(sm.is_true(self._get(enable.section, enable.key)), animate=False)
+            sw.on_change = lambda v, s=enable: self._set(s, "1" if v else "0")
+            right.add_widget(sw)
+
+        body = self.ids.body
+        body.clear_widgets()
+        for group in section.groups:
+            settings = [s for s in group.settings if s is not enable]
+            if not settings:
+                continue
+            if group.title:
+                body.add_widget(SettingsHeading(text=ascii_text(group.title).upper(), color=colors["accent"]))
+            card = SettingsCard(card_color=colors["card"])
+            for i, s in enumerate(settings):
+                card.add_widget(self._row(section, s, colors, divider=i > 0))
+            body.add_widget(card)
+        self.ids.scroll.scroll_y = 1
+
+    def _row(self, section, setting, colors, divider):
+        raw = self._get(setting.section, setting.key)
+        row = SettingsRow(title=ascii_text(setting.title), divider=divider,
+                          text_color=colors["text"], muted_color=colors["muted"],
+                          line_color=colors["line"], accent_color=colors["accent"])
+        right = row.ids.right
+        if setting.type == "bool":
+            row.sub = ascii_text(setting.desc)
+            sw = PiHomeSwitch(size=(dp(46), dp(26)), size_hint=(None, None))
+            sw.set_state(sm.is_true(raw), animate=False)
+            sw.on_change = lambda v, s=setting: self._set(s, "1" if v else "0")
+            row.right_width = dp(50)
+            right.add_widget(sw)
+            row.tap_callback = lambda: sw.set_state(not sw.enabled, notify=True)
+        elif setting.segmented:
+            row.sub = ascii_text(setting.desc)
+            seg = SettingsSegmented(setting.options, sm.option_value(setting, raw), colors,
+                                    lambda v, s=setting: self._set(s, v))
+            row.right_width = seg.width or dp(200)
+            seg.bind(width=lambda w, v: setattr(row, "right_width", v))
+            right.add_widget(seg)
         else:
-            self._panels = []
-        self._sidebar_items = []
+            if setting.type == "options":
+                text = sm.option_value(setting, raw)
+            else:
+                text = sm.display_value(setting, raw)
+            if setting.type == "numeric" and not str(raw or "").strip():
+                text = "Default"
+            val = SettingsValue(text=ascii_text(text), color=colors["muted"],
+                                chev_color=list(colors["muted"][:3]) + [0.7])
+            row.right_width = dp(260)
+            right.add_widget(val)
+            row.tap_callback = lambda s=setting: self.edit(section, s)
+        return row
 
-        # Collect all manifests that have settings, then sort by settingsIndex.
-        # Manifests without settingsIndex fall back to 9999 and appear after
-        # all explicitly-indexed panels.
-        _raw_panels = []
-        for manifest_path in glob.glob('./screens/*/manifest.json'):
-            with open(manifest_path, 'r') as f:
-                manifest = json.load(f)
-            if manifest.get('hidden', False):
-                continue
-            if 'settings' not in manifest:
-                continue
-            settings_data = manifest['settings']
-            label = manifest.get(
-                'settingsLabel',
-                manifest.get('label', os.path.basename(os.path.dirname(manifest_path)))
-            )
-            sort_key = manifest.get('settingsIndex', 9999)
-            for c in settings_data:
-                if 'section' in c and 'key' in c:
-                    config.adddefaultsection(c['section'])
-                    config.setdefault(c['section'], c['key'], '')
-            _raw_panels.append((sort_key, label, settings_data))
+    # ── edit sheet ────────────────────────────────────────────────────────────
 
-        _raw_panels.sort(key=lambda t: t[0])
-        for _, label, settings_data in _raw_panels:
-            self._panels.append((label, settings_data))
+    def edit(self, section, setting):
+        self.close_sheet()
+        raw = self._get(setting.section, setting.key)
+        cls = OptionsPicker if setting.type == "options" else SettingsSheet
+        sheet = cls(section, setting, raw, self._colors(),
+                    on_save=lambda v, s=setting: self._save_from_sheet(s, v),
+                    on_close=self.close_sheet,
+                    size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
+        self._sheet = sheet
+        self.ids.stage.add_widget(sheet)
 
-        Clock.schedule_once(self._build_ui, 0)
+    def _save_from_sheet(self, setting, value):
+        self._set(setting, value)
+        self.close_sheet()
+        if self._current is not None:
+            y = self.ids.scroll.scroll_y
+            self.open_section(self._current)
+            self.ids.scroll.scroll_y = y
 
-    # ── UI construction ───────────────────────────────────────────────────────
+    def close_sheet(self):
+        if self._sheet is not None:
+            if self._sheet.parent is not None:
+                self._sheet.parent.remove_widget(self._sheet)
+            self._sheet = None
 
-    def _build_ui(self, dt):
-        self._build_sidebar()
-        if self._panels:
-            self._select_panel(0)
+    # ── navigation ────────────────────────────────────────────────────────────
 
-    def _build_sidebar(self):
-        sidebar = self.ids.settings_sidebar
-        sidebar.clear_widgets()
-        self._sidebar_items = []
+    def _back(self):
+        if self._sheet is not None:
+            self.close_sheet()
+        elif self._current is not None:
+            sec = self._current
+            self.show_hub()
+            if sec in self.sections:
+                idx = [i for i, s in enumerate(self.sections) if s is sec]
+                if idx:
+                    self._focus = idx[0]
+        else:
+            self.go_back()
 
-        for i, (label, _) in enumerate(self._panels):
-            idx = i
-            item = SettingsSidebarItem(
-                label=label,
-                text_color=self.text_color,
-                accent_color=self.accent_color,
-                tap_callback=lambda i=idx: self._select_panel(i),
-            )
-            sidebar.add_widget(item)
-            self._sidebar_items.append(item)
+    def request_section(self, screen_dir):
+        """Open the section for *screen_dir* (a screen's directory) on the next
+        entry, e.g. from a Home chip that says "Set up in Settings"."""
+        self._pending = screen_dir
 
-    def _select_panel(self, index):
-        for i, item in enumerate(self._sidebar_items):
-            item.is_selected = (i == index)
-        _, settings_data = self._panels[index]
-        self._show_panel(settings_data)
+    def on_enter(self, *args):
+        super().on_enter(*args)
+        super().on_config_update(CONFIG)
+        self.config.read(CONF_FILE)
+        self._dirty = False
+        pending, self._pending = self._pending, None
+        if self.ids:
+            self.show_hub()
+            target = next((sec for sec in self.sections
+                           if pending and (sec.id == pending or sec.id.startswith(pending + ":"))), None)
+            if target is not None:
+                self.open_section(target)
 
-    def _show_panel(self, settings_data):
-        content = self.ids.settings_content
-        content.clear_widgets()
-        for item in settings_data:
-            row = self._make_row(item)
-            if row:
-                content.add_widget(row)
-        content.add_widget(Widget(size_hint_y=None, height=dp(24)))
+    def on_pre_leave(self, *args):
+        self.close_sheet()
+        if self._dirty:
+            self._dirty = False
+            # Apply everything changed here: CONFIG reload, theme, wallpaper,
+            # on_config_update on every screen.
+            from util.helpers import get_app
+            Clock.schedule_once(lambda dt: get_app().reload_configuration(), 0)
+        return super().on_pre_leave(*args)
 
-    def _make_row(self, item):
-        kind    = item.get('type', '')
-        section = item.get('section', '')
-        key     = item.get('key', '')
+    def on_config_update(self, config):
+        super().on_config_update(config)
 
-        common = dict(
-            text_color=self.text_color,
-            muted_color=self.muted_color,
-            accent_color=self.accent_color,
-            bg_color=self.row_bg_color,
-            section=section,
-            key=key,
-            title=item.get('title', ''),
-            desc=item.get('desc', ''),
-        )
+    # ── knob ──────────────────────────────────────────────────────────────────
 
-        if kind == 'title':
-            return SettingsTitleRow(
-                title=item.get('title', ''),
-                text_color=self.text_color,
-                line_color=self.accent_color,
-            )
+    def on_rotary_turn(self, direction, button_pressed):
+        if self._sheet is not None:
+            return True
+        if self._current is None:
+            if not any(t.focused for t in self._tiles):
+                self._set_focus(self._focus)
+            else:
+                self._set_focus(self._focus + direction)
+        else:
+            sv = self.ids.scroll
+            step = dp(60) / max(1, sv.children[0].height - sv.height) if sv.children else 0.1
+            sv.scroll_y = min(1, max(0, sv.scroll_y - direction * step))
+        return True
 
-        raw = ''
-        if section and key and self.config.has_option(section, key):
-            raw = self.config.get(section, key)
+    def on_rotary_pressed(self):
+        if self._sheet is not None:
+            self._sheet.save()
+        elif self._current is None and self._tiles and any(t.focused for t in self._tiles):
+            self.open_section(self.sections[self._focus])
+        return True
 
-        if kind == 'string':
-            return SettingsStringRow(config=self.config, value=raw, **common)
+    def on_rotary_long_pressed(self):
+        self._back()
+        return True
 
-        if kind == 'numeric':
-            return SettingsNumericRow(config=self.config, value=raw, **common)
-
-        if kind == 'bool':
-            val = raw in ('1', 'true', 'True', 'yes')
-            return SettingsBoolRow(config=self.config, value=val, **common)
-
-        if kind == 'options':
-            options = item.get('options', [])
-            val = raw if raw in options else (options[0] if options else '')
-            return SettingsOptionsRow(
-                config=self.config, value=val, options=options, **common
-            )
-
-        return None
-
-    # ── Persistence ───────────────────────────────────────────────────────────
+    # ── kept for compatibility ────────────────────────────────────────────────
 
     def _save_and_close(self):
-        """Persist config, close settings, then do a live reload.
-        reload_configuration() handles: CONFIG.reload(), wallpaper restart,
-        and on_config_update() on every screen (which re-applies theme colors).
-        Do NOT call restart() — that calls self.stop() which kills the process on Pi.
-        """
-        # Re-read the latest file before writing so that any values written
-        # programmatically at runtime (e.g. OAuth refresh tokens) are preserved
-        # and not overwritten with the stale in-memory defaults.
-        self.config.read(CONF_FILE)
-        self.config.write()
         self.go_back()
-        from util.helpers import get_app
-        get_app().reload_configuration()
 
     def updated(self, section, key, value):
-        pass  # writes happen immediately in each row's on_value
+        pass
 
     def closed(self, settings):
-        pass  # kept for compatibility
+        pass

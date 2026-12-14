@@ -4,6 +4,7 @@
     "name": "PiHoleScreen",
     "id": "pihole",
     "label": "Pi Hole",
+    "settingsIcon": "security",
     "settingsLabel": "Pi-Hole",
     "description": "",
     "hidden": false,

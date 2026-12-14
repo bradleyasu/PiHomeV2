@@ -997,6 +997,9 @@ class ContextStrip(Widget):
         from util.const import _SETTINGS_SCREEN
         try:
             if HOME_WIDGETS.status_of(wid) == STATUS_NEEDS_SETUP:
+                settings = PIHOME_SCREEN_MANAGER.loaded_screens.get(_SETTINGS_SCREEN)
+                if settings is not None and hasattr(settings, "request_section"):
+                    settings.request_section(entry.screen_dir)
                 PIHOME_SCREEN_MANAGER.goto(_SETTINGS_SCREEN)
                 return
             if not hold and entry.provider is not None and entry.provider.on_tap():

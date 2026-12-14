@@ -3,6 +3,7 @@
     "name": "HexGameScreen",
     "id": "_hexgame",
     "label": "Hex",
+    "settingsIcon": "hexagon",
     "settingsLabel": "Hex",
     "settingsIndex": 61,
     "description": "Two-player hex connection strategy game",

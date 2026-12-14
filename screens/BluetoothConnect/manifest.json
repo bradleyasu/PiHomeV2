@@ -3,6 +3,7 @@
     "name": "BluetoothConnectScreen",
     "id": "_bluetoothconnect",
     "label": "Bluetooth",
+    "settingsIcon": "bluetooth",
     "settingsLabel": "Bluetooth Connect",
     "settingsIndex": 45,
     "description": "Pair custom BLE hardware (Arduino Nano 33 BLE and friends) and bind its commands to PiHome events",
