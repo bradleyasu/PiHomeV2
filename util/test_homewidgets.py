@@ -274,3 +274,49 @@ class TestDiscovery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ChipExtrasTest(unittest.TestCase):
+    """Optional payload extras (lead, ring, spark, ring-style progress, peek rows)."""
+
+    def test_plain_payload_has_no_extras(self):
+        c = chip_content("stat", STATUS_OK, {"key": "power", "value": "6.4", "unit": "kW"})
+        self.assertEqual((c["key"], c["value"], c["progress"]), ("POWER", "6.4 kW", None))
+        self.assertEqual((c["lead"], c["ring"], c["spark"], c["rows"]), (None, None, [], []))
+
+    def test_lead_and_ring(self):
+        c = chip_content("stat", STATUS_OK, {"key": "Leave in", "value": "South Side",
+                                             "lead": {"text": "75", "color": "#669933"},
+                                             "ring": {"frac": 1.7, "text": "1300"}})
+        self.assertEqual(c["lead"][0], "75")
+        self.assertAlmostEqual(c["lead"][1][1], 0.6)
+        self.assertEqual(c["ring"], (1.0, "130"))
+
+    def test_bad_extras_are_dropped(self):
+        c = chip_content("stat", STATUS_OK, {"value": "x", "lead": {"text": ""}, "ring": {"frac": "nope"},
+                                             "spark": [1], "rows": "nope"})
+        self.assertEqual((c["lead"], c["ring"], c["spark"], c["rows"]), (None, None, [], []))
+        self.assertIsNone(chip_content("stat", STATUS_OK, {"lead": {"text": "75", "color": "green"}})["lead"][1])
+
+    def test_progress_ring_style(self):
+        c = chip_content("progress", STATUS_OK, {"percent": 62, "caption": "1h 12m left", "style": "ring"})
+        self.assertEqual((c["progress"], c["ring"]), (None, (0.62, "62")))
+        self.assertEqual(chip_content("progress", STATUS_OK, {"percent": 62})["progress"], 0.62)
+
+    def test_spark_scaled_and_thinned(self):
+        c = chip_content("stat", STATUS_OK, {"value": "6", "spark": [2, "x", 4, 6], "spark_label": "1 hr"})
+        self.assertEqual((c["spark"], c["spark_label"]), ([0.0, 0.5, 1.0], "1 hr"))
+        many = chip_content("stat", STATUS_OK, {"value": "6", "spark": list(range(200))})["spark"]
+        self.assertEqual((len(many), many[-1]), (48, 1.0))
+
+    def test_peek_rows(self):
+        c = chip_content("list", STATUS_OK, {"rows": [{"label": "South Side", "value": "13 min",
+                                                       "lead": {"text": "75", "color": "#669933"}},
+                                                      "Plain row", {"label": ""}] + ["r"] * 9})
+        self.assertEqual(c["value"], "South Side - 13 min")
+        self.assertEqual(len(c["rows"]), 6)
+        self.assertEqual(c["rows"][1], {"lead": None, "label": "Plain row", "value": ""})
+
+    def test_extras_ignored_when_not_ok(self):
+        c = chip_content("stat", STATUS_NEEDS_SETUP, {"ring": {"frac": 0.5}, "rows": ["a"]}, "PRT")
+        self.assertEqual((c["value"], c["ring"], c["rows"]), ("Set up in Settings", None, []))

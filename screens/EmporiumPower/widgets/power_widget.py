@@ -5,12 +5,43 @@ snapshot the always-on ``emporia_service`` keeps and republishes on each poll, s
 it never calls the Emporia API itself.
 """
 
+import time
+
 from util.configuration import CONFIG
 from util.homewidgets import HomeWidgetProvider, STATUS_NEEDS_SETUP, STATUS_OK
 
+SPARK_WINDOW = 3600          # the spark line shows the last hour
+SPARK_BUCKETS = 12           # ... as 5-minute averages
+PEEK_CIRCUITS = 5
 
-def power_chip(snap):
-    """Map an emporia_service snapshot to a ``stat`` payload. Pure, unit-tested."""
+
+def _watts_text(watts):
+    return f"{watts / 1000:.1f} kW" if watts >= 1000 else f"{int(round(watts))} W"
+
+
+def spark_points(history, now, window=SPARK_WINDOW, buckets=SPARK_BUCKETS):
+    """(ts, watts) samples -> bucket averages over the last *window*, oldest first.
+    Empty buckets are skipped. Pure, unit-tested."""
+    size = window / float(buckets)
+    sums = {}
+    for ts, w in history or []:
+        try:
+            age, w = now - float(ts), float(w)
+        except (TypeError, ValueError):
+            continue
+        if 0 <= age < window:
+            b = buckets - 1 - int(age // size)
+            tot, n = sums.get(b, (0.0, 0))
+            sums[b] = (tot + w, n + 1)
+    return [round(sums[b][0] / sums[b][1], 1) for b in sorted(sums)]
+
+
+def power_chip(snap, now=None):
+    """Map an emporia_service snapshot to a ``stat`` payload. Pure, unit-tested.
+
+    Adds the last hour as a spark line once there are a few readings, and the
+    busiest circuits as rows for the long-press peek.
+    """
     if not snap.get("ok"):
         return {"key": "POWER", "value": "--", "tone": "default"}
     try:
@@ -21,7 +52,19 @@ def power_chip(snap):
         value, unit = f"{watts / 1000:.1f}", "kW now"
     else:
         value, unit = f"{int(round(watts))}", "W now"
-    return {"key": "POWER", "value": value, "unit": unit, "tone": "accent"}
+    out = {"key": "POWER", "value": value, "unit": unit, "tone": "accent"}
+    spark = spark_points(snap.get("history"), time.time() if now is None else now)
+    if len(spark) >= 3:
+        out["spark"], out["spark_label"] = spark, "1 hr"
+    rows = []
+    for r in (snap.get("rows") or [])[:PEEK_CIRCUITS]:
+        try:
+            rows.append({"label": str(r.get("name", "")), "value": _watts_text(float(r.get("watts") or 0))})
+        except (TypeError, ValueError, AttributeError):
+            continue
+    if rows:
+        out["rows"] = rows
+    return out
 
 
 class PowerWidget(HomeWidgetProvider):
@@ -44,7 +87,8 @@ class PowerWidget(HomeWidgetProvider):
         return power_chip(self._service().get_snapshot() or {})
 
     def sample(self):
-        return {"key": "POWER", "value": "1.2", "unit": "kW now"}
+        return {"key": "POWER", "value": "1.2", "unit": "kW now", "spark": [0.8, 0.9, 0.7, 1.1, 1.6, 1.4, 1.0, 1.2],
+                "spark_label": "1 hr"}
 
     def _on_update(self, _snap=None):
         self.publish()

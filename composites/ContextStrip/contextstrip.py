@@ -22,11 +22,13 @@ from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
-from kivy.properties import (BooleanProperty, ColorProperty, NumericProperty,
+from kivy.graphics import Color, Ellipse, Line
+from kivy.properties import (BooleanProperty, ColorProperty, ListProperty, NumericProperty,
                              ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.screenmanager import Screen
 from kivy.uix.widget import Widget
 
 from services.homelayout.homelayout import HOME_LAYOUT, MAX_SLOTS, LayoutError
@@ -63,6 +65,117 @@ def _accent():
     return th.get_color(th.ACCENT_PRIMARY)
 
 
+def text_on(rgba):
+    """White or near-black text, whichever reads on a lead tag of this colour."""
+    r, g, b = rgba[:3]
+    return [0.1, 0.1, 0.1, 1] if (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.6 else [1, 1, 1, 1]
+
+
+def apply_content(chip, content, key_color):
+    """Fill a HomeChip (or picker preview) from ``chip_content()``'s result."""
+    chip.key_text = content["key"]
+    chip.value_text = content["value"]
+    chip.progress = content["progress"] if content["progress"] is not None else -1
+    chip.key_color = key_color
+    ring = content.get("ring")
+    chip.ring_frac, chip.ring_text = (ring[0], ring[1]) if ring else (-1, "")
+    lead = content.get("lead")
+    if lead:
+        bg = list(lead[1]) if lead[1] else list(key_color[:3]) + [1]
+        chip.lead_text, chip.lead_color, chip.lead_fg = lead[0], bg, text_on(bg)
+    else:
+        chip.lead_text = ""
+    chip.spark_points = list(content.get("spark") or [])
+    chip.spark_label = content.get("spark_label", "")
+    chip.peek_rows = list(content.get("rows") or [])
+
+
+class ChipSpark(Widget):
+    """A tiny line of recent values (0..1, oldest first), newest dot on the right."""
+
+    points01 = ListProperty([])
+    color = ColorProperty([1, 1, 1, 1])
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.bind(pos=self._redraw, size=self._redraw, points01=self._redraw, color=self._redraw)
+
+    def _redraw(self, *_):
+        self.canvas.clear()
+        pts = self.points01
+        if len(pts) < 2 or self.width < dp(8):
+            return
+        pad = dp(4)
+        h = self.height - 2 * pad
+        step = (self.width - dp(3)) / (len(pts) - 1)
+        flat = []
+        for i, v in enumerate(pts):
+            flat += [self.x + i * step, self.y + pad + v * h]
+        with self.canvas:
+            Color(*self.color)
+            Line(points=flat, width=dp(1.3), joint="round", cap="round")
+            Ellipse(pos=(flat[-2] - dp(2.5), flat[-1] - dp(2.5)), size=(dp(5), dp(5)))
+
+
+class PeekRow(BoxLayout):
+    lead_text = StringProperty("")
+    lead_color = ColorProperty([1, 1, 1, 0.2])
+    lead_fg = ColorProperty([1, 1, 1, 1])
+    label = StringProperty("")
+    value = StringProperty("")
+
+
+class ChipPeek(FloatLayout):
+    """A chip opened in place (long-press): its rows, and a button to its screen.
+    Mounted in the current Screen (never the app root: that blacks out the Pi)."""
+
+    title = StringProperty("")
+    open_text = StringProperty("")
+    card_x = NumericProperty(0)
+    card_y = NumericProperty(0)
+    card_w = NumericProperty(dp(372))
+    key_color = ColorProperty([1, 1, 1, 1])
+    accent_color = ColorProperty(_accent())
+
+    def __init__(self, on_open=None, on_close=None, **kwargs):
+        self._on_open, self._on_close = on_open, on_close
+        super().__init__(**kwargs)
+
+    def set_rows(self, rows):
+        box = self.ids.rows
+        box.clear_widgets()
+        for r in rows:
+            w = PeekRow(label=r["label"], value=r["value"])
+            if r.get("lead"):
+                text, color = r["lead"]
+                bg = list(color) if color else list(self.key_color[:3]) + [1]
+                w.lead_text, w.lead_color, w.lead_fg = text, bg, text_on(bg)
+            box.add_widget(w)
+
+    def do_open(self):
+        if self._on_open:
+            self._on_open()
+
+    def close(self):
+        if self._on_close:
+            self._on_close()
+
+    def on_touch_down(self, touch):
+        if not self.ids.card.collide_point(*touch.pos):
+            self.close()
+            return True
+        super().on_touch_down(touch)
+        return True
+
+    def on_touch_move(self, touch):
+        super().on_touch_move(touch)
+        return True
+
+    def on_touch_up(self, touch):
+        super().on_touch_up(touch)
+        return True
+
+
 def drop_index(centers, x):
     """Slot index for a dragged chip whose centre is at *x*. Pure, unit-tested."""
     if not centers:
@@ -78,6 +191,16 @@ class HomeChip(ButtonBehavior, BoxLayout):
     value_text = StringProperty("")
     progress = NumericProperty(-1)          # 0..1, or -1 for no bar
     key_color = ColorProperty([1, 1, 1, 1])
+
+    # Optional payload extras (util/homewidgets.chip_content): none = today's chip
+    ring_frac = NumericProperty(-1)         # 0..1, or -1 for no ring
+    ring_text = StringProperty("")
+    lead_text = StringProperty("")
+    lead_color = ColorProperty([1, 1, 1, 0.2])
+    lead_fg = ColorProperty([1, 1, 1, 1])
+    spark_points = ListProperty([])
+    spark_label = StringProperty("")
+    peek_rows = ListProperty([])            # rows for the long-press peek
 
     # The strip sits on a photo, so the glass stays dark in both themes.
     fill_color = ColorProperty([0.08, 0.09, 0.10, 0.70])
@@ -225,6 +348,7 @@ class ContextStrip(Widget):
         self._visible = False
         self._tick = None
         self._tones = _tone_colors()
+        self._peek = None          # ChipPeek while a chip is opened in place
 
         # Edit mode state
         self.editing = False
@@ -340,10 +464,7 @@ class ContextStrip(Widget):
         status, payload = HOME_WIDGETS.read(widget_id)
         HOME_WIDGETS.remember(widget_id, (status, payload))
         content = chip_content(entry.template, status, payload, entry.label)
-        chip.key_text = content["key"]
-        chip.value_text = content["value"]
-        chip.progress = content["progress"] if content["progress"] is not None else -1
-        chip.key_color = self._tones.get(content["tone"], self._tones["accent"])
+        apply_content(chip, content, self._tones.get(content["tone"], self._tones["accent"]))
 
     # ── Registry events (main thread) ──
 
@@ -385,6 +506,7 @@ class ContextStrip(Widget):
         return list(self._placed)
 
     def on_home_hidden(self):
+        self.close_peek()
         self._visible = False
         HOME_WIDGETS.set_visible([])
         if self._tick is not None:
@@ -608,8 +730,61 @@ class ContextStrip(Widget):
         self._chip_action(chip, hold=False)
 
     def _on_chip_hold(self, chip):
-        if not self.editing:
+        if self.editing:
+            return
+        if chip.peek_rows and HOME_WIDGETS.status_of(chip.widget_id) != STATUS_NEEDS_SETUP:
+            self.open_peek(chip)
+        else:
             self._chip_action(chip, hold=True)
+
+    # ── Peek: a chip opened in place ──
+
+    @property
+    def peek_open(self):
+        return self._peek is not None
+
+    def open_peek(self, chip):
+        self.close_peek()
+        screen = self.parent
+        while screen is not None and not isinstance(screen, Screen):
+            screen = screen.parent
+        if screen is None:
+            self._chip_action(chip, hold=True)
+            return
+        entry = HOME_WIDGETS.get(chip.widget_id)
+        tap = (entry.tap or {}) if entry else {}
+        label = entry.label if entry else ""
+        peek = ChipPeek(on_open=lambda: self._peek_open_screen(chip),
+                        on_close=self.close_peek)
+        peek.title = (label or chip.key_text).upper()
+        peek.key_color = chip.key_color
+        if "screen" in tap:
+            peek.open_text = "Open " + (entry.screen_label or label)
+        elif tap.get("event"):
+            peek.open_text = label or "Run"
+        else:
+            peek.open_text = ""
+        peek.set_rows(chip.peek_rows)
+        # The card covers the chip, grows up from the strip, and stays on screen.
+        wx, wy = chip.to_window(chip.x, chip.y)
+        sx, sy = screen.to_widget(wx, wy)
+        peek.card_w = min(screen.width - dp(32), max(dp(372), chip.width))
+        peek.card_x = max(dp(16), min(sx, screen.width - dp(16) - peek.card_w))
+        peek.card_y = sy
+        peek.size_hint = (None, None)       # sized now, not on a later layout pass
+        peek.size, peek.pos = screen.size, (0, 0)
+        self._peek = peek
+        screen.add_widget(peek)
+
+    def close_peek(self):
+        if self._peek is not None:
+            if self._peek.parent is not None:
+                self._peek.parent.remove_widget(self._peek)
+            self._peek = None
+
+    def _peek_open_screen(self, chip):
+        self.close_peek()
+        self._chip_action(chip, hold=True)
 
     def _chip_action(self, chip, hold):
         """A tap lets the provider act first (e.g. toggle a light); a hold, or a

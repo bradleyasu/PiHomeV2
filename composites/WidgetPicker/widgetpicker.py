@@ -21,7 +21,7 @@ from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
 
-from composites.ContextStrip.contextstrip import HomeChip
+from composites.ContextStrip.contextstrip import HomeChip, apply_content
 from services.homelayout.homelayout import MODE_LABELS
 from theme.theme import Theme
 from util.homewidgets import HOME_WIDGETS, STATUS_NEEDS_SETUP, STATUS_OK, chip_content
@@ -157,10 +157,7 @@ class WidgetPicker(FloatLayout):
             return
         content = chip_content(entry.template, STATUS_OK, HOME_WIDGETS.sample(widget_id), entry.label)
         th = Theme()
-        chip.key_text = content["key"]
-        chip.value_text = content["value"]
-        chip.progress = content["progress"] if content["progress"] is not None else -1
-        chip.key_color = th.get_color(th.ACCENT_PRIMARY)
+        apply_content(chip, content, th.get_color(th.ACCENT_PRIMARY))
 
     # ── Actions ──
 

@@ -523,6 +523,9 @@ class HomeScreen(PiHomeScreen):
         return NOTIFICATION_CENTER if NOTIFICATION_CENTER.panel_open else None
 
     def on_rotary_pressed(self):
+        if self.ids.context_strip.peek_open:
+            self.ids.context_strip.close_peek()
+            return
         pop = self._notif_popover()
         if pop is not None:
             pop.knob_press()
@@ -548,6 +551,8 @@ class HomeScreen(PiHomeScreen):
         WALLPAPER_SERVICE.shuffle()
 
     def on_rotary_turn(self, direction, pressed):
+        if self.ids.context_strip.peek_open:
+            return
         pop = self._notif_popover()
         if pop is not None:
             pop.knob_turn(direction)

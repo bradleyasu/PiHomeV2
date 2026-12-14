@@ -20,6 +20,7 @@ import json
 import os
 import threading
 import time
+from collections import deque
 from datetime import datetime, timedelta, timezone
 
 from kivy.clock import Clock
@@ -87,6 +88,8 @@ class EmporiaService:
                           "channels": {}, "home_channel": None, "ts": 0,
                           "cost": self._cost, "today_by_key": self._today_by_key}
         self._listeners = []
+        # (ts, home watts) for the Home chip's spark line: an hour at the fastest poll
+        self._history = deque(maxlen=240)
 
         # Rule persistence/firing lives in RULES (the shared store); _state holds
         # only the rising/falling-edge latch, which is trigger state, not rule state.
@@ -221,9 +224,11 @@ class EmporiaService:
         for alias in _HOME_ALIASES:
             watts_by_name[alias] = home_watts
 
+        now = time.time()
+        self._history.append((now, home_watts))
         self._snapshot = {
-            "ok": True, "rows": rows, "home_watts": home_watts,
-            "channels": channels, "home_channel": home_channel, "ts": time.time(),
+            "ok": True, "rows": rows, "home_watts": home_watts, "history": list(self._history),
+            "channels": channels, "home_channel": home_channel, "ts": now,
             "cost": self._cost, "today_by_key": self._today_by_key,
         }
         self._evaluate_rules(watts_by_name)

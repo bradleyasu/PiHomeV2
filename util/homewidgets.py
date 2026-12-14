@@ -350,17 +350,111 @@ def _row_text(row):
     return ascii_text(row)
 
 
+MAX_PEEK_ROWS = 6
+MAX_SPARK = 48
+
+
+def parse_color(value):
+    """'#RRGGBB' -> (r, g, b, 1) floats, or None. Only lead/mark colours take one."""
+    s = str(value or "").strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return (int(s[0:2], 16) / 255.0, int(s[2:4], 16) / 255.0, int(s[4:6], 16) / 255.0, 1.0)
+    except ValueError:
+        return None
+
+
+def parse_lead(value):
+    """A short coloured tag before the value, e.g. a bus route: {"text", "color"}.
+    Returns (text, rgba or None) with text cut to 4 characters, or None."""
+    if not isinstance(value, dict):
+        return None
+    text = ascii_text(value.get("text", ""))[:4]
+    if not text:
+        return None
+    return text, parse_color(value.get("color"))
+
+
+def _frac(value):
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    if f != f:                       # NaN
+        return None
+    return max(0.0, min(1.0, f))
+
+
+def parse_ring(value):
+    """{"frac": 0..1, "text": "13"} -> (frac, text) with text cut to 3 characters, or None."""
+    if not isinstance(value, dict):
+        return None
+    frac = _frac(value.get("frac"))
+    if frac is None:
+        return None
+    return frac, ascii_text(value.get("text", ""))[:3]
+
+
+def parse_spark(values):
+    """Recent history, oldest first -> points scaled to 0..1 (at most MAX_SPARK), or []."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    nums = []
+    for v in values:
+        try:
+            f = float(v)
+        except (TypeError, ValueError):
+            continue
+        if f == f and f not in (float("inf"), float("-inf")):
+            nums.append(f)
+    if len(nums) < 2:
+        return []
+    if len(nums) > MAX_SPARK:            # keep the newest, evenly thinned
+        step = len(nums) / float(MAX_SPARK)
+        nums = [nums[int(i * step)] for i in range(MAX_SPARK - 1)] + [nums[-1]]
+    lo, hi = min(nums), max(nums)
+    span = (hi - lo) or 1.0
+    return [(n - lo) / span for n in nums]
+
+
+def peek_rows(rows):
+    """A payload's ``rows`` as peek lines: [{"lead": (text, rgba) or None, "label", "value"}]."""
+    out = []
+    if not isinstance(rows, (list, tuple)):
+        return out
+    for row in rows:
+        if len(out) >= MAX_PEEK_ROWS:
+            break
+        if isinstance(row, dict):
+            label, value = ascii_text(row.get("label", "")), ascii_text(row.get("value", ""))
+            lead = parse_lead(row.get("lead"))
+        else:
+            label, value, lead = ascii_text(row), "", None
+        if label or value:
+            out.append({"lead": lead, "label": label, "value": value})
+    return out
+
+
+def _plain(key, value, tone, progress=None):
+    return {"key": key, "value": value, "progress": progress, "tone": tone, "lead": None,
+            "ring": None, "spark": [], "spark_label": "", "rows": []}
+
+
 def chip_content(template, status, payload, label=""):
     """Turn a widget's status + payload into what a chip draws.
 
     Returns a dict: ``key`` (small label line), ``value`` (main line),
-    ``progress`` (0..1 or None) and ``tone``. Pure, so it is unit-tested.
+    ``progress`` (0..1 or None) and ``tone``, plus the optional extras a payload
+    may send: ``lead`` ((text, rgba or None) or None), ``ring`` ((frac, text) or
+    None), ``spark`` (points 0..1), ``spark_label`` and ``rows`` (peek lines).
+    A payload without extras draws exactly as before. Pure, so it is unit-tested.
     """
     fallback_key = ascii_text(label).upper()
     if status == STATUS_NEEDS_SETUP:
-        return {"key": fallback_key, "value": "Set up in Settings", "progress": None, "tone": "warn"}
+        return _plain(fallback_key, "Set up in Settings", "warn")
     if status != STATUS_OK:
-        return {"key": fallback_key, "value": "Offline", "progress": None, "tone": "default"}
+        return _plain(fallback_key, "Offline", "default")
 
     payload = payload or {}
     key = ascii_text(payload.get("key", "")).upper() or fallback_key
@@ -387,7 +481,16 @@ def chip_content(template, status, payload, label=""):
     else:
         text = "--"
 
-    return {"key": key, "value": text, "progress": progress, "tone": tone}
+    out = _plain(key, text, tone, progress)
+    out["lead"] = parse_lead(payload.get("lead"))
+    out["ring"] = parse_ring(payload.get("ring"))
+    if template == "progress" and payload.get("style") == "ring" and progress is not None:
+        out["ring"] = (progress, f"{int(round(progress * 100))}")
+        out["progress"] = None              # drawn as the ring, not the bar
+    out["spark"] = parse_spark(payload.get("spark"))
+    out["spark_label"] = ascii_text(payload.get("spark_label", ""))[:8] if out["spark"] else ""
+    out["rows"] = peek_rows(payload.get("rows"))
+    return out
 
 
 # ── Discovery ────────────────────────────────────────────────────────────────

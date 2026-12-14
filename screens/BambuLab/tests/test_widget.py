@@ -24,14 +24,14 @@ class TestPrintChip(unittest.TestCase):
 
     def test_running_with_eta(self):
         c = print_chip(snap(gcode_state="RUNNING", progress=72, eta_minutes=38))
-        self.assertEqual((c["key"], c["percent"], c["caption"]), ("PRINTING", 72, "72% - 38 min left"))
+        self.assertEqual((c["key"], c["percent"], c["caption"]), ("PRINTING", 72, "38 min left"))
         c = print_chip(snap(gcode_state="RUNNING", progress=10, eta_minutes=125))
-        self.assertEqual(c["caption"], "10% - 2h 5m left")
+        self.assertEqual((c["caption"], c["style"]), ("2h 5m left", "ring"))
         c = print_chip(snap(gcode_state="RUNNING", progress=10, eta_minutes=0))
-        self.assertEqual(c["caption"], "10%")
+        self.assertEqual(c["caption"], "Printing")
 
     def test_states(self):
-        self.assertEqual(print_chip(snap(gcode_state="PAUSE", progress=45))["caption"], "Paused at 45%")
+        self.assertEqual(print_chip(snap(gcode_state="PAUSE", progress=45))["caption"], "Paused")
         done = print_chip(snap(gcode_state="FINISH", progress=99))
         self.assertEqual((done["percent"], done["tone"]), (100, "good"))
         self.assertEqual(print_chip(snap(gcode_state="FAILED"))["tone"], "danger")
@@ -47,7 +47,8 @@ class TestPrintChip(unittest.TestCase):
 
     def test_renders_through_template(self):
         c = chip_content("progress", STATUS_OK, print_chip(snap(gcode_state="RUNNING", progress=72, eta_minutes=38)))
-        self.assertEqual((c["key"], c["value"], c["progress"]), ("PRINTING", "72% - 38 min left", 0.72))
+        self.assertEqual((c["key"], c["value"], c["progress"], c["ring"]),
+                         ("PRINTING", "38 min left", None, (0.72, "72")))
 
 
 if __name__ == "__main__":

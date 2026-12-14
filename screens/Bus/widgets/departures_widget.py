@@ -17,23 +17,46 @@ REFRESH = 2 * 60             # seconds between fetches while the chip is visible
 QUIET_HOURS = (1, 5)         # PRT runs very little overnight
 LIVE_MAX_AGE = 5 * 60
 TICK_SECONDS = 30
+RING_WINDOW = 15.0           # the ring fills over the last 15 minutes before you leave
 
 
-def departures_chip(prd, stops, home_lat, home_lon, now, fetched_at):
-    """Map cached predictions to a ``stat`` payload. Pure, unit-tested."""
+def _lead(row, colors):
+    """The route as a coloured tag, in PRT's colour (darkened when too light for text)."""
+    from screens.Bus import prtboard as board
+    rgba = board.badge_color(board.hex_rgba((colors or {}).get(row["rt"]), (0.22, 0.36, 0.43, 1)))
+    return {"text": row["name"], "color": "#%02X%02X%02X" % tuple(int(round(c * 255)) for c in rgba[:3])}
+
+
+def _when(row, now):
+    if row["catch"] is None:
+        return "too soon"
+    return "Leave now" if row["leave"] <= 0 else "%d min" % row["leave"]
+
+
+def departures_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None):
+    """Map cached predictions to a ``stat`` payload. Pure, unit-tested.
+
+    The chip says when to leave for the next bus you can make: the route as a
+    lead tag, its destination as the value and the minutes in a ring that fills
+    as leaving time nears. Its rows (the long-press peek) list every route.
+    """
     from screens.Bus import prtboard as board
 
     if fetched_at is None:
         return {"key": "PRT", "value": "--", "tone": "default"}
-    for row in board.leave_rows(prd, stops, home_lat, home_lon, now):
+    rows = board.leave_rows(prd, stops, home_lat, home_lon, now)
+    peek = [{"lead": _lead(r, colors), "label": r["headsign"], "value": _when(r, now)} for r in rows]
+    for row in rows:
         if row["catch"] is None:
             continue
-        key = "%s to %s" % (row["name"], row["headsign"])
-        value = "Leave now" if row["leave"] <= 0 else "Leave in %d min" % row["leave"]
         fresh = now - fetched_at <= LIVE_MAX_AGE
         tone = "warn" if row["catch"]["delayed"] else ("good" if fresh else "default")
-        return {"key": key, "value": value, "tone": tone}
-    return {"key": "PRT", "value": "No buses soon", "tone": "default"}
+        leave = max(0, row["leave"])
+        frac = 1.0 if leave == 0 else max(0.04, min(1.0, 1 - leave / RING_WINDOW))
+        return {"key": "LEAVE NOW" if leave == 0 else "LEAVE IN", "value": row["headsign"], "tone": tone,
+                "lead": _lead(row, colors), "ring": {"frac": frac, "text": "Go" if leave == 0 else str(leave)},
+                "rows": peek}
+    return {"key": "PRT", "value": "No buses soon", "tone": "default", "rows": peek}
 
 
 def should_fetch(cache_age, hour):
@@ -61,11 +84,13 @@ class DeparturesWidget(HomeWidgetProvider):
         from screens.Bus.prtapi import CLIENT, stop_index
         _key, routes, stops, lat, lon = self._settings()
         entry = CLIENT.cached_predictions(routes, stops) or {}
-        return departures_chip(entry.get("prd"), stop_index(CLIENT.cached_static()), lat, lon,
-                               time.time(), entry.get("ts"))
+        static = CLIENT.cached_static()
+        return departures_chip(entry.get("prd"), stop_index(static), lat, lon,
+                               time.time(), entry.get("ts"), static.get("colors"))
 
     def sample(self):
-        return {"key": "87 to Lawrenceville", "value": "Leave in 4 min", "tone": "good"}
+        return {"key": "LEAVE IN", "value": "Lawrenceville", "tone": "good",
+                "lead": {"text": "87", "color": "#FB67B1"}, "ring": {"frac": 0.73, "text": "4"}}
 
     def on_visible(self):
         if self._tick is None:

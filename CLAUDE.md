@@ -581,6 +581,19 @@ class StatusWidget(HomeWidgetProvider):
 - Payloads: `stat` = `key`, `value`, `unit`?; `progress` = `key`, `percent`, `caption`?;
   `list` = `key`, `rows` (first row shown; string or `{"label","value"}`), `empty`?.
   `tone` ∈ `default|accent|good|warn|danger`. Text is forced to ASCII (Nunito).
+- **Optional extras** (any template; leave them out and the chip is unchanged; bad values
+  are dropped, never an error; parsed in `chip_content()`):
+  `lead` = `{"text", "color": "#RRGGBB"}`, a short tag before the value (≤4 chars, e.g. a bus
+  route; the only place a payload sends a colour, and only for a brand like a route) ·
+  `ring` = `{"frac": 0..1, "text"}`, a ring left of the text (≤3 chars inside) ·
+  `progress` + `"style": "ring"` draws the percent as that ring instead of the bottom bar ·
+  `spark` = recent values, oldest first (thinned to 48), with `spark_label` (e.g. `"1 hr"`).
+- **Peek:** send `rows` (`[{"label", "value", "lead"?}]` or strings, up to 6 shown) and a
+  long-press opens the chip in place with those rows and an "Open <screen>" button; without
+  `rows`, long-press runs the declared `tap` as before. `list` widgets get it for free.
+  References: `screens/Bus/widgets/departures_widget.py` (lead + ring + rows),
+  `screens/EmporiumPower/widgets/power_widget.py` (spark + rows; history kept by its service),
+  `screens/BambuLab/widgets/print_widget.py` (ring-style progress).
 - Keep the mapping from service state to payload a **pure function** and unit-test it
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in

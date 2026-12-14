@@ -34,11 +34,12 @@ def print_chip(snap):
         text = snap.get("alert_text") or "Needs attention"
         return {"key": "PRINTER", "percent": pct, "caption": text, "tone": "danger"}
     if state == "RUNNING":
+        # The ring shows the percent, so the text says what's left.
         left = _remaining(snap.get("eta_minutes"))
-        caption = f"{pct}% - {left}" if left else f"{pct}%"
-        return {"key": "PRINTING", "percent": pct, "caption": caption, "tone": "accent"}
+        return {"key": "PRINTING", "percent": pct, "caption": left or "Printing", "tone": "accent",
+                "style": "ring"}
     if state == "PAUSE":
-        return {"key": "PRINTER", "percent": pct, "caption": f"Paused at {pct}%", "tone": "warn"}
+        return {"key": "PRINTER", "percent": pct, "caption": "Paused", "tone": "warn", "style": "ring"}
     if state == "FINISH":
         return {"key": "PRINTER", "percent": 100, "caption": "Print complete", "tone": "good"}
     if state == "FAILED":
@@ -68,7 +69,7 @@ class PrintWidget(HomeWidgetProvider):
         return print_chip(self._service().get_snapshot() or {})
 
     def sample(self):
-        return {"key": "PRINTING", "percent": 72, "caption": "72% - 38 min left"}
+        return {"key": "PRINTING", "percent": 72, "caption": "38 min left", "style": "ring"}
 
     def _on_update(self, _snap=None):
         self.publish()
