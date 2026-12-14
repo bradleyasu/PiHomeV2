@@ -68,6 +68,15 @@
             "size": "wide",
             "provider": "widgets.timeline_widget",
             "priority": 46
+        },
+        {
+            "id": "prt.panel",
+            "label": "Bus panel",
+            "description": "When to leave, how many stops away your bus is, and the next routes",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.panel_widget",
+            "priority": 47
         }
     ]
 }

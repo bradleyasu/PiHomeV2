@@ -15,6 +15,7 @@ from components.SmartLight.smartlight import SmartLight
 from composites.WeatherPill.weatherpill import WeatherPill, WeatherPanel, weather_enabled
 from composites.WaveVisualizer.wavevisualizer import WaveVisualizer
 from composites.ContextStrip.contextstrip import ContextStrip  # noqa: F401 - registers the KV class
+from composites.ContextStrip.homepanel import HomePanel  # noqa: F401 - registers the KV class
 from composites.TimerDrawer.homechip import HomeTimerChip  # noqa: F401 - registers the KV class
 from composites.TimerDrawer.homestart import HomeTimerStart, TimerStartPanel  # noqa: F401
 from interface.pihomescreen import PiHomeScreen
@@ -111,6 +112,7 @@ class HomeScreen(PiHomeScreen):
         NOTIFICATION_CENTER.bind(bell_t=lambda _i, v: setattr(self, "bell_t", v))
 
         strip = self.ids.context_strip
+        strip.attach_panel(self.ids.home_panel)
         self.clock_drop_t = 1 if strip.empty else 0
         strip.bind(empty=self._on_strip_empty)
 
@@ -337,13 +339,14 @@ class HomeScreen(PiHomeScreen):
         self._edit_bar.edit_mode = mode
         self.ids.context_strip.show_mode(mode)
 
-    def _open_picker_add(self, _index):
-        self._open_picker(None)
+    def _open_picker_add(self, index):
+        self._open_picker(None, panel=(index == "panel"))
 
     def _open_picker_replace(self, widget_id):
-        self._open_picker(widget_id)
+        from util.homewidgets import HOME_WIDGETS
+        self._open_picker(widget_id, panel=HOME_WIDGETS.is_panel(widget_id))
 
-    def _open_picker(self, replace):
+    def _open_picker(self, replace, panel=False):
         from composites.WidgetPicker.widgetpicker import WidgetPicker
         if self._picker is not None or not self.editing:
             return
@@ -361,6 +364,7 @@ class HomeScreen(PiHomeScreen):
 
         self._picker = WidgetPicker(mode, strip.placed, on_pick=pick,
                                     on_close=self._close_picker, replace=replace,
+                                    kind="panel" if panel else "strip",
                                     size_hint=(1, 1), pos_hint={"x": 0, "y": 0})
         self.ids.home_root.add_widget(self._picker)
 

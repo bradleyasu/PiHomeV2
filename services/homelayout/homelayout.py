@@ -235,10 +235,17 @@ class HomeLayout:
     def used(self, ids):
         return sum(self._units(w) for w in ids)
 
+    def _is_panel(self, widget_id):
+        entry = self._registry.get(widget_id)
+        return bool(getattr(entry, "is_panel", False))
+
     def _fit(self, ids, slots):
-        """The leading *ids* that fit in *slots*, skipping any that would overflow."""
+        """The leading strip *ids* that fit in *slots*, skipping any that would
+        overflow. Panels are not in the strip and are left out."""
         out, used = [], 0
         for wid in ids:
+            if self._is_panel(wid):
+                continue
             u = self._units(wid)
             if used + u <= slots:
                 out.append(wid)
@@ -290,6 +297,18 @@ class HomeLayout:
         mode = mode if mode in MODES else self.current_mode(data)
         return self._fit(self._visible(self._raw(data, mode)), self.slots(data))
 
+    def panel_id(self, mode=None):
+        """The panel shown on the wallpaper for *mode*, or None. There is no
+        default panel: one shows only once it has been added."""
+        data = self.load()
+        if data is None:
+            return None
+        mode = mode if mode in MODES else self.current_mode(data)
+        for wid in self._visible(self._raw(data, mode)):
+            if self._is_panel(wid):
+                return wid
+        return None
+
     def is_customized(self, mode):
         data = self.load()
         return bool(data) and isinstance(data["layouts"].get(mode), list)
@@ -307,6 +326,7 @@ class HomeLayout:
             "schedule": shown.get("schedule", {}),
             "override": shown.get("override"),
             "layouts": {m: self.placed_ids(m) for m in MODES},
+            "panels": {m: self.panel_id(m) for m in MODES},
             "customized": [m for m in MODES if data and isinstance(data["layouts"].get(m), list)],
         }
 
@@ -337,6 +357,9 @@ class HomeLayout:
         def fn(ids, slots):
             if widget_id in ids:
                 return ids
+            if self._is_panel(widget_id):
+                # One panel per layout: a new one takes the old one's place.
+                return [w for w in ids if not self._is_panel(w)] + [widget_id]
             if replace is not None:
                 if replace not in ids:
                     raise LayoutError(404, f"'{replace}' is not on that layout")

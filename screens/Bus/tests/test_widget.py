@@ -4,7 +4,7 @@ import unittest
 
 from screens.Bus.tests.test_prtboard import HOME, NOW, STOPS, prd
 from screens.Bus import prtboard as board
-from screens.Bus.widgets.departures_widget import departures_chip, should_fetch, timeline_chip
+from screens.Bus.widgets.departures_widget import departures_chip, panel_chip, should_fetch, timeline_chip, track_for
 
 
 class ChipTest(unittest.TestCase):
@@ -43,6 +43,27 @@ class ChipTest(unittest.TestCase):
         self.assertEqual((c["marks"], c["empty"]), ([], "No buses in the next hour"))
         self.assertNotIn("shade", c)
         self.assertEqual(timeline_chip([], STOPS, *HOME, NOW, None)["value"], "--")
+
+    def test_panel(self):
+        prds = [prd("75", 10, "1", des="SOUTH SIDE WORKS", vid="7"), prd("87", 25, "2"), prd("71A", 1, "1")]
+        c = panel_chip(prds, STOPS, *HOME, NOW, NOW - 30, {"75": "#5E9732"})
+        self.assertEqual((c["key"], c["hero"], c["hero_unit"], c["title"], c["badge"]["text"], c["tone"]),
+                         ("PRT - LEAVE IN", "8", "min", "South Side Works", "Live", "good"))
+        self.assertEqual(c["subtitle"], "2 min walk - bus empty")
+        self.assertEqual([(r["label"], r["value"], r["sub"]) for r in c["rows"]],
+                         [("Downtown", "18 min", "leave in"), ("Downtown", "too soon", "")])
+        self.assertNotIn("track", c)
+
+    def test_panel_track_and_empty(self):
+        pat = {"pid": 1, "dir": "OUTBOUND", "points": [(40.0 - i * 0.0005, -80.0) for i in range(6)] + [(40.001, -80.0)],
+               "stops": [(39.999, -80.0, "x", ""), (39.998, -80.0, "y", "")]}
+        row = {"dir": "OUTBOUND", "stop_id": "y", "catch": {"vid": "7"}}
+        t = track_for(row, [{"vid": "7", "lat": "40.0", "lon": "-80.0"}], [pat])
+        self.assertEqual(t, {"stops": 3, "at": 0.5, "left": "Bus is 2 stops away", "right": "Your stop"})
+        self.assertIsNone(track_for(row, [], [pat]))
+        c = panel_chip([prd("1", 1, "1")], STOPS, *HOME, NOW, NOW - 900)
+        self.assertEqual((c["title"], "badge" in c), ("No buses you can make soon", False))
+        self.assertEqual(panel_chip([], STOPS, *HOME, NOW, None)["title"], "Waiting for PRT")
 
     def test_should_fetch(self):
         self.assertTrue(should_fetch(200, 8))

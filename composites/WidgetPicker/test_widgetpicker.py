@@ -36,6 +36,13 @@ class TestPickerCards(unittest.TestCase):
         cards = picker_cards([wide], ["cal", "print"], STATUS, free=2)
         self.assertEqual((cards[0]["state"], cards[0]["pickable"]), ("add", True))
 
+    def test_panels_listed_only_for_the_panel_spot(self):
+        panel = E("busp", "PRT"); panel.is_panel = True; panel.units = 0
+        ids = lambda cards: [c["id"] for c in cards]
+        self.assertNotIn("busp", ids(picker_cards(ENTRIES + [panel], [], STATUS)))
+        cards = picker_cards(ENTRIES + [panel], [], STATUS, kind="panel")
+        self.assertEqual((ids(cards), cards[0]["detail"]), (["busp"], "PRT - Panel"))
+
     def test_replace_hides_the_chip_being_swapped(self):
         cards = picker_cards(ENTRIES, ["cal", "print"], STATUS, replace="print")
         self.assertEqual([(c["id"], c["state"]) for c in cards],

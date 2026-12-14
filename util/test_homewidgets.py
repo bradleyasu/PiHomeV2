@@ -16,7 +16,7 @@ import unittest
 from util.homewidgets import (
     HomeWidgetProvider, HomeWidgetRegistry, WidgetEntry,
     STATUS_NEEDS_SETUP, STATUS_OFFLINE, STATUS_OK,
-    ascii_text, chip_content, load_home_widgets, validate_declaration,
+    ascii_text, chip_content, load_home_widgets, panel_content, validate_declaration,
 )
 
 
@@ -310,11 +310,34 @@ class GraphicTemplatesTest(unittest.TestCase):
     def test_size_validation(self):
         base = {"id": "x", "label": "X", "template": "bars", "provider": "w.p"}
         self.assertIsNone(validate_declaration(dict(base, size="wide")))
-        self.assertIn("not available", validate_declaration(dict(base, size="panel")))
+        self.assertIn("panel", validate_declaration(dict(base, size="panel")))
+        self.assertIsNone(validate_declaration(dict(base, template="panel", size="panel")))
+        self.assertIn("panel", validate_declaration(dict(base, template="panel")))
         self.assertIn("unknown size", validate_declaration(dict(base, size="huge")))
         e = WidgetEntry(id="x", label="X", template="bars", provider=None, size="wide")
         self.assertEqual((e.units, e.to_dict()["size"]), (2, "wide"))
         self.assertEqual(WidgetEntry(id="y", label="Y", template="stat", provider=None, size="odd").units, 1)
+
+
+class PanelContentTest(unittest.TestCase):
+    def test_full_panel(self):
+        c = panel_content(STATUS_OK, {
+            "key": "prt - leave in", "badge": {"text": "Live"}, "hero": "13", "hero_unit": "min",
+            "lead": {"text": "75", "color": "#5E9732"}, "title": "South Side Works",
+            "subtitle": "7 min walk", "track": {"stops": 20, "at": 99, "left": "Bus is 4 stops away", "right": "Your stop"},
+            "rows": [{"lead": {"text": "87"}, "label": "Downtown", "value": "21 min", "sub": "leave in"},
+                     {"label": "", "value": ""}, "junk", {"label": "A"}, {"label": "B"}, {"label": "C"}]})
+        self.assertEqual((c["key"], c["badge"], c["hero"], c["hero_unit"], c["title"]),
+                         ("PRT - LEAVE IN", ("Live", "good"), "13", "min", "South Side Works"))
+        self.assertEqual(c["lead"][0], "75")
+        self.assertEqual(c["track"], {"stops": 8, "at": 7.0, "left": "Bus is 4 stops away", "right": "Your stop"})
+        self.assertEqual([r["label"] for r in c["rows"]], ["Downtown", "A", "B"])
+
+    def test_states_and_fallbacks(self):
+        self.assertEqual(panel_content(STATUS_NEEDS_SETUP, None, "PRT")["title"], "Set up in Settings")
+        self.assertEqual(panel_content(STATUS_OFFLINE, None, "PRT")["title"], "Offline")
+        c = panel_content(STATUS_OK, {"empty": "No buses soon", "track": {"stops": 1, "at": 0}})
+        self.assertEqual((c["title"], c["track"], c["hero_unit"]), ("No buses soon", None, ""))
 
 
 if __name__ == "__main__":

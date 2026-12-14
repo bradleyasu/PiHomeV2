@@ -68,6 +68,63 @@ def timeline_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None):
     return out
 
 
+def track_for(row, vehicles, patterns):
+    """The panel's stop track for the bus you'd catch, or None without a live fix.
+    Shows up to 6 stops before yours; the bus sits between the last it passed
+    and the next."""
+    from screens.Bus import prtboard as board
+    if not row.get("catch") or vehicles is None or not patterns:
+        return None
+    pos = board.vehicle(vehicles, row["catch"].get("vid"))
+    pattern = board.pick_pattern(patterns, row["dir"], row["stop_id"])
+    away = board.stops_away(pattern, row["stop_id"], *pos) if pos else None
+    if away is None:
+        return None
+    shown = min(away, 6)
+    if away == 0:
+        left = "Bus is at your stop"
+    else:
+        left = "Bus is 1 stop away" if away == 1 else "Bus is %d stops away" % away
+    return {"stops": max(2, shown + 1), "at": 0.0 if away > 6 else (shown - away + 0.5 if away else 1.0),
+            "left": left, "right": "Your stop"}
+
+
+def panel_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None,
+               vehicles=None, patterns=None):
+    """Map cached predictions (and, when fetched, live buses) to a ``panel``
+    payload: minutes until you leave for the next bus you can make, where that
+    bus is, then the next other routes. Pure, unit-tested."""
+    from screens.Bus import prtboard as board
+
+    key = "PRT - LEAVE IN"
+    if fetched_at is None:
+        return {"key": key, "title": "Waiting for PRT", "tone": "default"}
+    rows = board.leave_rows(prd, stops, home_lat, home_lon, now)
+    first = next((r for r in rows if r["catch"] is not None), None)
+    others = [r for r in rows if r is not first][:3]
+    out = {"key": key, "tone": "default", "rows": [
+        {"lead": _lead(r, colors), "label": r["headsign"], "value": _when(r, now),
+         "sub": "leave in" if r["catch"] is not None and r["leave"] > 0 else ""} for r in others]}
+    if now - fetched_at <= LIVE_MAX_AGE:
+        out["badge"] = {"text": "Live", "tone": "good"}
+    if first is None:
+        out["title"] = "No buses you can make soon"
+        return out
+    leave, dep = max(0, first["leave"]), first["catch"]
+    bits = ["%d min walk" % first["walk"] if first["walk"] is not None else "walk unknown"]
+    if dep.get("delayed"):
+        bits.append("delayed")
+    if dep.get("load"):
+        bits.append("bus " + dep["load"].lower())
+    out.update(tone="warn" if dep.get("delayed") else "good", hero="Go" if leave == 0 else str(leave),
+               hero_unit="" if leave == 0 else "min", lead=_lead(first, colors), title=first["headsign"],
+               subtitle=" - ".join(bits))
+    track = track_for(first, vehicles, patterns)
+    if track:
+        out["track"] = track
+    return out
+
+
 def departures_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None):
     """Map cached predictions to a ``stat`` payload. Pure, unit-tested.
 

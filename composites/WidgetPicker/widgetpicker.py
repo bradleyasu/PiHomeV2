@@ -20,11 +20,12 @@ from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
+from kivy.uix.widget import Widget
 
 from composites.ContextStrip.contextstrip import HomeChip, apply_content
 from services.homelayout.homelayout import HOME_LAYOUT, MODE_LABELS
 from theme.theme import Theme
-from util.homewidgets import HOME_WIDGETS, STATUS_NEEDS_SETUP, STATUS_OK, chip_content
+from util.homewidgets import HOME_WIDGETS, STATUS_NEEDS_SETUP, STATUS_OK, chip_content, panel_content
 
 Builder.load_file("./composites/WidgetPicker/widgetpicker.kv")
 
@@ -33,17 +34,18 @@ STATE_TEXT = {"add": "+ Add", "replace": "Swap in", "placed": "On home",
               "full": "No room"}
 
 
-def picker_cards(entries, placed, statuses, replace=None, free=None):
+def picker_cards(entries, placed, statuses, replace=None, free=None, kind="strip"):
     """Cards for the picker, in registry order. Pure, unit-tested.
 
     *entries*: WidgetEntry-like objects; *placed*: ids on the layout being edited;
     *statuses*: id -> status; *replace*: the chip being swapped out, if any;
     *free*: slots free for the new widget (counting the one being replaced), so a
-    wide widget that doesn't fit is shown but can't be picked.
+    wide widget that doesn't fit is shown but can't be picked; *kind*: "strip"
+    lists strip widgets, "panel" only panels (they go in their own spot).
     """
     cards = []
     for e in entries:
-        if e.id == replace:
+        if e.id == replace or bool(getattr(e, "is_panel", False)) != (kind == "panel"):
             continue
         if e.id in placed:
             state = "placed"
@@ -55,7 +57,8 @@ def picker_cards(entries, placed, statuses, replace=None, free=None):
             state = "replace" if replace else "add"
         screen = e.screen_label or e.screen_dir
         cards.append({"id": e.id, "label": e.label, "screen": screen,
-                      "detail": screen + (" - Wide" if getattr(e, "units", 1) > 1 else ""),
+                      "detail": screen + (" - Wide" if getattr(e, "units", 1) > 1 else
+                                          " - Panel" if getattr(e, "is_panel", False) else ""),
                       "state": state, "pickable": state not in ("placed", "nofit", "full")})
     return cards
 
@@ -93,7 +96,7 @@ class WidgetPicker(FloatLayout):
     rail_keys = ListProperty([])
     close_focused = BooleanProperty(False)
 
-    def __init__(self, mode, placed, on_pick, on_close, replace=None, **kwargs):
+    def __init__(self, mode, placed, on_pick, on_close, replace=None, kind="strip", **kwargs):
         super().__init__(**kwargs)
         th = Theme()
         self.accent_color = th.get_color(th.ACCENT_PRIMARY)
@@ -108,14 +111,14 @@ class WidgetPicker(FloatLayout):
             self.title = f"Swap {entry.label if entry else replace}"
             self.subtitle = f"on the {layout_name} layout"
         else:
-            self.title = "Add a widget"
+            self.title = "Add a panel" if kind == "panel" else "Add a widget"
             self.subtitle = f"to the {layout_name} layout"
         free = HOME_LAYOUT.slots() - HOME_LAYOUT.used(self._placed)
         if replace:
             free += HOME_WIDGETS.units(replace)
         self._all = picker_cards(HOME_WIDGETS.list(), self._placed,
                                  {e.id: HOME_WIDGETS.status_of(e.id) for e in HOME_WIDGETS.list()},
-                                 replace=replace, free=free)
+                                 replace=replace, free=None if kind == "panel" else free, kind=kind)
         self._build_rail()
         Clock.schedule_once(lambda _dt: self._build_grid(), 0)
 
@@ -157,6 +160,8 @@ class WidgetPicker(FloatLayout):
             card.bind(on_release=self._on_card)
             grid.add_widget(card)
             self._cards.append(card)
+        for _ in range(-len(shown) % 3):     # fill the last row so cards keep their width
+            grid.add_widget(Widget(size_hint_y=None, height=dp(132)))
         pickable = [i for i, c in enumerate(self._cards) if c.pickable]
         self._focus = pickable[0] if pickable else 0
         self._show_focus()
@@ -165,7 +170,15 @@ class WidgetPicker(FloatLayout):
         entry = HOME_WIDGETS.get(widget_id)
         if entry is None:
             return
-        content = chip_content(entry.template, STATUS_OK, HOME_WIDGETS.sample(widget_id), entry.label)
+        sample = HOME_WIDGETS.sample(widget_id)
+        if entry.is_panel:
+            # A panel's card is too big for a picker tile: show its key, lead and title.
+            pc = panel_content(STATUS_OK, sample, entry.label)
+            sample = {"key": pc["key"], "value": pc["title"], "tone": pc["tone"],
+                      "lead": (sample or {}).get("lead")}
+            content = chip_content("stat", STATUS_OK, sample, entry.label)
+        else:
+            content = chip_content(entry.template, STATUS_OK, sample, entry.label)
         th = Theme()
         chip.units = entry.units
         apply_content(chip, content, th.get_color(th.ACCENT_PRIMARY))

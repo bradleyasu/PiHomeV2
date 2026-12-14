@@ -281,6 +281,41 @@ def badge_color(rgba):
     return (r * k, g * k, b * k, 1.0)
 
 
+def _nearest_index(points, lat, lon):
+    k = math.cos(math.radians(lat))
+    return min(range(len(points)),
+               key=lambda i: (points[i][0] - lat) ** 2 + ((points[i][1] - lon) * k) ** 2)
+
+
+def stops_away(pattern, stop_id, lat, lon):
+    """How many stops a bus at (lat, lon) has yet to reach up to and including
+    ``stop_id`` along ``pattern`` (0 = it is at your stop), or None if the stop
+    isn't on the pattern or the bus is already past it. Pure, unit-tested."""
+    if not pattern or not pattern.get("points"):
+        return None
+    points = pattern["points"]
+    stops = [(_nearest_index(points, s[0], s[1]), s[2]) for s in pattern["stops"]]
+    mine = [i for i, sid in stops if sid == stop_id]
+    if not mine:
+        return None
+    target = mine[0]
+    bus = _nearest_index(points, lat, lon)
+    if bus > target:
+        return None
+    return sum(1 for i, _sid in stops if bus < i <= target)
+
+
+def vehicle(vehicles, vid):
+    """(lat, lon) of vehicle *vid* in a getvehicles list, or None."""
+    for v in vehicles or []:
+        if str(v.get("vid", "")) == str(vid):
+            try:
+                return float(v["lat"]), float(v["lon"])
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
+
+
 def vehicles_for(vehicles, direction):
     """Live buses for one direction as [(lat, lon, heading, vehicle id)]."""
     d = str(direction).upper()

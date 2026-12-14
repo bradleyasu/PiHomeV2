@@ -551,8 +551,8 @@ its own templates, so the screen never sends colours, fonts or sizes:
         "id": "myscreen.status",          // globally unique, prefixed with the screen
         "label": "My status",             // picker name + "Set up in Settings" chip label
         "description": "What it shows",
-        "template": "stat",               // stat | progress | list | timeline | bars | segments
-        "size": "chip",                   // optional: chip (1 of 4 slots, default) | wide (2 slots)
+        "template": "stat",               // stat | progress | list | timeline | bars | segments | panel
+        "size": "chip",                   // optional: chip (1 of 4 slots, default) | wide (2 slots) | panel
         "provider": "widgets.status_widget",   // module under screens/MyScreen/
         "priority": 50                    // default-layout order, lower first
         // "tap": {"screen": "_other"} or {"event": {...}}; defaults to this screen's id
@@ -591,7 +591,7 @@ class StatusWidget(HomeWidgetProvider):
 - **Size:** `"size": "wide"` takes two of the four slots, for templates that need room
   (a timeline or bars). The layout counts slots, so a wide widget that doesn't fit is
   skipped on Home, refused by `home_widget_add` (409), and shown as "Needs 2 slots" in the
-  picker. `"panel"` is reserved. Several widgets from one screen each need their own
+  picker. Several widgets from one screen each need their own
   provider module (one provider per module); subclass the first and swap the pure payload
   function, as `screens/Bus/widgets/timeline_widget.py` does.
   `tone` ∈ `default|accent|good|warn|danger`. Text is forced to ASCII (Nunito).
@@ -612,6 +612,16 @@ class StatusWidget(HomeWidgetProvider):
   `screens/EmporiumPower/widgets/history_widget.py` (wide bars),
   `screens/BambuLab/widgets/layers_widget.py` (segments),
   `screens/Calendar/widgets/today_widget.py` (timeline in a chip).
+- **Panel:** `"size": "panel"` + `"template": "panel"` (always together) is a larger card on
+  the wallpaper under the weather pill, one per layout mode, outside the strip's slots.
+  There is no default panel; adding one replaces the mode's current panel. Payload:
+  `key`, `badge`? (`{"text", "tone"}`, e.g. Live), `hero`? (≤4 chars, big) + `hero_unit`?,
+  `lead`?, `title`, `subtitle`?, `track`? (`{"stops": 2..8, "at": position, "left", "right"}`:
+  dots leading to yours, the last; `at` places the vehicle between them), `rows`? (up to 3:
+  `{"lead"?, "label", "value", "sub"?}`), `empty`?. Drawn by
+  `composites/ContextStrip/homepanel.py`, driven by the ContextStrip like a chip (visibility,
+  ticks, taps, edit mode). Reference: `screens/Bus/widgets/panel_widget.py` (it also
+  fetches live positions for one route, once a minute, only while visible).
 - Keep the mapping from service state to payload a **pure function** and unit-test it
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in

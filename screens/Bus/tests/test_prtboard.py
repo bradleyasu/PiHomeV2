@@ -124,5 +124,29 @@ class PatternTest(unittest.TestCase):
         self.assertLess(0.2126 * dark[0] + 0.7152 * dark[1] + 0.0722 * dark[2], 0.56)
 
 
+
+class StopsAwayTest(unittest.TestCase):
+    # A straight north-south pattern: points every 0.001 deg, stops at 2, 4, 6 and 8.
+    PAT = {"pid": 1, "dir": "OUTBOUND", "points": [(40.0 + i * 0.001, -80.0) for i in range(10)],
+           "stops": [(40.002, -80.0, "a", ""), (40.004, -80.0, "b", ""),
+                     (40.006, -80.0, "c", ""), (40.008, -80.0, "mine", "")]}
+
+    def test_counts_stops_to_yours(self):
+        self.assertEqual(b.stops_away(self.PAT, "mine", 40.0031, -80.0), 3)   # b, c, mine
+        self.assertEqual(b.stops_away(self.PAT, "mine", 40.0001, -80.0), 4)
+        self.assertEqual(b.stops_away(self.PAT, "mine", 40.008, -80.0), 0)
+
+    def test_past_or_unknown(self):
+        self.assertIsNone(b.stops_away(self.PAT, "mine", 40.0091, -80.0))
+        self.assertIsNone(b.stops_away(self.PAT, "zzz", 40.003, -80.0))
+        self.assertIsNone(b.stops_away(None, "mine", 40.0, -80.0))
+
+    def test_vehicle_lookup(self):
+        vs = [{"vid": "12", "lat": "40.1", "lon": "-80.2"}, {"vid": "13", "lat": "x", "lon": "1"}]
+        self.assertEqual(b.vehicle(vs, 12), (40.1, -80.2))
+        self.assertIsNone(b.vehicle(vs, "13"))
+        self.assertIsNone(b.vehicle(vs, "99"))
+
+
 if __name__ == "__main__":
     unittest.main()

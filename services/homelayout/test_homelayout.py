@@ -76,6 +76,21 @@ class TestHomeLayout(unittest.TestCase):
         with self.assertRaises(LayoutError):
             self.layout.add("w", replace="a")                        # full: swap frees only 1
 
+    def test_one_panel_per_layout_outside_the_strip(self):
+        for wid in ("p1", "p2"):
+            self.reg.register(WidgetEntry(id=wid, label=wid, template="panel", provider=P(),
+                                          priority=1, size="panel"))
+        self.assertEqual((self.layout.placed_ids(), self.layout.panel_id()), (["a", "c", "d", "e"], None))
+        self.write({"layouts": {"default": ["a", "c", "d", "e"]}})
+        self.layout.add("p1")                                   # strip is full: a panel still fits
+        self.assertEqual((self.layout.placed_ids(), self.layout.panel_id()), (["a", "c", "d", "e"], "p1"))
+        self.layout.add("p2")
+        self.assertEqual(self.layout.panel_id(), "p2")
+        self.assertNotIn("p1", self.layout.snapshot()["layouts"]["default"])
+        self.assertEqual(self.layout.snapshot()["panels"]["default"], "p2")
+        self.layout.remove("p2")
+        self.assertIsNone(self.layout.panel_id())
+
     def test_active_and_explicit_mode(self):
         self.write({"active": "night", "layouts": {"default": ["a"], "night": ["f"]}})
         self.assertEqual(self.layout.placed_ids(), ["f"])

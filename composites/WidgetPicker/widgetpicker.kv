@@ -189,6 +189,7 @@
                     id: grid
                     cols: 3
                     size_hint_y: None
-                    height: self.minimum_height
+                    # At least the view's height, so a short list sits at the top
+                    height: max(self.minimum_height, self.parent.height if self.parent else 0)
                     spacing: dp(10)
                     padding: 0, 0, dp(6), dp(4)

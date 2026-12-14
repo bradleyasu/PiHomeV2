@@ -33,7 +33,7 @@ from kivy.uix.widget import Widget
 
 from services.homelayout.homelayout import HOME_LAYOUT, MAX_SLOTS, LayoutError
 from theme.theme import Theme
-from util.homewidgets import HOME_WIDGETS, STATUS_NEEDS_SETUP, chip_content
+from util.homewidgets import HOME_WIDGETS, STATUS_NEEDS_SETUP, chip_content, panel_content
 from util.phlog import PIHOME_LOGGER
 
 Builder.load_file("./composites/ContextStrip/contextstrip.kv")
@@ -485,6 +485,8 @@ class ContextStrip(Widget):
         self._tick = None
         self._tones = _tone_colors()
         self._peek = None          # ChipPeek while a chip is opened in place
+        self._panel = None         # HomePanel on the wallpaper (attach_panel)
+        self._panel_id = None
 
         # Edit mode state
         self.editing = False
@@ -498,6 +500,53 @@ class ContextStrip(Widget):
         self.bind(size=self._relayout, pos=self._relayout)
         HOME_WIDGETS.add_listener(self._on_registry)
         HOME_LAYOUT.add_listener(self._layout_trigger)
+
+    # ── The Home panel (one larger card on the wallpaper, driven like a chip) ──
+
+    def attach_panel(self, panel):
+        self._panel = panel
+        panel.on_tap = lambda: self._chip_action(panel, hold=False)
+        panel.on_edit_tap = self._on_panel_edit_tap
+        panel.on_remove = lambda: self._panel_id and self._layout_op(
+            HOME_LAYOUT.remove, self._panel_id, mode=self._mode)
+        panel.accent_color = _accent()
+
+    def _on_panel_edit_tap(self):
+        if not self.editing:
+            return
+        if self._panel_id is None:
+            if self._on_add:
+                self._on_add("panel")
+        elif self._on_replace:
+            self._on_replace(self._panel_id)
+
+    def _sync_panel(self):
+        try:
+            pid = HOME_LAYOUT.panel_id(self._mode)
+        except Exception as e:
+            PIHOME_LOGGER.error(f"ContextStrip: panel read failed: {e}")
+            pid = None
+        changed = pid != self._panel_id
+        self._panel_id = pid
+        panel = self._panel
+        if panel is not None:
+            panel.widget_id = pid or ""
+            panel.editing = self.editing
+            panel.empty_slot = self.editing and pid is None
+            panel.shown = bool(pid) or self.editing
+        return changed
+
+    def _visible_ids(self):
+        return list(self._shown) + ([self._panel_id] if self._panel_id else [])
+
+    def _draw_panel(self):
+        from composites.ContextStrip.homepanel import apply_panel
+        entry = HOME_WIDGETS.get(self._panel_id) if self._panel_id else None
+        if self._panel is None or entry is None:
+            return
+        status, payload = HOME_WIDGETS.read(self._panel_id)
+        HOME_WIDGETS.remember(self._panel_id, (status, payload))
+        apply_panel(self._panel, panel_content(status, payload, entry.label), self._tones)
 
     # ── Layout ──
 
@@ -564,6 +613,9 @@ class ContextStrip(Widget):
             PIHOME_LOGGER.error(f"ContextStrip: layout read failed: {e}")
             ids, slots = [], MAX_SLOTS
         shown = shown_ids(ids, self._media, self.editing, HOME_WIDGETS.units)
+        panel_changed = self._sync_panel()
+        if panel_changed and self._visible:
+            HOME_WIDGETS.set_visible(self._visible_ids())
         if force or ids != self._placed or shown != self._shown:
             self._drag = None
             self.clear_widgets()
@@ -587,12 +639,13 @@ class ContextStrip(Widget):
             self._place()
             self._apply_selection()
             if self._visible:
-                HOME_WIDGETS.set_visible(shown)
+                HOME_WIDGETS.set_visible(self._visible_ids())
         # Outside the rebuild branch: the first refresh of an empty layout
         # matches the initial [] state and skips the rebuild.
         self.empty = not self._order
         for wid in self._shown:
             self._draw(wid)
+        self._draw_panel()
 
     def _chip_for(self, widget_id):
         for chip in self._chips[: len(self._shown)]:
@@ -619,6 +672,8 @@ class ContextStrip(Widget):
         for wid in ids:
             if wid in self._shown:
                 self._draw(wid)
+            elif wid == self._panel_id:
+                self._draw_panel()
         # With no saved layout the default fill depends on status (a widget that
         # finishes setup should appear), so re-derive it.
         if not HOME_LAYOUT.has_saved_layout():
@@ -629,7 +684,7 @@ class ContextStrip(Widget):
     def on_home_visible(self):
         self._visible = True
         self.refresh_layout()
-        HOME_WIDGETS.set_visible(self._shown)
+        HOME_WIDGETS.set_visible(self._visible_ids())
         if self._tick is None:
             self._tick = Clock.schedule_interval(self._on_tick, _TICK_SECONDS)
 
@@ -968,3 +1023,6 @@ class ContextStrip(Widget):
             w.accent_color = accent
         for wid in self._shown:
             self._draw(wid)
+        if self._panel is not None:
+            self._panel.accent_color = accent
+            self._draw_panel()

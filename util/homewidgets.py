@@ -45,13 +45,15 @@ _MANIFEST_GLOB = "./screens/*/manifest.json"
 
 # Templates the Home strip can draw today. "media" (Now Playing) and "custom"
 # (screen-drawn widgets) are reserved names for later milestones.
-TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments")
-RESERVED_TEMPLATES = ("media", "custom", "panel")
+TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments", "panel")
+RESERVED_TEMPLATES = ("media", "custom")
 
 # How much of the strip a widget takes: a chip is one of the four slots, a wide
-# widget two. "panel" (a card on the wallpaper) is reserved for later.
-SIZES = {"chip": 1, "wide": 2}
-RESERVED_SIZES = ("panel",)
+# widget two. A panel is a card on the wallpaper (one per layout), not in the strip.
+SIZES = {"chip": 1, "wide": 2, "panel": 0}
+RESERVED_SIZES = ()
+MAX_PANEL_ROWS = 3
+MAX_TRACK_STOPS = 8
 
 MAX_MARKS = 12           # timeline marks drawn
 MAX_BARS = 48
@@ -143,8 +145,12 @@ class WidgetEntry:
 
     @property
     def units(self):
-        """Strip slots this widget takes."""
+        """Strip slots this widget takes (0 for a panel)."""
         return SIZES.get(self.size, 1)
+
+    @property
+    def is_panel(self):
+        return self.size == "panel"
 
 
 def _kivy_scheduler(fn):
@@ -268,6 +274,10 @@ class HomeWidgetRegistry:
         """Strip slots *widget_id* takes (1 for an unknown id)."""
         entry = self._entries.get(widget_id)
         return entry.units if entry is not None else 1
+
+    def is_panel(self, widget_id):
+        entry = self._entries.get(widget_id)
+        return entry is not None and entry.is_panel
 
     def _log_broken(self, widget_id, method, err):
         if widget_id not in self._broken:
@@ -529,6 +539,62 @@ def parse_segments(payload):
             "active": bool(payload.get("active")) and done < total}
 
 
+def parse_track(value):
+    """Panel ``track``: stops leading to yours, and where the vehicle is.
+
+    ``{"stops": n, "at": position, "left"?, "right"?}`` -> dict or None. *n* dots
+    (2..8), the last being your stop; *at* is the vehicle between dot 0 and n-1."""
+    if not isinstance(value, dict):
+        return None
+    n, at = _num(value.get("stops")), _num(value.get("at"))
+    if n is None or at is None or n < 2:
+        return None
+    n = min(MAX_TRACK_STOPS, int(n))
+    return {"stops": n, "at": max(0.0, min(n - 1.0, at)),
+            "left": ascii_text(value.get("left", ""))[:28], "right": ascii_text(value.get("right", ""))[:14]}
+
+
+def panel_content(status, payload, label=""):
+    """Turn a panel widget's status + payload into what the Home panel draws.
+
+    Keys: ``key``, ``tone``, ``badge`` ((text, tone) or None), ``hero``,
+    ``hero_unit``, ``lead``, ``title``, ``subtitle``, ``track`` (see
+    :func:`parse_track`) and ``rows`` (up to 3: lead, label, value, sub).
+    Needs-setup and offline come back as a title so the card still reads. Pure.
+    """
+    out = {"key": ascii_text(label).upper(), "tone": "default", "badge": None, "hero": "",
+           "hero_unit": "", "lead": None, "title": "", "subtitle": "", "track": None, "rows": []}
+    if status == STATUS_NEEDS_SETUP:
+        return dict(out, title="Set up in Settings", tone="warn")
+    if status != STATUS_OK:
+        return dict(out, title="Offline")
+    payload = payload or {}
+    out["key"] = ascii_text(payload.get("key", "")).upper() or out["key"]
+    tone = payload.get("tone", "accent")
+    out["tone"] = tone if tone in TONES else "accent"
+    badge = payload.get("badge")
+    if isinstance(badge, dict) and ascii_text(badge.get("text", "")):
+        bt = badge.get("tone", "good")
+        out["badge"] = (ascii_text(badge["text"])[:12], bt if bt in TONES else "good")
+    out["hero"] = ascii_text(payload.get("hero", ""))[:4]
+    out["hero_unit"] = ascii_text(payload.get("hero_unit", ""))[:6] if out["hero"] else ""
+    out["lead"] = parse_lead(payload.get("lead"))
+    out["title"] = ascii_text(payload.get("title", "")) or ascii_text(payload.get("empty", "")) or "--"
+    out["subtitle"] = ascii_text(payload.get("subtitle", ""))
+    out["track"] = parse_track(payload.get("track"))
+    rows = payload.get("rows")
+    for row in rows if isinstance(rows, (list, tuple)) else []:
+        if len(out["rows"]) >= MAX_PANEL_ROWS:
+            break
+        if not isinstance(row, dict):
+            continue
+        item = {"lead": parse_lead(row.get("lead")), "label": ascii_text(row.get("label", "")),
+                "value": ascii_text(row.get("value", "")), "sub": ascii_text(row.get("sub", ""))[:16]}
+        if item["label"] or item["value"]:
+            out["rows"].append(item)
+    return out
+
+
 def chip_content(template, status, payload, label=""):
     """Turn a widget's status + payload into what a chip draws.
 
@@ -648,6 +714,8 @@ def validate_declaration(decl):
         return f"size '{size}' is not available yet"
     if size not in SIZES:
         return f"unknown size '{size}' (use one of: {', '.join(SIZES)})"
+    if (size == "panel") != (decl["template"] == "panel"):
+        return "the 'panel' template goes with \"size\": \"panel\" (and only there)"
     tap = decl.get("tap")
     if tap is not None and not (isinstance(tap, dict) and ("screen" in tap or "event" in tap)):
         return "'tap' must be {\"screen\": ...} or {\"event\": {...}}"
