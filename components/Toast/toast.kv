@@ -3,71 +3,77 @@
 #:import sp kivy.metrics.sp
 
 <Toast>:
-    size_hint: None, None
-    size: self.size
-    pos: self.pos
-    opacity: self.opacity
-    canvas:
-        Scale:
-            origin: self.center
-            xyz: [1, self.zoom, 1]
-
-        # Background fill
+    canvas.before:
+        # Soft shadow
         Color:
-            rgba: self.background_color
+            rgba: 0, 0, 0, 0.22
         RoundedRectangle:
+            pos: self.x, self.y - dp(3)
+            size: self.width, self.height
+            radius: [self.height / 2.0]
+        # Glass
+        Color:
+            rgba: self.fill_color
+        RoundedRectangle:
+            pos: self.pos
             size: self.size
-            pos: self.x, self.y + self.y_pos_offset
-            radius: [dp(10)]
-
-        # Border outline
+            radius: [self.height / 2.0]
         Color:
             rgba: self.border_color
         Line:
-            rounded_rectangle: [self.x, self.y + self.y_pos_offset, self.width, self.height, dp(10)]
+            rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2.0]
             width: dp(1)
+        # Icon circle, in the tone colour
+        Color:
+            rgba: self.tone_color[0], self.tone_color[1], self.tone_color[2], 0.20 * self.content_alpha
+        Ellipse:
+            pos: self.x + dp(10), self.center_y - dp(15)
+            size: dp(30), dp(30)
+        # Timer line along the bottom
+        Color:
+            rgba: self.tone_color[0], self.tone_color[1], self.tone_color[2], (0.8 * self.content_alpha) if self.has_timer else 0
+        Rectangle:
+            pos: self.x + dp(22), self.y + dp(1)
+            size: max(0, (self.width - dp(44)) * self.frac), dp(2)
 
-    BoxLayout:
-        orientation: "horizontal"
-        size: root.size
-        size_hint: None, None
-        pos: root.x, root.y + root.y_pos_offset
-        padding: dp(14), dp(8), dp(14), dp(8)
-        spacing: dp(10)
+    Label:
+        text: root.icon
+        font_name: "MaterialIcons"
+        font_size: sp(17)
+        color: root.tone_color[0], root.tone_color[1], root.tone_color[2], root.content_alpha
+        size: dp(30), dp(30)
+        pos: root.x + dp(10), root.center_y - dp(15)
+        halign: "center"
+        valign: "middle"
+        text_size: self.size
 
-        # Level icon
-        Label:
-            text: root.icon
-            font_name: "MaterialIcons"
-            font_size: sp(20)
-            color: root.text_color
-            size_hint_x: None
-            width: dp(24)
-            halign: "center"
-            valign: "middle"
-            text_size: self.size
+    Label:
+        text: root.text
+        font_name: "NunitoSemiBold"
+        font_size: sp(14.5)
+        color: root.text_color[0], root.text_color[1], root.text_color[2], root.content_alpha
+        size: root.text_width, root.height
+        pos: root.x + dp(52), root.y
+        halign: "left"
+        valign: "middle"
+        text_size: self.size
+        shorten: True
+        shorten_from: "right"
+        max_lines: 1
 
-        # Toast text
-        Label:
-            text: root.text
-            font_name: "Nunito"
-            font_size: sp(13)
-            color: root.text_color
-            halign: "left"
-            valign: "middle"
-            text_size: self.width, None
-            shorten: True
-            shorten_from: "right"
-            max_lines: 2
-
-        # Dismiss hint
-        Label:
-            text: "\ue5cd"
-            font_name: "MaterialIcons"
-            font_size: sp(16)
-            color: root.text_color[0], root.text_color[1], root.text_color[2], 0.5
-            size_hint_x: None
-            width: dp(20)
-            halign: "center"
-            valign: "middle"
-            text_size: self.size
+    # Repeat count, e.g. x3
+    Label:
+        text: root.count_text
+        font_name: "NunitoExtraBold"
+        font_size: sp(11.5)
+        color: 1, 1, 1, root.content_alpha
+        size: (self.texture_size[0] + dp(14), dp(20)) if root.count_text else (0, 0)
+        pos: root.right - dp(18) - self.width, root.center_y - dp(10)
+        opacity: 1 if root.count_text else 0
+        canvas.before:
+            Color:
+                rgba: 1, 1, 1, 0.12 * root.content_alpha
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(10)]

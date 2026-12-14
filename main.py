@@ -58,7 +58,7 @@ from kivy.uix.floatlayout import FloatLayout
 from components.Image.networkimage import NetworkImage
 from kivy.graphics import Line
 
-from components.Toast.toast import Toast
+from components.Toast.toast import ToastStack
 from components.Keyboard.keyboard import ensure_keyboard_attached
 
 from kivy.core.window import Window
@@ -80,7 +80,6 @@ Window.softinput_mode = 'below_target'
 class PiHome(App):
 
     app_menu_open = False
-    toast_open = False
     web_conf = None
     _last_bg_path = None
 
@@ -91,7 +90,7 @@ class PiHome(App):
 
         self.height = CONFIG.get_int('window', 'height', 480)
         self.width = CONFIG.get_int('window', 'width', 800)
-        self.toast = Toast(on_reset=self.remove_toast)
+        self.toast = ToastStack(app_layout=self.layout)
 
         self.menu_button = Hamburger()
 
@@ -293,20 +292,12 @@ class PiHome(App):
         get_app().stop()
         sys.exit("PiHome Terminated")
 
-    def remove_toast(self):
-        self.toast_open = False
-        self.layout.remove_widget(self.toast)
-
     def show_toast(self, label, level = "info", timeout = 5):
+        """Show a toast (components/Toast). Safe from any thread."""
         if self.toast is None:
-            print("Failed to show toast: {}".format(label))
+            PIHOME_LOGGER.warn("Failed to show toast: {}".format(label))
             return False
-        if self.toast_open is True:
-            self.remove_toast()
-        self.toast_open = True
-        self.layout.add_widget(self.toast)
-        self.toast.pop(label=label, level=level, timeout=timeout)
-        return True
+        return self.toast.show(label, level=level, timeout=timeout)
 
 
     def update_conf(self, json):

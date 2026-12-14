@@ -36,6 +36,6 @@ class ToastEvent(PihomeEvent):
         return {
             "type": self.type,
             "message": self.type_def("string", required=True, description="The toast message text"),
-            "level": self.type_def("option", required=False, description="Toast level", options=["info", "warning", "error", "success"]),
-            "timeout": self.type_def("number", required=False, description="Duration in seconds to display the toast"),
+            "level": self.type_def("option", required=False, description="Toast tone (warn, danger and done are accepted as aliases)", options=["info", "success", "warning", "error"]),
+            "timeout": self.type_def("number", required=False, description="Seconds to show it; 0 keeps it until tapped (default 5)"),
         }

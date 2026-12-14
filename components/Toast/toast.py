@@ -1,113 +1,339 @@
-from kivy.lang import Builder
-from theme.theme import Theme
-from kivy.properties import ColorProperty, NumericProperty, StringProperty
+"""Toasts: dark glass pills that stack at the bottom of the screen.
+
+``ToastStack`` is the one instance the app owns (``PiHome.toast``). Anything
+that calls :func:`util.helpers.toast` or sends the ``toast`` event ends up in
+:meth:`ToastStack.show`. Which toasts are on screen, and in what order, is
+decided by :class:`components.Toast.toastmodel.ToastQueue`; this module only
+draws it.
+
+Placement: on Home the stack sits right-aligned just above the context strip,
+clear of the clock; on every other screen it sits bottom centre. Up to three
+show at once, newest in front, older ones peeking out behind it. A toast that
+is already showing bumps a count ("x3") instead of stacking again. Touching the
+stack dismisses the front toast.
+"""
+
+import threading
+
 from kivy.animation import Animation
 from kivy.clock import Clock
+from kivy.core.text import Label as CoreLabel
+from kivy.lang import Builder
+from kivy.metrics import dp, sp
+from kivy.properties import ColorProperty, NumericProperty, StringProperty, BooleanProperty
 from kivy.uix.widget import Widget
-from kivy.metrics import dp
+
+from components.Toast.toastmodel import ToastQueue, ToastSpec, TONE_ICONS
+from theme.theme import Theme
 
 Builder.load_file("./components/Toast/toast.kv")
 
-LEVEL_ICONS = {
-    "info":    "\ue88e",   # info
-    "default": "\ue88e",
-    "warn":    "\ue002",   # warning
-    "warning": "\ue002",
-    "error":   "\ue000",   # error
-    "danger":  "\ue000",
-    "success": "\ue86c",   # check_circle
-    "done":    "\ue86c",
-}
+HOME_SCREEN = "_home"
+
+PILL_H = dp(50)
+FONT_SIZE = sp(14.5)
+PAD_L = dp(10)         # left edge to the icon circle
+ICON = dp(30)          # icon circle
+GAP = dp(12)
+PAD_R = dp(18)
+BADGE_GAP = dp(8)
+MIN_W = dp(200)
+MAX_W = dp(560)        # other screens
+MAX_W_HOME = dp(470)   # on Home: right-aligned, must clear the clock
+
+EDGE = dp(16)          # from the screen edge
+HOME_BOTTOM = dp(92)   # on Home: above the context strip
+PEEK = dp(9)           # how far each older toast shows above the one in front
+SHRINK = 0.05          # each older toast is this much narrower
+BACK_OPACITY = (1.0, 0.78, 0.5)
+
+ENTER_S = 0.28
+MOVE_S = 0.22
+LEAVE_S = 0.22
+
+# The glass stays dark in both themes, like the Home chips.
+GLASS = [0.11, 0.11, 0.12, 0.95]
+GLASS_BORDER = [1, 1, 1, 0.10]
+
+
+def tone_colors():
+    """Tone colours lifted toward white so they read on the dark glass."""
+    th = Theme()
+
+    def lift(token):
+        r, g, b = th.get_color(token)[:3]
+        return [r + (1 - r) * 0.4, g + (1 - g) * 0.4, b + (1 - b) * 0.4, 1]
+
+    return {
+        "info": lift(th.ALERT_INFO),
+        "success": lift(th.ALERT_SUCCESS),
+        "warning": lift(th.ALERT_WARNING),
+        "error": lift(th.ALERT_DANGER),
+    }
+
+
+TEXT_FONT = "NunitoSemiBold"
+BADGE_FONT = "NunitoExtraBold"
+
+
+def _text_width(text, font=TEXT_FONT, size=FONT_SIZE):
+    label = CoreLabel(text=text, font_name=font, font_size=size)
+    label.refresh()
+    return label.texture.size[0] if label.texture else 0
 
 
 class Toast(Widget):
-    theme = Theme()
+    """One pill. Its position, size and depth are set by the stack."""
+
     text = StringProperty("")
-    icon = StringProperty(LEVEL_ICONS["info"])
-    text_color = ColorProperty(theme.get_color(theme.TEXT_PRIMARY))
-    background_color = ColorProperty(theme.get_color(theme.ALERT_INFO, 0.92))
-    border_color = ColorProperty(theme.get_color(theme.ALERT_INFO, 0.35))
-    info_color = ColorProperty(theme.get_color(theme.ALERT_INFO, 0.92))
-    warning_color = ColorProperty(theme.get_color(theme.ALERT_WARNING, 0.92))
-    error_color = ColorProperty(theme.get_color(theme.ALERT_DANGER, 0.92))
-    success_color = ColorProperty(theme.get_color(theme.ALERT_SUCCESS, 0.92))
-    info_border = ColorProperty(theme.get_color(theme.ALERT_INFO, 0.35))
-    warning_border = ColorProperty(theme.get_color(theme.ALERT_WARNING, 0.35))
-    error_border = ColorProperty(theme.get_color(theme.ALERT_DANGER, 0.35))
-    success_border = ColorProperty(theme.get_color(theme.ALERT_SUCCESS, 0.35))
-    zoom = NumericProperty(0.8)
-    opacity = NumericProperty(0)
-    y_pos_offset = NumericProperty(-20)
+    icon = StringProperty(TONE_ICONS["info"])
+    count_text = StringProperty("")
+    tone_color = ColorProperty([1, 1, 1, 1])
+    fill_color = ColorProperty(GLASS)
+    border_color = ColorProperty(GLASS_BORDER)
+    text_color = ColorProperty([1, 1, 1, 1])
 
-    _scheduled_events = []
-    _dismissed = False
+    frac = NumericProperty(1.0)          # timer line, 1 -> 0
+    has_timer = BooleanProperty(True)
+    content_alpha = NumericProperty(1.0)  # 0 while behind another toast
+    text_width = NumericProperty(0)      # room left for the message
 
-    def __init__(self, on_reset, size=(dp(740), dp(50)), pos=(dp(30), dp(30)), **kwargs):
-        super(Toast, self).__init__(**kwargs)
-        self.size = size
-        self.pos = pos
-        self.on_reset = on_reset
-        self._scheduled_events = []
-        self._dismissed = False
-
-    def pop(self, label, level="info", timeout=5):
-        self._cancel_pending()
-        self._dismissed = False
-
-        Animation.cancel_all(self)
+    def __init__(self, spec, tones, **kwargs):
+        super().__init__(**kwargs)
+        self.size_hint = (None, None)
+        self.spec = spec
         self.opacity = 0
-        self.zoom = 0.8
-        self.y_pos_offset = -20
+        self._running = False
+        self.apply(spec, tones)
 
-        self.text = label
-        self.icon = LEVEL_ICONS.get(level, LEVEL_ICONS["info"])
+    # ── content ──
 
-        if level in ("info", "default"):
-            self.background_color = self.info_color
-            self.border_color = self.info_border
-        elif level in ("warn", "warning"):
-            self.background_color = self.warning_color
-            self.border_color = self.warning_border
-        elif level in ("error", "danger"):
-            self.background_color = self.error_color
-            self.border_color = self.error_border
-        elif level in ("success", "done"):
-            self.background_color = self.success_color
-            self.border_color = self.success_border
+    def apply(self, spec, tones):
+        self.spec = spec
+        self.text = spec.message
+        self.icon = TONE_ICONS.get(spec.tone, TONE_ICONS["info"])
+        self.tone_color = tones.get(spec.tone, tones["info"])
+        self.count_text = ("x%d" % spec.count) if spec.count > 1 else ""
+        self.has_timer = spec.timeout > 0
 
-        ev1 = Clock.schedule_once(lambda _: self._animate_in(), 0.1)
-        self._scheduled_events.append(ev1)
+    def natural_width(self, max_w):
+        fixed = PAD_L + ICON + GAP + PAD_R
+        if self.count_text:
+            fixed += BADGE_GAP + _text_width(self.count_text, font=BADGE_FONT, size=sp(11.5)) + dp(14)
+        want = fixed + _text_width(self.text) + dp(2)
+        width = max(MIN_W, min(max_w, want))
+        self.text_width = max(dp(40), width - fixed)
+        return width
 
-        if timeout > 0:
-            ev2 = Clock.schedule_once(lambda _: self._dismiss(), timeout)
-            self._scheduled_events.append(ev2)
+    # ── timer ──
+
+    def start_timer(self, restart=False):
+        """Run (or resume) the countdown; only the front toast runs one."""
+        if not self.has_timer:
+            return
+        if restart:
+            self.stop_timer()
+            self.frac = 1.0
+        if self._running:
+            return
+        # A toast that waited behind others gets at least a moment once in front.
+        remaining = max(self.frac * self.spec.timeout, min(2.5, self.spec.timeout))
+        self.frac = min(1.0, remaining / self.spec.timeout)
+        anim = Animation(frac=0, d=remaining)
+        anim.bind(on_complete=self._timer_done)
+        self._running = True
+        anim.start(self)
+
+    def stop_timer(self):
+        Animation.cancel_all(self, "frac")
+        self._running = False
+
+    def _timer_done(self, *_):
+        if not self._running:
+            return
+        self._running = False
+        if self.parent is not None:
+            self.parent.dismiss(self.spec.key)
+
+
+class ToastStack(Widget):
+    """Owns the toasts on screen. Mounted on the app's root layout while any show."""
+
+    def __init__(self, app_layout=None, **kwargs):
+        super().__init__(**kwargs)
+        self.size_hint = (None, None)
+        self.size = (0, 0)
+        self.queue = ToastQueue()
+        self.toasts = {}          # spec.key -> Toast
+        self._layout = app_layout
+        self._tones = tone_colors()
+        self._watching = False
+        self._touch = None
+
+    # ── public ──
+
+    def show(self, message, level="info", timeout=5):
+        """Show a toast. Safe from any thread; returns True once scheduled."""
+        if threading.current_thread() is not threading.main_thread():
+            Clock.schedule_once(lambda dt: self._show(message, level, timeout), 0)
+        else:
+            self._show(message, level, timeout)
+        return True
+
+    def dismiss(self, key=None):
+        """Dismiss one toast (the front one when *key* is None)."""
+        if key is None:
+            front = self.queue.front
+            if front is None:
+                return False
+            key = front.key
+        if not self.queue.remove(key):
+            return False
+        toast = self.toasts.pop(key, None)
+        if toast is not None:
+            self._leave(toast)
+        self._arrange()
+        return True
+
+    def clear(self):
+        for spec in list(self.queue.items):
+            self.dismiss(spec.key)
+
+    # ── internals ──
+
+    def _show(self, message, level, timeout):
+        spec = ToastSpec(message, level, timeout)
+        if not spec.message:
+            return
+        self._tones = tone_colors()
+        self._mount()
+        shown, dropped = self.queue.push(spec)
+        for old in dropped:
+            toast = self.toasts.pop(old.key, None)
+            if toast is not None:
+                self._leave(toast)
+        if shown is spec:
+            toast = Toast(spec, self._tones)
+            self.toasts[spec.key] = toast
+            self.add_widget(toast, index=len(self.children))   # drawn behind the rest
+            self._arrange(entering=toast)
+        else:
+            toast = self.toasts[shown.key]
+            toast.apply(shown, self._tones)
+            toast.stop_timer()
+            toast.frac = 1.0
+            self._arrange()
+
+    def _mount(self):
+        layout = self._layout
+        if layout is None:
+            from util.helpers import get_app
+            layout = get_app().layout
+            self._layout = layout
+        if self.parent is None:
+            layout.add_widget(self)
+        elif layout.children and layout.children[0] is not self:
+            # Something was mounted above us since: come back on top.
+            layout.remove_widget(self)
+            layout.add_widget(self)
+        if not self._watching:
+            try:
+                from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
+                PIHOME_SCREEN_MANAGER.bind(current=lambda *_: self._arrange())
+            except Exception:
+                pass
+            self._watching = True
+
+    def _unmount(self):
+        if self.parent is not None and not self.queue.items and not self.children:
+            self.parent.remove_widget(self)
+
+    def _on_home(self):
+        try:
+            from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
+            return PIHOME_SCREEN_MANAGER.current == HOME_SCREEN
+        except Exception:
+            return False
+
+    def _anchor(self):
+        """(x_of(width), bottom, max_width) for the current screen."""
+        screen_w = self._layout.width if self._layout is not None else dp(800)
+        if self._on_home():
+            return (lambda w: screen_w - EDGE - w), HOME_BOTTOM, MAX_W_HOME
+        return (lambda w: (screen_w - w) / 2.0), EDGE, min(MAX_W, screen_w - 2 * EDGE)
+
+    def _arrange(self, entering=None):
+        if not self.queue.items:
+            return
+        x_of, bottom, max_w = self._anchor()
+        front_w = None
+        for depth, spec in enumerate(self.queue.items):
+            toast = self.toasts.get(spec.key)
+            if toast is None:
+                continue
+            natural = toast.natural_width(max_w)
+            if depth == 0:
+                front_w = natural
+                width, height = natural, PILL_H
+            else:
+                scale = 1 - SHRINK * depth
+                width, height = front_w * scale, PILL_H * scale
+            target = dict(
+                x=x_of(width),
+                y=bottom + PEEK * depth + (PILL_H - height),
+                width=width,
+                height=height,
+                opacity=BACK_OPACITY[min(depth, len(BACK_OPACITY) - 1)],
+                content_alpha=1.0 if depth == 0 else 0.0,
+            )
+            # Draw order: the front toast last (on top)
+            self.remove_widget(toast)
+            self.add_widget(toast, index=depth)
+            Animation.cancel_all(toast, "x", "y", "width", "height", "opacity", "content_alpha")
+            if toast is entering:
+                toast.pos = (target["x"], target["y"] - dp(16))
+                toast.size = (target["width"], target["height"])
+                toast.content_alpha = target["content_alpha"]
+                Animation(t="out_cubic", d=ENTER_S, **target).start(toast)
+            else:
+                Animation(t="out_cubic", d=MOVE_S, **target).start(toast)
+            if depth == 0:
+                toast.start_timer(restart=toast is entering)
+            else:
+                toast.stop_timer()
+
+    def _leave(self, toast):
+        toast.stop_timer()
+        Animation.cancel_all(toast)
+        anim = Animation(opacity=0, y=toast.y - dp(10), t="out_cubic", d=LEAVE_S)
+        anim.bind(on_complete=lambda *_: self._remove(toast))
+        anim.start(toast)
+
+    def _remove(self, toast):
+        if toast.parent is self:
+            self.remove_widget(toast)
+        self._unmount()
+
+    # ── touch: anywhere on the stack dismisses the front toast ──
+
+    def _hit(self, touch):
+        return any(t.collide_point(*touch.pos) for t in self.toasts.values())
 
     def on_touch_down(self, touch):
-        if self.collide_point(*touch.pos):
-            self._dismiss()
+        if self.queue.items and self._hit(touch):
+            touch.grab(self)
+            self._touch = touch.uid
             return True
+        return False
 
-    def _animate_in(self):
-        anim = Animation(y_pos_offset=0, t='out_expo', d=0.3)
-        anim &= Animation(opacity=1, t='out_cubic', d=0.3)
-        anim &= Animation(zoom=1, t='out_expo', d=0.3)
-        anim.start(self)
+    def on_touch_move(self, touch):
+        return touch.grab_current is self
 
-    def _dismiss(self):
-        if self._dismissed:
-            return
-        self._dismissed = True
-        self._cancel_pending()
-
-        anim = Animation(opacity=0, t='out_cubic', d=0.4)
-        anim &= Animation(y_pos_offset=-10, t='out_cubic', d=0.4)
-        anim.bind(on_complete=lambda *_: self._on_dismiss_complete())
-        anim.start(self)
-
-    def _on_dismiss_complete(self):
-        self.on_reset()
-
-    def _cancel_pending(self):
-        for ev in self._scheduled_events:
-            ev.cancel()
-        self._scheduled_events.clear()
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            if self._touch == touch.uid:
+                self._touch = None
+                self.dismiss()
+            return True
+        return False

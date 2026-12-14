@@ -380,6 +380,11 @@ def _on_data(self, result):
 from util.helpers import toast
 toast("Data updated!", "info", 3)   # levels: "info", "warning", "error", "success"
 ```
+Toasts are dark glass pills (`components/Toast/`): bottom centre, or right-aligned above the
+context strip on Home. Up to 3 stack, newest in front; the same message again shows a count
+(x3) instead of stacking. `toast()` is safe from any thread, `timeout=0` keeps it until tapped,
+`warn`/`danger`/`done` are aliases, and text is forced to ASCII. Stacking rules live in
+the Kivy-free `toastmodel.py` (tests: `components/Toast/test_toastmodel.py`).
 
 **Screen-specific sound effects:**
 
