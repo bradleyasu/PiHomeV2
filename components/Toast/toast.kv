@@ -20,14 +20,16 @@
             radius: [self.height / 2.0]
         Color:
             rgba: self.border_color
+        # Width exactly 1: a wider translucent Line is drawn through the stencil
+        # buffer, which the app root doesn't have on the Pi (the screen goes black).
         Line:
             rounded_rectangle: [self.x, self.y, self.width, self.height, self.height / 2.0]
-            width: dp(1)
+            width: 1
         # Icon circle, in the tone colour
         Color:
-            rgba: self.tone_color[0], self.tone_color[1], self.tone_color[2], 0 if self.spinning else 0.20 * self.content_alpha
+            rgba: self.tone_color[0], self.tone_color[1], self.tone_color[2], 0.20 * self.content_alpha
         Ellipse:
-            pos: self.x + dp(10), self.center_y - dp(15)
+            pos: self.x + dp(10), self.center_y - dp(15) + (dp(3) if self.has_progress else 0)
             size: dp(30), dp(30)
         # Timer line along the bottom
         Color:
@@ -38,27 +40,14 @@
         # Progress: a track and a fill
         Color:
             rgba: 1, 1, 1, (0.12 * self.content_alpha) if self.has_progress else 0
-        RoundedRectangle:
+        Rectangle:
             pos: self.x + dp(16), self.y + dp(6)
             size: max(0, self.width - dp(32)), dp(3)
-            radius: [dp(1.5)]
         Color:
             rgba: self.tone_color[0], self.tone_color[1], self.tone_color[2], self.content_alpha if self.has_progress else 0
-        RoundedRectangle:
+        Rectangle:
             pos: self.x + dp(16), self.y + dp(6)
             size: max(0, (self.width - dp(32)) * self.progress), dp(3)
-            radius: [dp(1.5)]
-        # Spinner, in place of the icon while there is progress
-        Color:
-            rgba: 1, 1, 1, (0.15 * self.content_alpha) if self.spinning else 0
-        Line:
-            circle: (self.x + dp(25), self.center_y + (dp(3) if self.has_progress else 0), dp(10))
-            width: dp(1.3)
-        Color:
-            rgba: self.tone_color[0], self.tone_color[1], self.tone_color[2], self.content_alpha if self.spinning else 0
-        Line:
-            circle: (self.x + dp(25), self.center_y + (dp(3) if self.has_progress else 0), dp(10), self.spin, self.spin + 100)
-            width: dp(1.3)
         # Action button
         Color:
             rgba: 1, 1, 1, (0.10 * self.content_alpha) if self.action_text else 0
@@ -68,12 +57,19 @@
             radius: [dp(17)]
 
     Label:
-        text: root.icon
+        text: "\ue863" if root.spinning else root.icon
         font_name: "MaterialIcons"
-        font_size: sp(17)
-        color: root.tone_color[0], root.tone_color[1], root.tone_color[2], 0 if root.spinning else root.content_alpha
+        font_size: sp(21) if root.spinning else sp(17)
+        color: root.tone_color[0], root.tone_color[1], root.tone_color[2], root.content_alpha
         size: dp(30), dp(30)
-        pos: root.x + dp(10), root.center_y - dp(15)
+        pos: root.x + dp(10), root.center_y - dp(15) + (dp(3) if root.has_progress else 0)
+        canvas.before:
+            PushMatrix
+            Rotate:
+                angle: -root.spin if root.spinning else 0
+                origin: self.center
+        canvas.after:
+            PopMatrix
         halign: "center"
         valign: "middle"
         text_size: self.size
