@@ -123,7 +123,9 @@ class TestHomeCards(unittest.TestCase):
 
     def test_panel_offline(self):
         p = panel_content(STATUS_OK, panel_chip(new_snapshot(), [], "X1-Carbon"))
-        self.assertEqual(p["title"], "Printer offline")
+        self.assertEqual((p["title"], p["hidden"]), ("Printer offline", True))
+        p = panel_content(STATUS_OK, panel_chip(self.running(), [], "X1-Carbon"))
+        self.assertFalse(p["hidden"])
 
     def test_finish_timeline(self):
         c = finish_chip(self.running(), NOW - 62 * 60, NOW)

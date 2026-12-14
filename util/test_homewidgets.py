@@ -320,6 +320,13 @@ class GraphicTemplatesTest(unittest.TestCase):
 
 
 class PanelContentTest(unittest.TestCase):
+    def test_panel_hide(self):
+        self.assertTrue(panel_content(STATUS_OK, {"title": "Off", "hide": True})["hidden"])
+        self.assertFalse(panel_content(STATUS_OK, {"title": "On"})["hidden"])
+        self.assertFalse(panel_content(STATUS_OK, {"title": "x", "hide": "yes"})["hidden"])
+        # Setup and offline states always show, so the user can see what's wrong.
+        self.assertFalse(panel_content(STATUS_NEEDS_SETUP, {"hide": True})["hidden"])
+
     def test_full_panel(self):
         c = panel_content(STATUS_OK, {
             "key": "prt - leave in", "badge": {"text": "Live"}, "hero": "13", "hero_unit": "min",

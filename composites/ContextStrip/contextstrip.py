@@ -492,6 +492,7 @@ class ContextStrip(Widget):
         self.editing = False
         self._on_add = None        # callback(index) -> open picker to add
         self._on_replace = None    # callback(widget_id) -> open picker to replace
+        self._panel_hidden = False  # the placed panel's payload says hide
         self._sel = -1             # selection: slot index, -1 = none shown
         self._lifted = None        # widget id picked up with the knob
         self._drag = None          # {"chip", "touch_x", "chip_x", "moved", "from", "to"}
@@ -533,8 +534,18 @@ class ContextStrip(Widget):
             panel.widget_id = pid or ""
             panel.editing = self.editing
             panel.empty_slot = self.editing and pid is None
-            panel.shown = bool(pid) or self.editing
+            if changed:
+                self._panel_hidden = False
+            self._show_panel()
         return changed
+
+    def _show_panel(self):
+        """Placed panels show unless their payload asked to hide; edit mode shows
+        every one, so a hidden panel can still be removed or swapped."""
+        panel = self._panel
+        if panel is not None:
+            placed = bool(self._panel_id)
+            panel.shown = self.editing or (placed and not self._panel_hidden)
 
     def _visible_ids(self):
         return list(self._shown) + ([self._panel_id] if self._panel_id else [])
@@ -546,7 +557,11 @@ class ContextStrip(Widget):
             return
         status, payload = HOME_WIDGETS.read(self._panel_id)
         HOME_WIDGETS.remember(self._panel_id, (status, payload))
-        apply_panel(self._panel, panel_content(status, payload, entry.label), self._tones)
+        content = panel_content(status, payload, entry.label)
+        apply_panel(self._panel, content, self._tones)
+        if content["hidden"] != self._panel_hidden:
+            self._panel_hidden = content["hidden"]
+            self._show_panel()
 
     # ── Layout ──
 

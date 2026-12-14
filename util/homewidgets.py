@@ -559,16 +559,20 @@ def panel_content(status, payload, label=""):
 
     Keys: ``key``, ``tone``, ``badge`` ((text, tone) or None), ``hero``,
     ``hero_unit``, ``lead``, ``title``, ``subtitle``, ``track`` (see
-    :func:`parse_track`) and ``rows`` (up to 3: lead, label, value, sub).
+    :func:`parse_track`), ``rows`` (up to 3: lead, label, value, sub) and
+    ``hidden``: the payload sent ``"hide": true`` (nothing worth showing now, e.g.
+    the printer is off), so Home leaves the wallpaper bare outside edit mode.
     Needs-setup and offline come back as a title so the card still reads. Pure.
     """
     out = {"key": ascii_text(label).upper(), "tone": "default", "badge": None, "hero": "",
-           "hero_unit": "", "lead": None, "title": "", "subtitle": "", "track": None, "rows": []}
+           "hero_unit": "", "lead": None, "title": "", "subtitle": "", "track": None, "rows": [],
+           "hidden": False}
     if status == STATUS_NEEDS_SETUP:
         return dict(out, title="Set up in Settings", tone="warn")
     if status != STATUS_OK:
         return dict(out, title="Offline")
     payload = payload or {}
+    out["hidden"] = payload.get("hide") is True
     out["key"] = ascii_text(payload.get("key", "")).upper() or out["key"]
     tone = payload.get("tone", "accent")
     out["tone"] = tone if tone in TONES else "accent"

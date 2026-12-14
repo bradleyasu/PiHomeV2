@@ -701,7 +701,9 @@ class StatusWidget(HomeWidgetProvider):
   `key`, `badge`? (`{"text", "tone"}`, e.g. Live), `hero`? (≤4 chars, big) + `hero_unit`?,
   `lead`?, `title`, `subtitle`?, `track`? (`{"stops": 2..8, "at": position, "left", "right"}`:
   dots leading to yours, the last; `at` places the vehicle between them), `rows`? (up to 3:
-  `{"lead"?, "label", "value", "sub"?}`), `empty`?. Drawn by
+  `{"lead"?, "label", "value", "sub"?}`), `empty`?, `hide`? (`true`: nothing worth showing now,
+  so Home leaves the wallpaper bare until a payload without it; still drawn in edit mode, and
+  setup/offline statuses always show. The printer panel hides while the printer is off). Drawn by
   `composites/ContextStrip/homepanel.py`, driven by the ContextStrip like a chip (visibility,
   ticks, taps, edit mode). Reference: `screens/Bus/widgets/panel_widget.py` (it also
   fetches live positions for one route, once a minute, only while visible).

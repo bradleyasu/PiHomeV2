@@ -172,8 +172,9 @@ def panel_chip(snap, history=None, model="", started=None, now=None):
     now = now or time.time()
     key = (model or "Printer").upper()
     if not snap.get("connected"):
+        # Off most of the day: keep the wallpaper bare until it powers on.
         return {"key": key, "tone": "default", "title": "Printer offline",
-                "subtitle": "PiHome will reconnect when it's back"}
+                "subtitle": "Shows here when the printer is on", "hide": True}
     state = snap.get("gcode_state")
     mode = bv.mode(snap)
     spools = snap.get("spools") or []
