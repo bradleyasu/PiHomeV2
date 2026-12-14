@@ -97,19 +97,20 @@ class HaReactEvent(PihomeEvent):
         if entity_options:
             entity_field = self.type_def(
                 "option", True,
-                "HA entity to watch", entity_options,
+                "HA entity to watch", entity_options, label="Entity",
             )
         else:
             # Fall back to free-text entry when no entities are cached, so the
             # event can still be built while HA is offline.
             entity_field = self.type_def(
                 "string", True,
-                "HA entity to watch, e.g. binary_sensor.front_door",
+                "HA entity to watch, e.g. binary_sensor.front_door", label="Entity",
             )
 
         return {
             "type":      self.type,
             "entity_id": entity_field,
-            "state":     self.type_def("string", False, "State that triggers the action; omit to react to any change"),
+            "state":     self.type_def("string", False, "State that triggers the action; omit to react to any change",
+                                     label="Becomes"),
             "action":    self.type_def("event",  True,  "PiHome event dict to execute when the listener fires"),
         }

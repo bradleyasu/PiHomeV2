@@ -33,6 +33,7 @@ headlessly.
 import copy
 import json
 import os
+import sys
 import threading
 import time
 import uuid
@@ -158,7 +159,8 @@ class RuleStore:
     supports_fire = True
 
     def __init__(self, key, label, path, glyph="", describe=None,
-                 key_fn=None, create_event=None, register=True):
+                 key_fn=None, create_event=None, register=True,
+                 examples=None, icon=None, category=None, owner=None):
         """
         key          -- stable identifier, e.g. "bambulab"
         label        -- display name for the Automations section header
@@ -171,12 +173,25 @@ class RuleStore:
                         (e.g. "bambulab_state_alert"). Surfaced to the user by the
                         Automations screen's empty state and by automations_list,
                         so they can see exactly what to send. Always set it.
+        examples     -- ready-made rules offered on the Automations first-run
+                        screen: create-event payloads without "type", e.g.
+                        {"state": "FINISH", "event": {"type": "sfx", ...}}
+        icon, category -- MaterialIcons name and app-menu category for this
+                        store's rules. Leave them out to use the manifest of the
+                        screen whose module created the store (``owner``, found
+                        automatically), so automations look like their app.
         """
         self.key = key
         self.label = label
         self.path = path
         self.glyph = glyph
         self.create_event = create_event
+        self.examples = list(examples or [])
+        self.icon = icon
+        self.category = category
+        # The module that built this store, e.g. screens.BambuLab.services.x:
+        # the Automations screen finds the owning screen's manifest from it.
+        self.owner = owner or sys._getframe(1).f_globals.get("__name__")
         self._describe = describe
         self._key_fn = key_fn or (lambda rule: str(rule.get("id") or ""))
 

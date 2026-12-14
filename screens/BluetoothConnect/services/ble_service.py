@@ -66,10 +66,18 @@ _DEVICES_FILE = "cache/bluetooth_devices.json"
 
 
 def _describe(rule):
-    """Human-readable trigger text for the Automations screen."""
+    """Human-readable trigger text for the Automations screen:
+    'Desk remote sends btn_a', 'Any device sends btn_a'."""
     device = rule.get("device")
-    where = f" from {device}" if device else ""
-    return f"Command '{rule.get('command', '?')}'{where}"
+    name = "Any device"
+    if device:
+        name = device
+        try:
+            known = BLE_SERVICE._devices.get(device) or {}
+            name = known.get("name") or device
+        except Exception:
+            pass
+    return f"{name} sends {rule.get('command', '?')}"
 
 
 # Bindings are keyed by device|command rather than by id, so a token can be bound

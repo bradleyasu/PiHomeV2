@@ -68,6 +68,8 @@ class AirPlayReactEvent(PihomeEvent):
     def to_definition(self):
         return {
             "type":    self.type,
-            "trigger": self.type_def("option", True, "When to fire: 'on_start' or 'on_stop'", ["on_start", "on_stop"]),
+            "trigger": self.type_def("option", True, "When to fire: 'on_start' or 'on_stop'",
+                                     {"on_start": "Starts playing", "on_stop": "Stops playing"},
+                                     label="AirPlay"),
             "event":   self.type_def("event",  True, "PiHome event dict to execute when the listener fires"),
         }

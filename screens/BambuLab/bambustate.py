@@ -106,6 +106,21 @@ TRIGGER_LABELS = {
 }
 
 
+# How each trigger reads after "The printer ..." in forms (Automations, web).
+TRIGGER_PHRASES = {
+    "IDLE":    "Goes idle",
+    "PREPARE": "Starts preparing",
+    "SLICING": "Starts slicing",
+    "RUNNING": "Starts printing",
+    "PAUSE":   "Pauses",
+    "FINISH":  "Finishes a print",
+    "FAILED":  "Fails a print",
+    "ERROR":   "Reports an error",
+    "ONLINE":  "Comes online",
+    "OFFLINE": "Goes offline",
+}
+
+
 def normalize_trigger(value):
     """Map user input onto a canonical trigger token, or None if unrecognized."""
     token = str(value or "").strip().upper().replace("-", "_").replace(" ", "_")

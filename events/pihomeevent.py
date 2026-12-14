@@ -40,13 +40,28 @@ class PihomeEvent():
     def to_definition(self):
         None
     
-    def type_def(self, type, required = True, description = None, options = []):
-        return {
+    def type_def(self, type, required = True, description = None, options = [],
+                 label = None, unit = None, hidden = False):
+        """One field of to_definition().
+
+        The web event builder and the Automations create flow both draw their
+        forms from these. Optional extras, left out of the output when unset:
+        ``label`` a short heading for the field ("Circuit"), ``unit`` shown after
+        a number ("W"), ``hidden`` True to leave the field off on-screen forms.
+        """
+        out = {
             "type": type,
             "required": required,
             "description": description,
             "options": options,
         }
+        if label:
+            out["label"] = label
+        if unit:
+            out["unit"] = unit
+        if hidden:
+            out["hidden"] = True
+        return out
 
     def to_webhook(self):
         return json.dumps({

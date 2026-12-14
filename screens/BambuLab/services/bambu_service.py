@@ -29,6 +29,7 @@ import time
 from kivy.clock import Clock
 
 from screens.BambuLab.bambustate import (
+    TRIGGER_PHRASES,
     TRIGGERS, new_snapshot, normalize_trigger, parse_print, placeholder_values,
     state_label, triggers_fired,
 )
@@ -66,6 +67,9 @@ _CONFIG_POLL = 10
 def _describe(rule):
     """Human-readable trigger text for the Automations screen."""
     trigger = rule.get("state", "?")
+    phrase = TRIGGER_PHRASES.get(trigger)
+    if phrase:
+        return "The printer " + phrase[:1].lower() + phrase[1:]
     return "Printer goes " + state_label(trigger)
 
 
@@ -78,6 +82,11 @@ RULES = RuleStore(
     glyph="",          # print
     describe=_describe,
     create_event="bambulab_state_alert",
+    examples=[
+        {"state": "FINISH", "event": {"type": "sfx", "name": "success"}},
+        {"state": "FAILED", "event": {"type": "toast", "message": "The print failed",
+                                      "level": "warning", "timeout": 8}},
+    ],
 )
 
 

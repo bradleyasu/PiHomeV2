@@ -43,8 +43,12 @@ _STATE_FILE = "cache/emporia_alerts_state.json"
 
 def _describe(rule):
     """Human-readable trigger text for the Automations screen."""
-    return (f"{rule.get('device', '?')} goes {rule.get('direction', 'above')} "
-            f"{rule.get('limit', '?')}W")
+    limit = rule.get("limit", "?")
+    try:
+        limit = f"{float(limit):g}"
+    except (TypeError, ValueError):
+        pass
+    return f"{rule.get('device', '?')} goes {rule.get('direction', 'above')} {limit}W"
 
 
 # Rule storage, validation, cooldown and firing all live in the shared store —
@@ -56,6 +60,11 @@ RULES = RuleStore(
     glyph="",          # flash_on
     describe=_describe,
     create_event="emporia_power_alert",
+    examples=[
+        {"device": "Whole Home", "direction": "above", "limit": 3000, "cooldown": 600,
+         "event": {"type": "toast", "message": "Using over 3000W",
+                   "level": "warning", "timeout": 8}},
+    ],
 )
 
 # Channel numbers Emporia uses for the whole-home (summed mains) total.

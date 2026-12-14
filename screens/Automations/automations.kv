@@ -10,145 +10,233 @@
             size: self.size
             pos: self.pos
 
-    BoxLayout:
-        orientation: "vertical"
-        size_hint: 1, 1
+    FloatLayout:
+        id: root_layer
 
-        # ── Header ────────────────────────────────────────────────────────────
         BoxLayout:
-            orientation: "horizontal"
-            size_hint_y: None
-            height: dp(44)
-            padding: dp(54), 0, dp(10), 0
-            spacing: dp(8)
-            canvas.before:
-                Color:
-                    rgba: root.header_color
-                Rectangle:
-                    size: self.size
-                    pos: self.pos
-                Color:
-                    rgba: 1, 1, 1, 0.06
-                Rectangle:
-                    size: self.width, dp(1)
-                    pos: self.x, self.y
-                Color:
-                    rgba: 1, 1, 1, 1
-
-            Label:
-                text: ""
-                font_name: "MaterialIcons"
-                font_size: sp(20)
-                color: root.accent_color
-                size_hint_x: None
-                width: dp(26)
-                halign: "center"
-                valign: "middle"
-                text_size: self.size
-
-            Label:
-                text: "AUTOMATIONS"
-                font_name: "Nunito"
-                font_size: sp(12)
-                bold: True
-                color: root.text_color
-                size_hint_x: None
-                width: dp(110)
-                halign: "left"
-                valign: "middle"
-                text_size: self.size
-
-            Widget:
-
-            Label:
-                text: "TAP TO TEST"
-                font_name: "Nunito"
-                font_size: sp(9)
-                color: root.muted_color
-                size_hint_x: None
-                width: dp(80)
-                halign: "right"
-                valign: "middle"
-                text_size: self.size
-                # Meaningless when there is nothing to tap.
-                opacity: 0 if root.is_empty else 1
-
-        # ── Body ──────────────────────────────────────────────────────────────
-        FloatLayout:
+            orientation: "vertical"
             size_hint: 1, 1
+            pos_hint: {"x": 0, "y": 0}
 
-            ScrollView:
-                size_hint: 1, 1
-                pos: self.parent.pos
-                do_scroll_x: False
-                bar_width: dp(3)
-                bar_color: root.accent_color
-                scroll_type: ["bars", "content"]
+            # Header: title, count pill, New. Clears the corner Back button.
+            BoxLayout:
+                orientation: "horizontal"
+                size_hint_y: None
+                height: dp(60)
+                padding: dp(62), 0, dp(16), 0
+                spacing: dp(12)
+
+                KitGlyphTile:
+                    size: dp(30), dp(30)
+                    pos_hint: {"center_y": 0.5}
+                    glyph: root.header_glyph
+                    fill_color: root.tile_color
+                    glyph_color: root.hue_color
+
+                Label:
+                    text: "Automations"
+                    font_name: "NunitoExtraBold"
+                    font_size: sp(19)
+                    color: root.text_color
+                    size_hint_x: None
+                    width: self.texture_size[0]
 
                 BoxLayout:
-                    id: rows_box
-                    orientation: "vertical"
-                    size_hint_y: None
-                    height: self.minimum_height
-                    padding: dp(6), dp(8)
-                    spacing: dp(4)
+                    size_hint: None, None
+                    height: dp(26)
+                    width: self.minimum_width
+                    pos_hint: {"center_y": 0.5}
+                    padding: dp(10), 0
+                    spacing: dp(6)
+                    canvas.before:
+                        Color:
+                            rgba: root.pill_fill
+                        RoundedRectangle:
+                            pos: self.pos
+                            size: self.size
+                            radius: [dp(13)]
+                    Widget:
+                        size_hint: None, None
+                        size: dp(7), dp(7)
+                        pos_hint: {"center_y": 0.5}
+                        canvas:
+                            Color:
+                                rgba: root.pill_color
+                            Ellipse:
+                                pos: self.pos
+                                size: self.size
+                    Label:
+                        text: root.pill_text
+                        font_name: "Nunito"
+                        bold: True
+                        font_size: sp(13)
+                        color: root.pill_color
+                        size_hint_x: None
+                        width: self.texture_size[0]
 
-            # Empty state. Sized to its content and never `disabled` — a disabled
-            # full-screen overlay would swallow every touch beneath it, killing
-            # scrolling on the list (CLAUDE.md gotcha #10).
+                Widget:
+
+                KitButton:
+                    id: new_btn
+                    text: "New"
+                    pos_hint: {"center_y": 0.5}
+                    height: dp(40)
+                    opacity: 1 if root.show_new else 0
+                    disabled: not root.show_new
+
+            # Filter chips, one per source that has automations.
             BoxLayout:
-                orientation: "vertical"
-                size_hint: None, None
-                size: dp(420), dp(196)
-                pos_hint: {"center_x": 0.5, "center_y": 0.5}
-                spacing: dp(6)
-                opacity: 1 if root.is_empty else 0
+                id: chip_row
+                orientation: "horizontal"
+                size_hint_y: None
+                height: 0
+                padding: dp(16), dp(2), dp(16), dp(10)
+                spacing: dp(8)
 
-                Label:
-                    text: ""
-                    font_name: "MaterialIcons"
-                    font_size: sp(44)
-                    color: root.muted_color
-                    opacity: 0.35
-                    size_hint_y: None
-                    height: dp(52)
-                    halign: "center"
-                    valign: "middle"
-                    text_size: self.size
+            # Cards, or the first-run view. Built in Python.
+            FloatLayout:
+                id: body
 
-                Label:
-                    text: "No automations yet"
-                    font_name: "Nunito"
-                    font_size: sp(14)
-                    color: root.muted_color
-                    size_hint_y: None
-                    height: dp(22)
-                    halign: "center"
-                    valign: "middle"
-                    text_size: self.size
 
-                Label:
-                    text: root.empty_hint
-                    font_name: "Nunito"
-                    font_size: sp(11)
-                    color: root.muted_color
-                    opacity: 0.7
-                    size_hint_y: None
-                    height: dp(32)
-                    halign: "center"
-                    valign: "top"
-                    text_size: self.size
+<AutoCard>:
+    size_hint_y: None
+    height: dp(112)
+    canvas.before:
+        Color:
+            rgba: self.card_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: self.accent_color if self.focused else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: [self.x + 1, self.y + 1, self.width - 2, self.height - 2, dp(15)]
+            width: 1.2
+        Color:
+            rgba: (0, 0, 0, 0.12) if self.pressed else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+    KitGlyphTile:
+        size: dp(26), dp(26)
+        pos: root.x + dp(14), root.top - dp(38)
+        glyph: root.glyph
+        fill_color: root.tile_color
+        glyph_color: root.hue_color
+        opacity: 1 if root.enabled else 0.5
+    Label:
+        id: when_word
+        text: "When"
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(14.5)
+        color: root.muted_color
+        size_hint: None, None
+        size: self.texture_size[0], dp(26)
+        pos: root.x + dp(49), root.top - dp(38)
+    Label:
+        text: root.when_text
+        font_name: "NunitoExtraBold"
+        font_size: sp(14.5)
+        color: root.text_color if root.enabled else root.muted_color
+        pos: when_word.right + dp(5), root.top - dp(38)
+        size: root.x + root.width - when_word.right - dp(17), dp(26)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: ""
+        font_name: "MaterialIcons"
+        font_size: sp(17)
+        color: root.muted_color
+        size_hint: None, None
+        size: dp(26), dp(26)
+        pos: root.x + dp(14), root.top - dp(70)
+    Label:
+        id: then_word
+        text: "Then"
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(14.5)
+        color: root.muted_color
+        size_hint: None, None
+        size: self.texture_size[0], dp(26)
+        pos: root.x + dp(49), root.top - dp(70)
+    Label:
+        text: root.then_text
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(14.5)
+        color: root.text_color if root.enabled else root.muted_color
+        pos: then_word.right + dp(5), root.top - dp(70)
+        size: root.x + root.width - then_word.right - dp(17), dp(26)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.meta
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(12)
+        color: root.meta_color
+        pos: root.x + dp(14), root.y + dp(10)
+        size: root.width - dp(14) - dp(70), dp(26)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
 
-                # The actual event types the user can send, built from whichever
-                # rule stores are registered — so this is never stale jargon.
-                Label:
-                    text: root.empty_events
-                    font_name: "Nunito"
-                    font_size: sp(11)
-                    bold: True
-                    color: root.accent_color
-                    size_hint_y: None
-                    height: dp(56)
-                    halign: "center"
-                    valign: "top"
-                    text_size: self.size
+
+<AutoPickRow>:
+    size_hint_y: None
+    height: dp(52)
+    canvas.before:
+        Color:
+            rgba: self.sel_fill if self.selected else self.card_color
+        RoundedRectangle:
+            pos: self.x, self.y + dp(3)
+            size: self.width, self.height - dp(6)
+            radius: [dp(12)]
+        Color:
+            rgba: self.accent_color if self.selected else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: [self.x + 1, self.y + dp(3) + 1, self.width - 2, self.height - dp(6) - 2, dp(11)]
+            width: 1.2
+        Color:
+            rgba: (0, 0, 0, 0.12) if self.pressed else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(3)
+            size: self.width, self.height - dp(6)
+            radius: [dp(12)]
+    Label:
+        text: root.text
+        font_name: "NunitoExtraBold"
+        font_size: sp(14.5)
+        color: root.text_color
+        pos: root.x + dp(16), root.y
+        size: root.width * 0.55 - dp(16), root.height
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.sub
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(12)
+        color: root.muted_color
+        pos: root.x + root.width * 0.55, root.y
+        size: root.width * 0.45 - dp(16), root.height
+        text_size: self.size
+        halign: "right"
+        valign: "middle"
+        shorten: True
+        shorten_from: "left"

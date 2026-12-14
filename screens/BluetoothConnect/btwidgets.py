@@ -1,89 +1,48 @@
-"""Widgets for the Bluetooth screen: buttons, device cards, feed rows, and the
-bind and add-device sheets. Layout rules are in btmodel.py."""
+"""Widgets for the Bluetooth screen: device cards, feed rows, and the bind and
+add-device sheets. Layout rules are in btmodel.py. Buttons, tiles and the
+sheet come from components/Sheet; the action picker from components/ActionPicker."""
 
 from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp, sp
-from kivy.properties import (
-    BooleanProperty, ColorProperty, NumericProperty, ObjectProperty, StringProperty,
-)
+from kivy.properties import ColorProperty, NumericProperty, StringProperty
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
-from kivy.uix.gridlayout import GridLayout
 from kivy.uix.label import Label
 from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
 
+from components.ActionPicker.actionpicker import ActionPicker
+from components.Sheet.sheetkit import (
+    CLEAR as _CLEAR, KitButton, KitCircleButton, KitGlyphTile, KitSheet, KitTap,
+    KitTokenPill, kicker, label, paint, with_alpha,
+)
 from screens.BluetoothConnect import btmodel as bm
 
 Builder.load_file("./screens/BluetoothConnect/btwidgets.kv")
 
-_CLEAR = (0, 0, 0, 0)
+BtTap = KitTap
 
 
-def with_alpha(rgba, a):
-    return [rgba[0], rgba[1], rgba[2], a]
+class BtButton(KitButton):
+    pass
 
 
-class BtTap:
-    """Mixin: ``tap_callback`` on a tap inside the widget (grab-based)."""
-
-    pressed = BooleanProperty(False)
-    focused = BooleanProperty(False)
-    tap_callback = ObjectProperty(None, allownone=True)
-
-    def on_touch_down(self, touch):
-        if not self.collide_point(*touch.pos):
-            return super().on_touch_down(touch)
-        # Children (a Bind button inside a row) get the first chance.
-        if super().on_touch_down(touch):
-            return True
-        if self.tap_callback is None:
-            return False
-        self.pressed = True
-        touch.grab(self)
-        return True
-
-    def on_touch_move(self, touch):
-        if touch.grab_current is self:
-            return True
-        return super().on_touch_move(touch)
-
-    def on_touch_up(self, touch):
-        if touch.grab_current is not self:
-            return super().on_touch_up(touch)
-        touch.ungrab(self)
-        was, self.pressed = self.pressed, False
-        if was and self.collide_point(*touch.pos) and self.tap_callback is not None:
-            cb = self.tap_callback
-            Clock.schedule_once(lambda dt: cb(), 0)
-        return True
+class BtCircleButton(KitCircleButton):
+    pass
 
 
-class BtButton(BtTap, BoxLayout):
-    text = StringProperty("")
-    glyph = StringProperty("")
-    font_size = NumericProperty(sp(14.5))
-    fill_color = ColorProperty([1, 1, 1, 0.08])
-    label_color = ColorProperty([1, 1, 1, 1])
-    ring_color = ColorProperty([1, 1, 1, 1])
+class BtTokenPill(KitTokenPill):
+    pass
 
 
-class BtCircleButton(BtTap, Widget):
-    glyph = StringProperty("")
-    fill_color = ColorProperty([1, 1, 1, 0.08])
-    label_color = ColorProperty([1, 1, 1, 1])
+class BtGlyphTile(KitGlyphTile):
+    pass
 
 
-class BtTokenPill(Label):
-    fill_color = ColorProperty([1, 1, 1, 0.1])
-
-
-class BtGlyphTile(Widget):
-    glyph = StringProperty("")
-    fill_color = ColorProperty([1, 1, 1, 0.1])
-    glyph_color = ColorProperty([1, 1, 1, 1])
+class BtSheet(KitSheet):
+    pass
 
 
 class BtDeviceCard(Widget):
@@ -133,31 +92,6 @@ class BtFeedRow(BtTap, Widget):
         self._place_trailing()
 
 
-class BtChoiceTile(BtTap, Widget):
-    label = StringProperty("")
-    verb = StringProperty("")
-    glyph = StringProperty("")
-    selected = BooleanProperty(False)
-    card_color = ColorProperty([1, 1, 1, 0.05])
-    sel_fill = ColorProperty([1, 1, 1, 0.1])
-    accent_color = ColorProperty([1, 1, 1, 1])
-    tile_color = ColorProperty([1, 1, 1, 0.1])
-    hue_color = ColorProperty([1, 1, 1, 1])
-    text_color = ColorProperty([1, 1, 1, 1])
-    muted_color = ColorProperty([0.6, 0.6, 0.6, 1])
-
-
-class BtKindRow(BtTap, Widget):
-    label = StringProperty("")
-    glyph = StringProperty("")
-    selected = BooleanProperty(False)
-    sel_fill = ColorProperty([1, 1, 1, 0.1])
-    accent_color = ColorProperty([1, 1, 1, 1])
-    tile_color = ColorProperty([1, 1, 1, 0.1])
-    hue_color = ColorProperty([1, 1, 1, 1])
-    text_color = ColorProperty([1, 1, 1, 1])
-
-
 class BtFoundRow(Widget):
     name = StringProperty("")
     sub = StringProperty("")
@@ -198,60 +132,6 @@ class BtRings(Widget):
         self.pulse = 0
 
 
-def paint(widget, rgba, radius=0, before=True):
-    """A rounded fill that follows ``widget``. Set now and on every change:
-    a size fixed before binding would otherwise never reach the shape."""
-    from kivy.graphics import Color, RoundedRectangle
-    canvas = widget.canvas.before if before else widget.canvas
-    with canvas:
-        Color(*rgba)
-        shape = RoundedRectangle(radius=[radius])
-
-    def follow(*_):
-        shape.pos = widget.pos
-        shape.size = widget.size
-    widget.bind(pos=follow, size=follow)
-    widget._paint_follow = follow
-    follow()
-    return shape
-
-
-def label(text, colors, size=14, color="text", bold=False, extra=False, halign="left",
-          valign="middle", **kw):
-    """A text label that wraps to its own box."""
-    lbl = Label(text=text, font_name="NunitoExtraBold" if extra else "Nunito",
-                bold=bold and not extra, font_size=sp(size), color=colors[color],
-                halign=halign, valign=valign, **kw)
-    lbl.bind(size=lambda w, s: setattr(w, "text_size", s))
-    return lbl
-
-
-def kicker(text, colors):
-    return label(text, colors, size=11, color="muted", extra=True,
-                 size_hint_y=None, height=dp(18))
-
-
-# ── Sheets ──────────────────────────────────────────────────────────────────
-
-class BtSheet(FloatLayout):
-    """A sheet that rises over the screen. Eats every touch while open."""
-
-    sheet_color = ColorProperty([0.14, 0.13, 0.12, 1])
-    line_color = ColorProperty([1, 1, 1, 0.1])
-
-    def on_touch_down(self, touch):
-        super().on_touch_down(touch)
-        return True
-
-    def on_touch_move(self, touch):
-        super().on_touch_move(touch)
-        return True
-
-    def on_touch_up(self, touch):
-        super().on_touch_up(touch)
-        return True
-
-
 class BtBindSheet(BtSheet):
     """'When <token> arrives from <device>, do this.'
 
@@ -271,25 +151,12 @@ class BtBindSheet(BtSheet):
         self.on_save = self.on_test = self.on_remove = self.on_close = None
         self.sheet_color = colors["sheet"]
         self.line_color = colors["line"]
-
-        event = (existing or {}).get("event")
-        if existing:
-            self.kind = bm.kind_of_event(event)
-        else:
-            self.kind = next((k for k, *_ in bm.KINDS if catalogue(k)), bm.KINDS[0][0])
         self._any_device = bool(existing) and not existing.get("device")
-        self._choices = []
-        self._choice = -1
-        self._kind_rows = []
-        self._choice_tiles = []
-        self._focus = -1   # index into kinds + choices
-
-        self._build()
-        self._show_kind(self.kind, select_event=event)
+        self._build((existing or {}).get("event"))
 
     # Layout
 
-    def _build(self):
+    def _build(self, event):
         c = self.colors
         card = self.ids.card
 
@@ -319,47 +186,15 @@ class BtBindSheet(BtSheet):
         paint(seg, with_alpha(c["text"], 0.07), dp(20))
         self._paint_seg()
 
-        close = BtCircleButton(glyph="", fill_color=with_alpha(c["text"], 0.08),
+        close = BtCircleButton(glyph="\ue5cd", fill_color=with_alpha(c["text"], 0.08),
                                label_color=c["text"], pos_hint={"center_y": 0.5})
         close.tap_callback = self._close
         for w in (when, pill_box, frm, seg, Widget(), close):
             header.add_widget(w)
 
         body = BoxLayout(orientation="horizontal", size_hint=(None, None))
-        kinds = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(232),
-                          padding=(dp(10), dp(8)), spacing=dp(2))
-        kinds.add_widget(kicker("   DO THIS", c))
-        for kind, text, glyph, hue in bm.KINDS:
-            row = BtKindRow(label=text, glyph=self._glyph_for(glyph),
-                            accent_color=c["accent"], sel_fill=with_alpha(c["accent"], 0.16),
-                            tile_color=with_alpha(self._hue_for(hue), 0.17),
-                            hue_color=self._hue_for(hue, fg=True), text_color=c["text"])
-            row.tap_callback = lambda k=kind: self._show_kind(k)
-            row.kind = kind
-            self._kind_rows.append(row)
-            kinds.add_widget(row)
-        kinds.add_widget(Widget())
-
-        right = BoxLayout(orientation="vertical", padding=(dp(14), dp(8), dp(14), dp(8)),
-                          spacing=dp(6))
-        self._choice_title = kicker("", c)
-        right.add_widget(self._choice_title)
-        self._scroll = ScrollView(do_scroll_x=False, bar_width=dp(3),
-                                  bar_color=with_alpha(c["accent"], 0.6),
-                                  scroll_type=["bars", "content"])
-        self._grid = GridLayout(cols=2, spacing=dp(8), size_hint_y=None)
-        self._grid.bind(minimum_height=self._grid.setter("height"))
-        self._scroll.add_widget(self._grid)
-        right.add_widget(self._scroll)
-        self._empty = label("", c, size=13.5, color="muted", halign="center",
-                            size_hint_y=None, height=0, opacity=0)
-        right.add_widget(self._empty)
-
-        divider = Widget(size_hint_x=None, width=1)
-        paint(divider, c["line"])
-        body.add_widget(kinds)
-        body.add_widget(divider)
-        body.add_widget(right)
+        self._picker = ActionPicker(c, self._catalogue, select_event=event)
+        body.add_widget(self._picker)
 
         footer = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(66),
                            spacing=dp(10), padding=(dp(20), 0, dp(12), 0))
@@ -380,6 +215,8 @@ class BtBindSheet(BtSheet):
         self._save_btn.tap_callback = self._save
         footer.add_widget(test)
         footer.add_widget(self._save_btn)
+        self._picker.on_pick = lambda _choice: self._refresh_save()
+        self._refresh_save()
 
         for w in (header, body, footer):
             card.add_widget(w)
@@ -425,70 +262,20 @@ class BtBindSheet(BtSheet):
             btn.fill_color = on if active else _CLEAR
             btn.label_color = c["text"] if active else c["muted"]
 
-    # Choices
-
-    def _show_kind(self, kind, select_event=None):
-        c = self.colors
-        self.kind = kind
-        for row in self._kind_rows:
-            row.selected = row.kind == kind
-        title = next(t for k, t, _g, _h in bm.KINDS if k == kind)
-        self._choice_title.text = "   " + title.upper()
-        self._choices = self._catalogue(kind)
-        self._choice = bm.index_of_event(self._choices, select_event) if select_event else -1
-
-        self._grid.clear_widgets()
-        self._choice_tiles = []
-        hue_name = next(h for k, _t, _g, h in bm.KINDS if k == kind)
-        for i, choice in enumerate(self._choices):
-            tile = BtChoiceTile(label=choice["label"], verb=choice["verb"],
-                                glyph=self._glyph_for(choice["glyph"]),
-                                selected=(i == self._choice),
-                                card_color=c["card"], sel_fill=with_alpha(c["accent"], 0.14),
-                                accent_color=c["accent"],
-                                tile_color=with_alpha(self._hue_for(hue_name), 0.17),
-                                hue_color=self._hue_for(hue_name, fg=True),
-                                text_color=c["text"], muted_color=c["muted"])
-            tile.tap_callback = lambda i=i: self._pick(i)
-            self._choice_tiles.append(tile)
-            self._grid.add_widget(tile)
-
-        empty = not self._choices
-        self._empty.text = bm.empty_hint(kind) if empty else ""
-        self._empty.size_hint_y = 1 if empty else None
-        self._empty.height = 0
-        self._empty.opacity = 1 if empty else 0
-        self._scroll.size_hint_y = None if empty else 1
-        self._scroll.height = 0
-        self._scroll.opacity = 0 if empty else 1
-        self._scroll.scroll_y = 1
-        self._refresh_save()
-
-    def _pick(self, index):
-        self._choice = index
-        for i, tile in enumerate(self._choice_tiles):
-            tile.selected = i == index
-        self._refresh_save()
-
     def _refresh_save(self):
-        self._save_btn.opacity = 1 if self._choice >= 0 else 0.4
-
-    def _selected(self):
-        if 0 <= self._choice < len(self._choices):
-            return self._choices[self._choice]
-        return None
+        self._save_btn.opacity = 1 if self._picker.selected() else 0.4
 
     # Actions
 
     def _save(self):
-        choice = self._selected()
+        choice = self._picker.selected()
         if choice is None or self.on_save is None:
             return
         self.on_save(choice["event"], choice["description"],
                      None if self._any_device else self._row.get("address"))
 
     def _test(self):
-        choice = self._selected()
+        choice = self._picker.selected()
         if choice is not None and self.on_test is not None:
             self.on_test(choice["event"])
 
@@ -496,40 +283,14 @@ class BtBindSheet(BtSheet):
         if self.on_close is not None:
             self.on_close()
 
-    # Knob: focus walks the kinds, then the choices.
-
-    def _focusables(self):
-        return self._kind_rows + self._choice_tiles
+    # Knob: focus walks the kinds, then the choices; a second press saves.
 
     def knob_turn(self, direction):
-        items = self._focusables()
-        if not items:
-            return
-        self._focus = max(0, min(len(items) - 1, self._focus + direction)) \
-            if self._focus >= 0 else 0
-        for i, item in enumerate(items):
-            item.focused = i == self._focus
-        target = items[self._focus]
-        if target in self._choice_tiles:
-            self._scroll.scroll_to(target, padding=dp(8), animate=False)
+        self._picker.knob_turn(direction)
 
     def knob_press(self):
-        items = self._focusables()
-        if not (0 <= self._focus < len(items)):
-            return
-        target = items[self._focus]
-        if target in self._kind_rows:
-            self._show_kind(target.kind)
-            # Keep the focus on the kind just opened.
-            items = self._focusables()
-            for i, item in enumerate(items):
-                item.focused = i == self._focus
-        else:
-            index = self._choice_tiles.index(target)
-            if index == self._choice:
-                self._save()
-            else:
-                self._pick(index)
+        if self._picker.knob_press():
+            self._save()
 
 
 class BtPairSheet(BtSheet):

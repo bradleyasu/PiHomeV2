@@ -1,5 +1,5 @@
 from events.pihomeevent import PihomeEvent
-from screens.BambuLab.bambustate import TRIGGER_LABELS, TRIGGERS
+from screens.BambuLab.bambustate import TRIGGER_PHRASES, TRIGGERS
 from screens.BambuLab.services.bambu_service import BAMBU_SERVICE
 
 
@@ -50,7 +50,8 @@ class BambuLabStateAlertEvent(PihomeEvent):
             "id": self.type_def("string", False,
                                 "Optional id — resend the same id to update this binding"),
             "state": self.type_def("option", True, "Printer state that triggers the event",
-                                   {s: TRIGGER_LABELS.get(s, s) for s in TRIGGERS}),
+                                   {s: TRIGGER_PHRASES.get(s, s) for s in TRIGGERS},
+                                   label="The printer"),
             "event": self.type_def("event", True,
                                    "The PiHome event to fire when the printer enters this state"),
             "cooldown": self.type_def("integer", False,

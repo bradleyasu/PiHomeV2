@@ -183,117 +183,14 @@ def feed_rows(recent, bindings, now=None, limit=25):
 
 
 # ── The bind sheet's catalogue ──────────────────────────────────────────────
+# Shared with the Automations screen: see components/ActionPicker/actionmodel.py.
 
-KIND_HA = "ha"
-KIND_APP = "app"
-KIND_TIMER = "timer"
-KIND_SCREEN = "screen"
-KIND_SOUND = "sound"
-KIND_MESSAGE = "message"
-
-# (kind, label, MaterialIcons name, category hue name). Hue names match
-# composites/AppMenu/appmodel.CATEGORY_HUES keys.
-KINDS = [
-    (KIND_HA, "Home Assistant", "home", "devices"),
-    (KIND_APP, "Open an app", "apps", "system"),
-    (KIND_TIMER, "Timer", "timer", "plan"),
-    (KIND_SCREEN, "Screen", "brightness_6", "fun"),
-    (KIND_SOUND, "Play a sound", "volume_up", "media"),
-    (KIND_MESSAGE, "Show a message", "chat_bubble", "media"),
-]
-
-_HA_SERVICES = {
-    # domain -> (service, verb shown)
-    "light": ("toggle", "Toggle"),
-    "switch": ("toggle", "Toggle"),
-    "fan": ("toggle", "Toggle"),
-    "input_boolean": ("toggle", "Toggle"),
-    "cover": ("toggle", "Open or close"),
-    "lock": ("toggle", "Lock or unlock"),
-    "media_player": ("media_play_pause", "Play or pause"),
-    "scene": ("turn_on", "Run scene"),
-    "script": ("turn_on", "Run script"),
-    "automation": ("trigger", "Run automation"),
-    "button": ("press", "Press"),
-}
-
-_HA_GLYPHS = {
-    "light": "lightbulb", "switch": "toggle_on", "fan": "toys", "cover": "blinds",
-    "lock": "lock", "media_player": "speaker", "scene": "palette",
-    "script": "description", "automation": "autorenew", "button": "radio_button_checked",
-    "input_boolean": "toggle_on",
-}
-
-TIMER_MINUTES = (1, 3, 5, 10, 15, 30)
-BRIGHTNESS_LEVELS = (100, 60, 30, 0)
-
-
-def _choice(label, verb, glyph, event, description=None):
-    return {"label": ascii_text(label), "verb": ascii_text(verb), "glyph": glyph,
-            "event": event, "description": ascii_text(description or label)}
-
-
-def ha_choices(favorites, states):
-    """Toggles and scenes for the user's starred Home Assistant entities.
-
-    ``favorites`` are entity ids; ``states`` the HA states, a list or a dict by
-    entity id (for names). Entities whose domain has no single obvious action
-    are left out.
-    """
-    names = {}
-    if isinstance(states, dict):
-        states = list(states.values())
-    for state in states or []:
-        try:
-            names[state["entity_id"]] = (state.get("attributes") or {}).get("friendly_name")
-        except (KeyError, TypeError, AttributeError):
-            continue
-    out = []
-    for entity_id in sorted(favorites or []):
-        domain = entity_id.split(".", 1)[0]
-        if domain not in _HA_SERVICES:
-            continue
-        service, verb = _HA_SERVICES[domain]
-        name = names.get(entity_id) or entity_id.split(".", 1)[-1].replace("_", " ").title()
-        event = {"type": "homeassistant", "entity_id": entity_id,
-                 "state": service, "data": "{}"}
-        out.append(_choice(name, verb, _HA_GLYPHS.get(domain, "home"), event,
-                           f"{verb} {name}"))
-    return out
-
-
-def app_choices(apps):
-    """``apps``: (id, label, glyph) for the screens the menu lists."""
-    return [_choice(label, "Open", glyph or "apps", {"type": "app", "app": sid},
-                    f"Open {label}")
-            for sid, label, glyph in apps]
-
-
-def timer_choices():
-    out = []
-    for minutes in TIMER_MINUTES:
-        label = f"{minutes} min timer"
-        out.append(_choice(label, "Start", "timer",
-                           {"type": "timer", "label": label, "duration": minutes * 60},
-                           f"Start a {label}"))
-    return out
-
-
-def screen_choices():
-    out = [_choice("Brightness from the device", "Uses the number it sends", "tune",
-                   {"type": "brightness", "level": "$1"},
-                   "Set brightness to the value")]
-    for level in BRIGHTNESS_LEVELS:
-        label = "Screen off" if level == 0 else f"Brightness {level}%"
-        glyph = "brightness_low" if level <= 30 else "brightness_high"
-        out.append(_choice(label, "Set", glyph, {"type": "brightness", "level": level}))
-    return out
-
-
-def sound_choices(names):
-    return [_choice(name.replace("_", " ").capitalize(), "Play", "volume_up",
-                    {"type": "sfx", "name": name}, f"Play the {name} sound")
-            for name in sorted(names or []) if "." not in name]
+from components.ActionPicker.actionmodel import (  # noqa: E402,F401
+    BRIGHTNESS_LEVELS, KIND_APP, KIND_HA, KIND_MESSAGE, KIND_SCREEN, KIND_SOUND,
+    KIND_TIMER, KINDS, TIMER_MINUTES, app_choices, choice as _choice, empty_hint,
+    ha_choices, index_of_event, kind_of_event, screen_choices, sound_choices,
+    timer_choices,
+)
 
 
 def message_choices(command, device_name):
@@ -307,34 +204,6 @@ def message_choices(command, device_name):
                 {"type": "toast", "message": f"{who}: $1", "level": "info",
                  "timeout": 4}, "Show the value"),
     ]
-
-
-def empty_hint(kind):
-    """What to say when a kind has nothing to offer."""
-    if kind == KIND_HA:
-        return ("Star lights, switches or scenes in Home Assistant\n"
-                "and they show up here.")
-    if kind == KIND_SOUND:
-        return "No sounds found."
-    return "Nothing to choose here yet."
-
-
-def index_of_event(choices, event):
-    """Which choice matches a stored event, or -1."""
-    if not isinstance(event, dict):
-        return -1
-    for i, choice in enumerate(choices):
-        if choice["event"] == event:
-            return i
-    return -1
-
-
-def kind_of_event(event):
-    etype = (event or {}).get("type")
-    return {
-        "homeassistant": KIND_HA, "app": KIND_APP, "timer": KIND_TIMER,
-        "brightness": KIND_SCREEN, "sfx": KIND_SOUND, "toast": KIND_MESSAGE,
-    }.get(etype, KIND_HA)
 
 
 # ── Pairing ─────────────────────────────────────────────────────────────────

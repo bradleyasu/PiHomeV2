@@ -28,11 +28,16 @@ class _ReactListenerAdapter:
     supports_enable = False
     supports_fire = True
 
-    def __init__(self, key, label, glyph, describe, create_event=None):
+    def __init__(self, key, label, glyph, describe, create_event=None,
+                 owner=None, icon=None, category=None, examples=None):
         self.key = key
         self.label = label
         self.glyph = glyph
         self.create_event = create_event
+        self.owner = owner
+        self.icon = icon
+        self.category = category
+        self.examples = list(examples or [])
         self._describe = describe
 
     # ── Subclass hooks ──
@@ -135,7 +140,9 @@ class _AirPlayAdapter(_ReactListenerAdapter):
 
     def __init__(self):
         super().__init__("airplay", "AirPlay", "", self._describe_rule,
-                         create_event="airplay_react")
+                         create_event="airplay_react", icon="airplay", category="media",
+                         examples=[{"trigger": "on_start",
+                                    "event": {"type": "brightness", "level": 100}}])
 
     @staticmethod
     def _service():
@@ -160,7 +167,7 @@ class _AirPlayAdapter(_ReactListenerAdapter):
     @staticmethod
     def _describe_rule(rule):
         trigger = rule.get("trigger", "")
-        readable = {"on_start": "playback starts", "on_stop": "playback stops"}
+        readable = {"on_start": "starts playing", "on_stop": "stops playing"}
         return "AirPlay " + readable.get(trigger, trigger or "changes")
 
 
@@ -168,7 +175,8 @@ class _HomeAssistantAdapter(_ReactListenerAdapter):
 
     def __init__(self):
         super().__init__("homeassistant", "Home Assistant", "", self._describe_rule,
-                         create_event="hareact")
+                         create_event="hareact",
+                         owner="screens.HomeAssistantScreen.homeassistant")
 
     @staticmethod
     def _service():
@@ -194,8 +202,14 @@ class _HomeAssistantAdapter(_ReactListenerAdapter):
     @staticmethod
     def _describe_rule(rule):
         entity = rule.get("entity_id", "?")
+        try:
+            from services.homeassistant.homeassistant import HOME_ASSISTANT
+            st = (HOME_ASSISTANT.current_states or {}).get(entity) or {}
+            entity = (st.get("attributes") or {}).get("friendly_name") or entity
+        except Exception:
+            pass
         state = rule.get("state")
-        return f"{entity} becomes '{state}'" if state else f"{entity} changes"
+        return f"{entity} becomes {state}" if state else f"{entity} changes"
 
 
 def register_adapters():
