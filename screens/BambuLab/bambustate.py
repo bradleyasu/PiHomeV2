@@ -157,6 +157,19 @@ def new_snapshot():
         "alert_more": "",       # "+2" when several codes are raised at once
         "alert_detail": "",     # every code + description, for the tap-through
         "alert_severe": True,
+        # Redesign extras (all optional to consumers).
+        "stage": -1,             # stg_cur: what the printer is doing right now
+        "speed_level": 2,        # spd_lvl 1..4 (Silent, Standard, Sport, Ludicrous)
+        "light_on": None,        # chamber light, None until reported
+        "fans": {"part": 0, "aux": 0, "chamber": 0},   # percent
+        "spools": [],            # AMS trays, see parse_spools()
+        "active_slot": None,     # index into spools, or None
+        "ams_humidity": None,    # percent
+        "ams_temp": None,
+        "timelapse": None,
+        "xcam": {},              # AI checks: spaghetti_detector, first_layer_inspector, ...
+        "wifi": "",
+        "nozzle_info": "",
         # True once a real report has been applied. The service uses this to
         # establish a baseline without firing rules on the first message.
         "seeded": False,
@@ -326,6 +339,36 @@ def parse_print(p, snapshot):
             snap["filament_type"] = name
         snap["filament_color"] = rgba
 
+    snap["stage"] = safe_int(p.get("stg_cur"), snap.get("stage", -1))
+    snap["speed_level"] = safe_int(p.get("spd_lvl"), snap.get("speed_level", 2))
+    lights = p.get("lights_report")
+    if isinstance(lights, list):
+        for node in lights:
+            if isinstance(node, dict) and node.get("node") == "chamber_light":
+                snap["light_on"] = node.get("mode") == "on"
+    fans = dict(snap.get("fans") or {})
+    for key, field in (("part", "cooling_fan_speed"), ("aux", "big_fan1_speed"),
+                       ("chamber", "big_fan2_speed")):
+        if field in p:
+            fans[key] = fan_percent(p.get(field))
+    snap["fans"] = fans
+    if isinstance(ams_data, dict) and isinstance(ams_data.get("ams"), list):
+        spools, active, humidity, temp = parse_spools(ams_data)
+        snap["spools"], snap["active_slot"] = spools, active
+        snap["ams_humidity"], snap["ams_temp"] = humidity, temp
+    ipcam = p.get("ipcam")
+    if isinstance(ipcam, dict) and "timelapse" in ipcam:
+        snap["timelapse"] = ipcam.get("timelapse") == "enable"
+    xcam = p.get("xcam")
+    if isinstance(xcam, dict):
+        merged = dict(snap.get("xcam") or {})
+        merged.update({k: v for k, v in xcam.items() if isinstance(v, bool)})
+        snap["xcam"] = merged
+    if p.get("wifi_signal"):
+        snap["wifi"] = str(p.get("wifi_signal"))
+    if p.get("nozzle_diameter"):
+        snap["nozzle_info"] = nozzle_text(p.get("nozzle_diameter"), p.get("nozzle_type"))
+
     # Health-management (HMS) alerts + print errors. Only update when the printer
     # included these keys in this report (P1 sends deltas).
     if "hms" in p or "print_error" in p:
@@ -475,3 +518,69 @@ def hex_to_rgba(hexstr):
         return None  # fully transparent — treat as "no color"
     # Force opaque so the swatch is always visible regardless of source alpha
     return [r, g, b, 1.0]
+
+
+# ── Redesign extras ────────────────────────────────────────────────────────────
+
+def fan_percent(value):
+    """Bambu reports fans as a 0..15 gear (as a string); return 0..100."""
+    gear = safe_int(value, 0)
+    return max(0, min(100, int(round(gear / 15.0 * 100))))
+
+
+NOZZLE_TYPES = {"HX01": "hardened steel", "HS": "hardened steel",
+                "stainless_steel": "stainless steel", "hardened_steel": "hardened steel"}
+
+
+def nozzle_text(diameter, kind):
+    d = safe_float(diameter, 0.0)
+    if d <= 0:
+        return ""
+    name = NOZZLE_TYPES.get(str(kind or ""), "")
+    return ("{:g} mm {}".format(d, name)).strip()
+
+
+def tray_name(tray):
+    """'PLA Matte', or 'Support for PLA'; empty for an unloaded slot."""
+    return (tray.get("tray_sub_brands") or tray.get("tray_type") or "").strip()
+
+
+def parse_spools(ams_data):
+    """AMS trays as plain dicts, plus the active index, humidity and temperature.
+
+    ``remain`` is -1 when the printer is not estimating what is left (it reports
+    0 or a negative value for every spool then).
+    """
+    spools = []
+    humidity = temp = None
+    tray_now = str(ams_data.get("tray_now", "255"))
+    active = None
+    for unit in ams_data.get("ams") or []:
+        if not isinstance(unit, dict):
+            continue
+        uid = safe_int(unit.get("id"), 0)
+        if humidity is None:
+            raw = safe_int(unit.get("humidity_raw"), -1)
+            humidity = raw if raw >= 0 else None
+            t = safe_float(unit.get("temp"), -1000.0)
+            temp = t if t > -1000 else None
+        for tray in unit.get("tray") or []:
+            if not isinstance(tray, dict):
+                continue
+            tid = safe_int(tray.get("id"), 0)
+            name = tray_name(tray)
+            lo, hi = safe_int(tray.get("nozzle_temp_min"), 0), safe_int(tray.get("nozzle_temp_max"), 0)
+            spools.append({
+                "slot": uid * 4 + tid + 1,
+                "name": name,
+                "type": (tray.get("tray_type") or "").strip(),
+                "color": hex_to_rgba(tray.get("tray_color", "")) if name else None,
+                "remain": safe_int(tray.get("remain"), -1),
+                "temps": "{}-{}\u00b0".format(lo, hi) if lo and hi else "",
+            })
+            if str(uid * 4 + tid) == tray_now and name:
+                active = len(spools) - 1
+    if spools and all(s["remain"] <= 0 for s in spools):
+        for s in spools:
+            s["remain"] = -1
+    return spools, active, humidity, temp

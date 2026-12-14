@@ -1,38 +1,26 @@
-"""BambuLabScreen — BambuLab 3D printer monitor for PiHome.
+"""BambuLabScreen — the printer, in the PiHome design language.
 
 Printer state comes from ``services/bambu_service.py``, an always-on singleton
-that owns the MQTT connection and pushes snapshots here; this screen renders
-them and owns the camera stream. Keeping MQTT out of the screen is what lets
+that owns the MQTT connection and pushes snapshots here; this screen draws them
+and owns the camera stream. Keeping MQTT out of the screen is what lets
 state-alert rules (screens/BambuLab/events/) fire while another screen is open.
 
-Local Network Protocols
-------------------------
-BambuLab printers expose two local APIs used by this screen:
+Pages (``bambuview.mode``):
+  printing  camera, progress ring, layers, temperatures, AMS; Controls sheet
+            (speed, fans, light, spaghetti check, pause/resume, stop)
+  idle      last print and recent history, AMS spools, temperatures; Camera sheet
+  fault     the HMS / print error as a sentence, with Resume / Stop / Details
+  offline / setup   what's wrong and what to do
 
-  MQTT  port 8883 (TLS) — real-time status: temperatures, progress, layers,
-                           ETA, filament, speed, and printer state.
-                           Handled by the service, not here.
-  RTSPS port 322        — live H.264 camera stream (RTSP over TLS).
+Local network protocols
+  MQTT  port 8883 (TLS)  status and commands, handled by the service
+  RTSPS port 322         live camera ("LAN Only Liveview" on the printer)
 
-Required printer settings
-  - Enable "LAN Only Liveview" (Settings → Network → LAN Only Liveview)
-    Required for the camera feed on firmware 01.06+.
-
-Required PiHome settings (set via Settings → BambuLab)
-  - ip            : Printer's local IP address
-  - access_code   : Found in printer Settings → WLAN → Access Code
-  - serial        : Printer serial number (Settings or Bambu Studio)
-  - camera_enabled: Toggle to connect to the RTSPS camera stream
-
-Fault descriptions
-  HMS and print-error codes are resolved to English sentences by ``hmsdb`` from
-  Bambu's published dictionary (bundled snapshot + weekly background refresh).
-  The banner shows the blurb; tapping it reveals the raw code for lookup.
-
-Rotary Encoder
-  Turn        → cycle the right-side stat panel focus (Job → Temps → Speed/Filament)
-  Short press → force reconnect (MQTT + camera)
-  Long press  → go back to previous screen
+Rotary encoder
+  Turn        on the Controls sheet: speed level; otherwise volume
+  Press       printing: Controls; idle: chamber light; fault: details;
+              offline: reconnect
+  Long press  close a sheet, else back
 """
 
 import threading
@@ -41,12 +29,10 @@ import time
 from kivy.clock import Clock
 from kivy.graphics.texture import Texture
 from kivy.lang import Builder
+from kivy.metrics import dp
 from kivy.properties import (
-    BooleanProperty, ColorProperty, NumericProperty,
-    ObjectProperty, StringProperty,
+    BooleanProperty, ColorProperty, ObjectProperty, StringProperty,
 )
-from kivy.uix.behaviors import ButtonBehavior
-from kivy.uix.boxlayout import BoxLayout
 
 try:
     from ffpyplayer.player import MediaPlayer as _MediaPlayer
@@ -55,167 +41,69 @@ except ImportError:
     _FF_AVAILABLE = False
 
 from components.Msgbox.msgbox import MSGBOX_BUTTONS, MSGBOX_FACTORY, MSGBOX_TYPES
+from components.Sheet.sheetkit import glyph, hue, sheet_colors, with_alpha
+from components.Switch.switch import PiHomeSwitch
 from interface.pihomescreen import PiHomeScreen
-from screens.BambuLab.bambustate import (
-    ACCENT as _ACCENT, COLOR_ACCENT as _COLOR_ACCENT, COLOR_ERROR as _COLOR_ERROR,
-    COLOR_IDLE as _COLOR_IDLE, COLOR_PAUSE as _COLOR_PAUSE,
-    format_eta, format_finish, format_temp, resolve_state_color,
-)
+from screens.BambuLab import bambuview as bv
+from screens.BambuLab import bambuwidgets as bw
 from screens.BambuLab.hmsdb import HMS_DB
 from screens.BambuLab.services.bambu_service import BAMBU_SERVICE
+from theme.theme import Theme
 from util.configuration import CONFIG
+from util.helpers import toast
 from util.phlog import PIHOME_LOGGER
 
 Builder.load_file("./screens/BambuLab/bambulab.kv")
 
-# ── Constants ──────────────────────────────────────────────────────────────────
-
 _RTSP_PORT = 322
 
 
-# ── Widgets ────────────────────────────────────────────────────────────────────
-
-class AlertBanner(ButtonBehavior, BoxLayout):
-    """Tappable one-line fault banner. Layout and behavior live in the KV rule."""
-    pass
-
-
-# ── Screen ─────────────────────────────────────────────────────────────────────
-
 class BambuLabScreen(PiHomeScreen):
 
-    # Theme colors — standard names picked up automatically by on_config_update
-    bg_color     = ColorProperty([0.04, 0.04, 0.06, 1])
-    header_color = ColorProperty([0.07, 0.07, 0.10, 1])
-    card_color   = ColorProperty([0.09, 0.09, 0.13, 1])
-    text_color   = ColorProperty([1, 1, 1, 1])
-    muted_color  = ColorProperty([1, 1, 1, 0.45])
-    accent_color = ColorProperty(list(_ACCENT))
-    status_color = ColorProperty([0.45, 0.45, 0.45, 1])
+    _th = Theme()
+    bg_color = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
+    header_color = ColorProperty(_th.get_color(_th.BACKGROUND_SECONDARY))
+    text_color = ColorProperty(_th.get_color(_th.TEXT_PRIMARY))
+    muted_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    accent_color = ColorProperty(_th.get_color(_th.ACCENT_PRIMARY))
+    status_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
 
-    # Connection
-    connection_state = StringProperty("disconnected")
+    header_glyph = StringProperty("")
+    tile_color = ColorProperty([1, 1, 1, 0.1])
+    hue_color = ColorProperty([1, 1, 1, 1])
+    title_text = StringProperty("Printer")
+    pill_text = StringProperty("")
+    pill_color = ColorProperty([1, 1, 1, 1])
+    pill_fill = ColorProperty([1, 1, 1, 0.1])
+    show_light = BooleanProperty(False)
+    light_glyph = StringProperty("")
+    light_fill = ColorProperty([1, 1, 1, 0.1])
+    light_color = ColorProperty([1, 1, 1, 1])
+    action_text = StringProperty("")
+    action_glyph = StringProperty("")
 
-    # Print job
-    job_name       = StringProperty("No Active Print")
-    gcode_state    = StringProperty("IDLE")
-    state_label    = StringProperty("IDLE")
-    state_color    = ColorProperty([0.45, 0.45, 0.45, 1])
-    print_progress = NumericProperty(0)
-    layer_current  = NumericProperty(0)
-    layer_total    = NumericProperty(0)
-    eta_minutes    = NumericProperty(0)
-
-    # Temperatures (current + target)
-    temp_nozzle         = NumericProperty(0.0)
-    temp_bed            = NumericProperty(0.0)
-    temp_chamber        = NumericProperty(0.0)
-    temp_nozzle_target  = NumericProperty(0.0)
-    temp_bed_target     = NumericProperty(0.0)
-
-    # Speed & material
-    # Default is -1 (not a real speed) so the first genuine value — often 100% —
-    # differs from the default and reliably triggers on_print_speed.
-    print_speed       = NumericProperty(-1)
-    filament_type     = StringProperty("—")        # human-readable name (e.g. "PLA Matte")
-    filament_color    = ColorProperty([0, 0, 0, 0])  # swatch color from active tray
-    filament_has_color = BooleanProperty(False)      # whether a swatch should be shown
-
-    # Camera
-    camera_texture  = ObjectProperty(None, allownone=True)
-    camera_status   = StringProperty("No Camera Feed")
-    camera_enabled  = BooleanProperty(False)
-
-    # Stat panel focus (0 = Job, 1 = Temperatures, 2 = Speed/Filament)
-    stat_page = NumericProperty(0)
-
-    # Formatted display strings — computed in Python to avoid f-strings in KV,
-    # which are incompatible with Kivy's AST parser on Python 3.12+.
-    nozzle_text      = StringProperty("—°C")
-    bed_text         = StringProperty("—°C")
-    chamber_text     = StringProperty("—°C")
-    progress_text    = StringProperty("0%")
-    layer_text       = StringProperty("—")
-    eta_text         = StringProperty("—")
-    finish_text      = StringProperty("")          # estimated wall-clock finish time
-    speed_text       = StringProperty("—%")
-    connection_label = StringProperty("DISCONNECTED")
-    camera_label     = StringProperty("No Camera Feed")
-
-    # Printer alerts (HMS health-management + print errors). alert_text is the
-    # human blurb resolved from Bambu's published code dictionary (hmsdb); the
-    # raw code stays available on the banner's tap-through dialog.
-    has_alert    = BooleanProperty(False)
-    alert_text   = StringProperty("")
-    alert_code   = StringProperty("")
-    alert_more   = StringProperty("")     # "+2" badge when several are raised
-    alert_detail = StringProperty("")
-    alert_severe = BooleanProperty(True)
-    alert_color  = ColorProperty([0.85, 0.25, 0.25, 1])
-
-    # ──────────────────────────────────────────────────────────────────────────
+    camera_texture = ObjectProperty(None, allownone=True)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self._camera_thread = None
-        self._camera_stop   = threading.Event()
+        self._camera_stop = threading.Event()
         self._camera_player = None
-        self._camera_tex    = None   # reused texture to avoid per-frame allocation
+        self._camera_tex = None
+        self._camera_status = ""
+        self._colors = None
+        self._camera = None
+        self._page_key = None
+        self._page_update = None
+        self._mode = None
+        self._sheet = None
+        self._snap = BAMBU_SERVICE.get_snapshot()
         self._load_config()
+        Clock.schedule_once(self._bind_header, 0)
 
-    # ── Property observers (keep formatted strings in sync) ────────────────────
-
-    def on_temp_nozzle(self, inst, val):
-        self._update_nozzle_text()
-
-    def on_temp_nozzle_target(self, inst, val):
-        self._update_nozzle_text()
-
-    def on_temp_bed(self, inst, val):
-        self._update_bed_text()
-
-    def on_temp_bed_target(self, inst, val):
-        self._update_bed_text()
-
-    def on_temp_chamber(self, inst, val):
-        self.chamber_text = f"{val:.1f}\u00b0C"
-
-    def _update_nozzle_text(self):
-        self.nozzle_text = self._format_temp(self.temp_nozzle, self.temp_nozzle_target)
-
-    def _update_bed_text(self):
-        self.bed_text = self._format_temp(self.temp_bed, self.temp_bed_target)
-
-    _format_temp = staticmethod(format_temp)
-
-    def on_print_progress(self, inst, val):
-        self.progress_text = f"{int(val)}%"
-
-    def on_print_speed(self, inst, val):
-        self.speed_text = f"{int(val)}%"
-
-    def on_eta_minutes(self, inst, val):
-        self.eta_text = self._format_eta(val)
-        self._update_finish_text(val)
-
-    _format_eta = staticmethod(format_eta)
-
-    def _update_finish_text(self, minutes):
-        """Compute the estimated wall-clock finish time, e.g. 'Done 3:42 PM'."""
-        self.finish_text = format_finish(minutes, self.gcode_state)
-
-    def on_layer_current(self, inst, val):
-        self.layer_text = (
-            f"{int(val)} / {self.layer_total}" if self.layer_total > 0 else "\u2014"
-        )
-
-    def on_layer_total(self, inst, val):
-        self.layer_text = (
-            f"{self.layer_current} / {int(val)}" if val > 0 else "\u2014"
-        )
-
-    def on_camera_status(self, inst, val):
-        self.camera_label = val if val else "No Camera Feed"
+    def _bind_header(self, *_):
+        self.ids.light_btn.tap_callback = self._toggle_light
+        self.ids.action_btn.tap_callback = self._action
 
     # ── Configuration ──────────────────────────────────────────────────────────
 
@@ -223,163 +111,192 @@ class BambuLabScreen(PiHomeScreen):
         def _bool(key, default="0"):
             return CONFIG.get("bambulab", key, default).strip().lower() in ("1", "true")
 
-        self._ip          = CONFIG.get("bambulab", "ip",           "").strip()
-        self._access_code = CONFIG.get("bambulab", "access_code",  "").strip()
-        self._serial      = CONFIG.get("bambulab", "serial",       "").strip()
-        self._enabled     = _bool("enabled")
+        self._ip = CONFIG.get("bambulab", "ip", "").strip()
+        self._access_code = CONFIG.get("bambulab", "access_code", "").strip()
+        self._serial = CONFIG.get("bambulab", "serial", "").strip()
+        self._enabled = _bool("enabled")
         self.camera_enabled = _bool("camera_enabled")
         try:
             self._camera_fps = max(1, min(30, int(CONFIG.get("bambulab", "camera_fps", "5"))))
         except ValueError:
             self._camera_fps = 5
 
+    def _configured(self):
+        return bool(self._enabled and self._ip and self._access_code and self._serial)
+
     def on_config_update(self, config):
-        old_ip, old_code, old_serial = self._ip, self._access_code, self._serial
+        old = (self._ip, self._access_code, self._serial, self.camera_enabled)
         self._load_config()
-        # The service re-reads its own settings and reconnects if needed; the
-        # screen only has to restart the camera it owns.
         BAMBU_SERVICE.reload()
-        if self.is_open:
-            creds_changed = (
-                self._ip != old_ip
-                or self._access_code != old_code
-                or self._serial != old_serial
-            )
-            if creds_changed:
-                self._stop_camera()
-                Clock.schedule_once(lambda dt: self._start_camera_if_enabled(), 1.0)
         super().on_config_update(config)
+        self._apply_colors()
+        if self.is_open:
+            if old != (self._ip, self._access_code, self._serial, self.camera_enabled):
+                self._stop_camera()
+            self._close_sheet()
+            self._page_key = None
+            self._render(self._snap)
+
+    def _apply_colors(self):
+        self._colors = c = sheet_colors(self)
+        self.header_glyph = glyph("print")
+        self.tile_color = with_alpha(hue("devices"), 0.17)
+        self.hue_color = hue("devices", c, fg=True)
+        btn = self.ids.get("action_btn")
+        if btn is not None:
+            btn.fill_color = with_alpha(c["text"], 0.10)
+            btn.label_color = c["text"]
+        self._camera = bw.CameraView(c)
 
     # ── Lifecycle ──────────────────────────────────────────────────────────────
 
     def on_enter(self, *args):
+        super().on_enter(*args)
         self._load_config()
-        # Render whatever the always-on service already knows, then follow it.
-        # Pick up new fault descriptions published since the bundled snapshot.
-        # No-ops unless the cached copy is over a week old; runs in its own thread.
+        super().on_config_update(CONFIG)
+        self._apply_colors()
         HMS_DB.refresh_async()
-
-        self._apply_snapshot(BAMBU_SERVICE.get_snapshot())
-        BAMBU_SERVICE.add_listener(self._apply_snapshot)
-        self._start_camera_if_enabled()
-        return super().on_enter(*args)
+        self._page_key = None
+        self._snap = BAMBU_SERVICE.get_snapshot()
+        self._render(self._snap)
+        BAMBU_SERVICE.add_listener(self._on_snapshot)
 
     def on_pre_leave(self, *args):
-        # Only the camera is screen-scoped — the MQTT service keeps running so
-        # state alerts still fire while another screen is open.
-        BAMBU_SERVICE.remove_listener(self._apply_snapshot)
+        BAMBU_SERVICE.remove_listener(self._on_snapshot)
+        self._close_sheet()
         self._stop_camera()
         return super().on_pre_leave(*args)
 
-    def _start_camera_if_enabled(self):
-        if not self._enabled:
-            return
-        if not self._ip or not self._access_code or not self._serial:
-            PIHOME_LOGGER.warn("BambuLab: missing connection settings (ip/access_code/serial)")
-            return
-        if self.camera_enabled:
-            self._start_camera()
-        else:
-            self.camera_status = "Camera Disabled"
+    # ── Rendering ──────────────────────────────────────────────────────────────
 
-    # ── Snapshot rendering ─────────────────────────────────────────────────────
-
-    def _apply_snapshot(self, snap):
-        """Map the service's snapshot dict onto this screen's Kivy properties.
-
-        Runs on the main thread (the service marshals via Clock). Property
-        observers turn these into the formatted display strings the KV binds to.
-        """
+    def _on_snapshot(self, snap):
+        self._snap = snap
         try:
-            self.connection_state = snap["connection_state"]
-            self.connection_label = self._connection_label(snap)
-            self.status_color = self._connection_color(snap["connection_state"])
-
-            self.gcode_state = snap["gcode_state"]
-            self.state_label = snap["state_label"]
-            self.state_color = resolve_state_color(snap["gcode_state"])
-            self.job_name = snap["job_name"]
-
-            self.print_progress = snap["progress"]
-            self.layer_current  = snap["layer_current"]
-            self.layer_total    = snap["layer_total"]
-            self.eta_minutes    = snap["eta_minutes"]
-
-            self.temp_nozzle        = snap["nozzle"]
-            self.temp_nozzle_target = snap["nozzle_target"]
-            self.temp_bed           = snap["bed"]
-            self.temp_bed_target    = snap["bed_target"]
-            self.temp_chamber       = snap["chamber"]
-            self.print_speed        = snap["speed"]
-
-            self.filament_type = snap["filament_type"]
-            color = snap["filament_color"]
-            if color:
-                self.filament_color = color
-            self.filament_has_color = bool(color)
-
-            self.has_alert    = snap["alert_active"]
-            self.alert_text   = snap["alert_text"]
-            self.alert_code   = snap.get("alert_code", "")
-            self.alert_more   = snap.get("alert_more", "")
-            self.alert_detail = snap.get("alert_detail", "")
-            self.alert_severe = bool(snap["alert_severe"])
-            self.alert_color  = list(_COLOR_ERROR if snap["alert_severe"] else _COLOR_PAUSE)
-
-            # gcode_state is set above, but finish_text also depends on it and is
-            # only recomputed by the eta observer — refresh it explicitly.
-            self._update_finish_text(self.eta_minutes)
+            self._render(snap)
         except Exception as e:
-            PIHOME_LOGGER.error(f"BambuLab: error applying snapshot: {e}")
+            PIHOME_LOGGER.error(f"BambuLab: render failed: {e}")
 
-    def show_alert_detail(self):
-        """Banner tap -> full fault text plus the raw code(s) for lookup."""
-        if not self.has_alert or not self.alert_detail:
+    def _page_shape(self, snap, mode):
+        """Everything that changes the page's widgets (not just its numbers)."""
+        spools = tuple((s.get("name"), tuple(s.get("color") or ()), s.get("remain"))
+                       for s in snap.get("spools") or [])
+        return (mode, spools, snap.get("active_slot"), snap.get("ams_humidity"),
+                round(snap.get("ams_temp") or 0), len(BAMBU_SERVICE.history),
+                snap.get("alert_code"), snap.get("alert_text"), snap.get("gcode_state")
+                if mode in (bv.MODE_FAULT, bv.MODE_IDLE) else None)
+
+    def _render(self, snap):
+        if self._colors is None:
+            self._apply_colors()
+        c = self._colors
+        mode = bv.mode(snap, self._configured())
+        if isinstance(self._sheet, bw.CameraSheet) and mode != bv.MODE_IDLE:
+            self._close_sheet()   # the page takes the camera back; re-renders
             return
-        MSGBOX_FACTORY.show(
-            title="Printer Alert",
-            message=self.alert_detail,
-            type=MSGBOX_TYPES["ERROR"] if self.alert_severe else MSGBOX_TYPES["WARNING"],
-            buttons=MSGBOX_BUTTONS["OK"],
-        )
+        self._mode = mode
+        text, tone = bv.pill(snap, mode)
+        self.pill_text = text
+        self.pill_color = bw.tone_color(c, tone)
+        self.pill_fill = with_alpha(self.pill_color, 0.13)
+        self.title_text = BAMBU_SERVICE.model or "Printer"
 
-    def _connection_label(self, snap):
-        """Explain *why* we are disconnected when the reason is a config problem.
+        online = mode in (bv.MODE_PRINTING, bv.MODE_IDLE, bv.MODE_FAULT)
+        self.show_light = online and snap.get("light_on") is not None
+        lit = bool(snap.get("light_on"))
+        self.light_glyph = glyph("lightbulb")
+        bulb = bw.hex_rgba("#F0D98A") if c["dark"] else bw.hex_rgba("#A87A12")
+        self.light_color = bulb if lit else c["muted"]
+        self.light_fill = with_alpha(self.light_color, 0.16) if lit else with_alpha(c["text"], 0.10)
+        if mode == bv.MODE_PRINTING:
+            self.action_text, self.action_glyph = "Controls", glyph("tune")
+        elif mode == bv.MODE_IDLE and self.camera_enabled:
+            self.action_text, self.action_glyph = "Camera", glyph("videocam")
+        else:
+            self.action_text, self.action_glyph = "", ""
 
-        Kept to 12 characters or fewer — the header slot is a fixed dp(86) wide.
-        """
-        if snap["connection_state"] == "connected":
-            return "CONNECTED"
-        if not self._enabled:
-            return "DISABLED"
-        if not self._ip or not self._access_code or not self._serial:
-            return "NO CONFIG"
-        if not BAMBU_SERVICE.available:
-            return "NO MQTT LIB"
-        return snap["connection_label"]
+        xcam = snap.get("xcam") or {}
+        self._camera.badge = "Spaghetti check on" if (
+            mode == bv.MODE_PRINTING and xcam.get("spaghetti_detector")) else ""
 
-    @staticmethod
-    def _connection_color(state):
-        if state == "connected":
-            return _COLOR_ACCENT
-        if state == "error":
-            return _COLOR_ERROR
-        return _COLOR_IDLE
+        key = self._page_shape(snap, mode)
+        if key != self._page_key:
+            self._page_key = key
+            self._build_page(snap, mode)
+        elif self._page_update is not None:
+            self._page_update(snap)
+        if isinstance(self._sheet, bw.ControlsSheet):
+            if mode == bv.MODE_PRINTING:
+                self._sheet.update(snap)
+            else:
+                self._close_sheet()
+        self._sync_camera()
+
+    def _build_page(self, snap, mode):
+        c = self._colors
+        body = self.ids.body
+        body.clear_widgets()
+        if self._camera.parent is not None and not isinstance(self._sheet, bw.CameraSheet):
+            self._camera.parent.remove_widget(self._camera)
+        if mode == bv.MODE_PRINTING:
+            page, update = bw.printing_page(c, snap, self._camera)
+        elif mode == bv.MODE_FAULT:
+            page, update = bw.fault_page(c, snap, self._camera, {
+                "resume": lambda: self._send("resume"),
+                "stop": self._confirm_stop,
+                "details": self.show_alert_detail})
+        elif mode == bv.MODE_IDLE:
+            page, update = bw.idle_page(c, snap, BAMBU_SERVICE.history)
+        elif mode == bv.MODE_SETUP:
+            page, update = bw.message_page(
+                c, "print", "Set up your printer",
+                "Turn the printer on in Settings > BambuLab and add its IP address, "
+                "access code and serial number. The printer shows all three in its own "
+                "settings.")
+        else:
+            error = snap.get("connection_state") == "error"
+            page, update = bw.message_page(
+                c, "wifi_off", "Can't reach the printer",
+                ("The printer at {} didn't answer. Check it's on and connected to "
+                 "Wi-Fi, and that the IP address in Settings > BambuLab matches the "
+                 "one the printer shows in its own settings.").format(self._ip) if error else
+                "Connecting to the printer at {}...".format(self._ip),
+                "Try again", self._reconnect)
+        body.add_widget(page)
+        self._page_update = update
 
     # ── Camera ─────────────────────────────────────────────────────────────────
 
+    def _wants_camera(self):
+        if not (self.is_open and self.camera_enabled and self._configured()):
+            return False
+        return self._mode in (bv.MODE_PRINTING, bv.MODE_FAULT) or isinstance(
+            self._sheet, bw.CameraSheet)
+
+    def _sync_camera(self):
+        if not self.camera_enabled:
+            self._camera.message = "The camera is off in Settings"
+        elif not _FF_AVAILABLE:
+            self._camera.message = "Camera needs ffpyplayer"
+        else:
+            self._camera.message = self._camera_status or "Connecting to the camera..."
+        if self._wants_camera():
+            self._start_camera()
+        else:
+            self._stop_camera()
+
+    def _set_camera_status(self, text):
+        self._camera_status = text
+        if self._camera is not None:
+            self._camera.message = text
+
     def _start_camera(self):
         if not _FF_AVAILABLE:
-            PIHOME_LOGGER.error("BambuLab: ffpyplayer not available")
-            self.camera_status = "ffpyplayer missing"
             return
         if self._camera_thread and self._camera_thread.is_alive():
-            return  # previous thread still shutting down, don't spawn a second
-        self.camera_status = "Connecting..."
+            return
         self._camera_stop.clear()
-        self._camera_thread = threading.Thread(
-            target=self._camera_run, daemon=True, name="bambulab-camera"
-        )
+        self._camera_thread = threading.Thread(target=self._camera_run, daemon=True,
+                                               name="bambulab-camera")
         self._camera_thread.start()
 
     def _stop_camera(self):
@@ -391,98 +308,187 @@ class BambuLabScreen(PiHomeScreen):
             except Exception:
                 pass
         self._camera_player = None
-        self._camera_tex    = None
-        self.camera_texture = None
+        self._camera_tex = None
+        self._camera_status = ""
+        if self._camera is not None:
+            self._camera.texture = None
 
     def _camera_run(self):
-        url = (
-            f"rtsps://bblp:{self._access_code}@{self._ip}:{_RTSP_PORT}/streaming/live/1"
-        )
-        PIHOME_LOGGER.info(f"BambuLab: opening camera stream")
+        url = f"rtsps://bblp:{self._access_code}@{self._ip}:{_RTSP_PORT}/streaming/live/1"
+        PIHOME_LOGGER.info("BambuLab: opening camera stream")
+        stop = self._camera_stop
         try:
-            player = _MediaPlayer(
-                url,
-                ff_opts={
-                    "rtsp_transport": "tcp",
-                    "an": True,   # no audio
-                    "sn": False,
-                    "fflags": "nobuffer",
-                    "flags": "low_delay",
-                    "framedrop": True,
-                    "max_delay": "500000",
-                },
-                out_fmt="rgb24",
-            )
+            player = _MediaPlayer(url, ff_opts={
+                "rtsp_transport": "tcp", "an": True, "sn": False, "fflags": "nobuffer",
+                "flags": "low_delay", "framedrop": True, "max_delay": "500000",
+            }, out_fmt="rgb24")
             self._camera_player = player
-            first_frame = True
             frame_interval = 1.0 / self._camera_fps
             last_upload = 0.0
-            no_frame_count = 0
-
-            while not self._camera_stop.is_set():
+            misses = 0
+            while not stop.is_set():
                 frame, val = player.get_frame()
-                if val == "eof" or self._camera_stop.is_set():
+                if val == "eof" or stop.is_set():
                     break
                 if frame is not None:
-                    no_frame_count = 0
+                    misses = 0
                     now = time.monotonic()
                     if now - last_upload >= frame_interval:
                         last_upload = now
-                        if first_frame:
-                            first_frame = False
-                            Clock.schedule_once(lambda dt: setattr(self, "camera_status", ""), 0)
                         img, _pts = frame
                         Clock.schedule_once(lambda dt, i=img: self._update_texture(i), 0)
-                    # else: frame dropped — loop immediately to drain buffer
                 else:
-                    no_frame_count += 1
-                    if no_frame_count > 150:  # ~15s at 10 checks/sec
+                    misses += 1
+                    if misses > 150:
                         PIHOME_LOGGER.warn("BambuLab: camera stream stalled, reconnecting")
-                        Clock.schedule_once(lambda dt: setattr(self, "camera_status", "Reconnecting..."), 0)
+                        Clock.schedule_once(
+                            lambda dt: self._set_camera_status("Reconnecting..."), 0)
                         break
-                    self._camera_stop.wait(0.1)
-
+                    stop.wait(0.1)
         except Exception as e:
             PIHOME_LOGGER.error(f"BambuLab: camera error: {e}")
-            Clock.schedule_once(lambda dt: setattr(self, "camera_status", "Stream Unavailable"), 0)
+            Clock.schedule_once(
+                lambda dt: self._set_camera_status("The camera isn't available"), 0)
         finally:
             self._camera_player = None
-            # Auto-reconnect if we broke out due to stall (not user-initiated stop)
-            if not self._camera_stop.is_set() and self.camera_enabled:
-                Clock.schedule_once(lambda dt: self._start_camera(), 3.0)
+            if not stop.is_set():
+                Clock.schedule_once(lambda dt: self._wants_camera() and self._start_camera(), 3.0)
 
     def _update_texture(self, img):
+        if self._camera_stop.is_set() or self._camera is None:
+            return
         try:
             w, h = img.get_size()
             data = bytes(img.to_bytearray()[0])
             if self._camera_tex is None or self._camera_tex.size != (w, h):
-                tex = Texture.create(size=(w, h), colorfmt="rgb")
-                tex.flip_vertical()
-                self._camera_tex = tex
+                self._camera_tex = Texture.create(size=(w, h), colorfmt="rgb")
             self._camera_tex.blit_buffer(data, colorfmt="rgb", bufferfmt="ubyte")
-            self.camera_texture = self._camera_tex
-            # blit_buffer updates pixels in-place on the same texture object,
-            # so ObjectProperty won't detect a change and KV bindings won't
-            # trigger a canvas redraw. Force-dispatch to repaint.
-            self.property("camera_texture").dispatch(self)
+            if self._camera.texture is not self._camera_tex:
+                self._camera.texture = self._camera_tex
+            else:
+                self._camera.canvas.ask_update()
         except Exception as e:
             PIHOME_LOGGER.error(f"BambuLab: texture update error: {e}")
+
+    # ── Actions ────────────────────────────────────────────────────────────────
+
+    def _send(self, kind, value=None):
+        if not BAMBU_SERVICE.send(kind, value):
+            toast("The printer isn't connected", "warning", 3)
+            return False
+        return True
+
+    def _toggle_light(self):
+        self._send("light", not bool(self._snap.get("light_on")))
+
+    def _action(self):
+        if self._mode == bv.MODE_PRINTING:
+            self.open_controls()
+        elif self._mode == bv.MODE_IDLE:
+            self.open_camera()
+
+    def _reconnect(self):
+        BAMBU_SERVICE.reconnect()
+        self._page_key = None
+        self._render(self._snap)
+
+    def _confirm_stop(self):
+        MSGBOX_FACTORY.show(
+            title="Stop this print?",
+            message="{} stops for good. It can't be resumed.".format(
+                self._snap.get("job_name") or "The print"),
+            type=MSGBOX_TYPES["WARNING"],
+            buttons=MSGBOX_BUTTONS["YES_NO"],
+            on_yes=lambda: self._send("stop"),
+        )
+
+    def show_alert_detail(self):
+        detail = self._snap.get("alert_detail")
+        if not detail:
+            return
+        MSGBOX_FACTORY.show(
+            title="What the printer says",
+            message=detail,
+            type=MSGBOX_TYPES["ERROR"] if self._snap.get("alert_severe") else
+            MSGBOX_TYPES["WARNING"],
+            buttons=MSGBOX_BUTTONS["OK"],
+        )
+
+    # ── Sheets ─────────────────────────────────────────────────────────────────
+
+    def _make_switch(self, on, callback):
+        switch = PiHomeSwitch(size=(dp(46), dp(26)), on_change=callback)
+        switch.size_hint = (None, None)
+        switch.set_state(bool(on), animate=False, notify=False)
+        return switch
+
+    def open_controls(self):
+        sheet = bw.ControlsSheet(self._colors, self._snap, self._make_switch)
+        sheet.send = self._send
+        sheet.on_stop = self._confirm_stop
+        sheet.on_close = self._close_sheet
+        self._show_sheet(sheet)
+
+    def open_camera(self):
+        if self._camera.parent is not None:
+            self._camera.parent.remove_widget(self._camera)
+        sheet = bw.CameraSheet(self._colors, self._camera)
+        sheet.on_close = self._close_sheet
+        self._show_sheet(sheet)
+        self._sync_camera()
+
+    def _show_sheet(self, sheet):
+        self._close_sheet()
+        self._sheet = sheet
+        self.ids.root_layer.add_widget(sheet)
+        self._nav_button(False)
+
+    def _close_sheet(self, *_):
+        sheet, self._sheet = self._sheet, None
+        if sheet is None:
+            return
+        if sheet.parent is not None:
+            sheet.parent.remove_widget(sheet)
+        self._nav_button(True)
+        if isinstance(sheet, bw.CameraSheet) and self.is_open:
+            if self._camera.parent is not None:
+                self._camera.parent.remove_widget(self._camera)
+            self._page_key = None
+            self._render(self._snap)
+
+    @staticmethod
+    def _nav_button(show):
+        try:
+            from util.helpers import get_app
+            btn = get_app().menu_button
+            btn.enable() if show else btn.disable()
+        except Exception:
+            pass
 
     # ── Rotary encoder ─────────────────────────────────────────────────────────
 
     def on_rotary_turn(self, direction, button_pressed):
-        """Cycle through stat panel focus pages."""
-        self.stat_page = (self.stat_page + direction) % 3
-        return True
+        if isinstance(self._sheet, bw.ControlsSheet):
+            self._sheet.knob_turn(direction)
+            return True
+        return False
 
     def on_rotary_pressed(self):
-        """Force reconnect."""
-        BAMBU_SERVICE.reconnect()
-        self._stop_camera()
-        Clock.schedule_once(lambda dt: self._start_camera_if_enabled(), 0.5)
+        if self._sheet is not None:
+            self._close_sheet()
+        elif self._mode == bv.MODE_PRINTING:
+            self.open_controls()
+        elif self._mode == bv.MODE_IDLE:
+            self._toggle_light()
+        elif self._mode == bv.MODE_FAULT:
+            self.show_alert_detail()
+        else:
+            self._reconnect()
         return True
 
     def on_rotary_long_pressed(self):
-        """Go back to previous screen."""
-        self.go_back()
+        if self._sheet is not None:
+            self._close_sheet()
+        else:
+            self.go_back()
         return True

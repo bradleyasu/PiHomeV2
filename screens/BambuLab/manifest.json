@@ -55,14 +55,14 @@
         {
             "type": "string",
             "title": "Access Code",
-            "desc": "Found in printer Settings > WLAN > Access Code",
+            "desc": "Shown in the printer's own network settings, next to its IP address",
             "section": "bambulab",
             "key": "access_code"
         },
         {
             "type": "string",
             "title": "Serial Number",
-            "desc": "Printer serial number (found in Settings or Bambu Studio)",
+            "desc": "Printer serial number (in the printer's settings or Bambu Studio). If it is wrong, PiHome finds the real one once connected",
             "section": "bambulab",
             "key": "serial"
         },

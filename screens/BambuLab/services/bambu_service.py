@@ -22,6 +22,7 @@ is missed.
 """
 
 import json
+import os
 import ssl
 import threading
 import time
@@ -33,6 +34,7 @@ from screens.BambuLab.bambustate import (
     TRIGGERS, new_snapshot, normalize_trigger, parse_print, placeholder_values,
     state_label, triggers_fired,
 )
+from screens.BambuLab.bambuview import add_history, command, history_entry
 from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 from util.rulestore import RuleStore
@@ -62,6 +64,9 @@ _IDLE_POLL = 10
 
 # How often a live session re-checks the printer settings for changes.
 _CONFIG_POLL = 10
+
+# Finished and failed jobs, newest first (the printer keeps no history itself).
+_HISTORY_FILE = "cache/bambulab_history.json"
 
 
 def _describe(rule):
@@ -102,6 +107,10 @@ class BambuService:
 
         self._snapshot = new_snapshot()
         self._listeners = []
+        self._seq = 1000
+        self.model = ""                 # "X1-Carbon", from get_version
+        self._job_started = None        # time.time() when the current job began
+        self.history = self._load_history()
 
         self._ip = self._access_code = self._serial = ""
         self._enabled = False
@@ -257,7 +266,47 @@ class BambuService:
             }
         })
         client.publish(topic, payload)
+        client.publish(topic, json.dumps({"info": {"sequence_id": "0", "command": "get_version"}}))
         PIHOME_LOGGER.info(f"BambuLab service: sent pushall request to {serial}")
+
+    # ── Commands ──
+
+    def send(self, kind, value=None):
+        """Send one command (see bambuview.command). Returns False if offline."""
+        client = self._mqtt_client
+        if client is None or not self._snapshot.get("connected"):
+            return False
+        self._seq += 1
+        payload = command(kind, value, seq=str(self._seq))
+        if payload is None:
+            return False
+        serial = self._device_serial or self._serial
+        try:
+            client.publish(_REQUEST_TOPIC.format(serial=serial), json.dumps(payload))
+        except Exception as e:
+            PIHOME_LOGGER.error(f"BambuLab service: command {kind} failed: {e}")
+            return False
+        PIHOME_LOGGER.info(f"BambuLab service: sent {kind} {value if value is not None else ''}")
+        return True
+
+    # ── History ──
+
+    def _load_history(self):
+        try:
+            with open(_HISTORY_FILE) as f:
+                data = json.load(f)
+            return data if isinstance(data, list) else []
+        except Exception:
+            return []
+
+    def _record_history(self, entry):
+        self.history = add_history(self.history, entry)
+        try:
+            os.makedirs(os.path.dirname(_HISTORY_FILE), exist_ok=True)
+            with open(_HISTORY_FILE, "w") as f:
+                json.dump(self.history, f)
+        except Exception as e:
+            PIHOME_LOGGER.error(f"BambuLab service: could not save history: {e}")
 
     # ── MQTT callbacks ──
 
@@ -295,7 +344,20 @@ class BambuService:
             detected = parts[1]
             if detected != self._device_serial:
                 PIHOME_LOGGER.info(f"BambuLab service: detected device serial {detected}")
+                first_guess = self._device_serial or self._serial
                 self._device_serial = detected
+                # The printer ignores requests on another serial's topic, so the
+                # pushall/get_version sent on connect were lost if settings hold
+                # a different serial (e.g. the AMS's). Ask again on the real one.
+                if detected != first_guess:
+                    self._send_pushall(client)
+
+        info = payload.get("info")
+        if isinstance(info, dict) and isinstance(info.get("module"), list):
+            for module in info["module"]:
+                if isinstance(module, dict) and module.get("name") == "ota":
+                    name = str(module.get("product_name") or "")
+                    self.model = name.replace("Bambu Lab ", "").strip()
 
         p = payload.get("print")
         if isinstance(p, dict) and p:
@@ -308,8 +370,26 @@ class BambuService:
             prev = self._snapshot
             snap = parse_print(p, prev)
             self._snapshot = snap
+        self._track_job(prev, snap)
         self._dispatch(prev, snap)
         self._notify()
+
+    def _track_job(self, prev, snap):
+        state = snap.get("gcode_state")
+        if state in ("PREPARE", "RUNNING") and prev.get("gcode_state") not in (
+                "PREPARE", "RUNNING", "PAUSE"):
+            # Joined mid-print: estimate the start from progress and time left.
+            started = time.time()
+            if prev.get("seeded") is False and snap.get("progress"):
+                eta = (snap.get("eta_minutes") or 0) * 60
+                pct = snap.get("progress") / 100.0
+                if 0 < pct < 1 and eta:
+                    started -= eta * pct / (1 - pct)
+            self._job_started = started
+        entry = history_entry(prev, snap, self._job_started)
+        if entry:
+            self._record_history(entry)
+            self._job_started = None
 
     def _set_connection(self, connected, state):
         with self._snapshot_lock:

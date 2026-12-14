@@ -1114,7 +1114,7 @@ Leave real interaction testing (touch, rotary, hardware) to the user on the Pi.
 
 Use these as examples when building new screens:
 
-- **BambuLab** (`screens/BambuLab/`) — Full-featured: always-on service + MQTT, camera streaming, threading, multi-page stats, rotary encoder, property observers, rule store
+- **BambuLab** (`screens/BambuLab/`) — Full-featured: always-on service + MQTT (status *and* commands), camera streaming, rule store, print history in `cache/`. Pages chosen by a Kivy-free view model (`bambuview.py`, tests in `tests/test_view.py`); widgets built once per page shape and updated in place (`bambuwidgets.py`), sheets from `components/Sheet`
 - **Calendar** (`screens/Calendar/`) — **the theming reference** (theme-derived defaults + `on_enter`), service/pure-logic/screen split, headless tests
 - **Automations** (`screens/Automations/`) — the design language end to end: card grid, detail and create sheets built on `components/Sheet`, a form generated from event definitions (`automodel.py`, tests beside it), Msgbox confirm, first-run ideas
 - **TaskManagerScreen** (`screens/TaskManagerScreen/`) — persisted list with custom row widget + delete confirm
