@@ -64,10 +64,28 @@ def screen_state(snapshot):
 
 # ── Device cards ────────────────────────────────────────────────────────────
 
+def friendly_error(text):
+    """Plain words for the BlueZ / bleak errors a card can show."""
+    text = ascii_text(text).strip()
+    low = text.lower()
+    if not text:
+        return ""
+    if "inprogress" in low or "in progress" in low:
+        return "Connecting..."
+    if "timed out" in low or "timeout" in low:
+        return "Not answering, retrying"
+    if "abort" in low or "error.failed" in low or "not connected" in low:
+        return "Couldn't connect, retrying"
+    if text.startswith("[org.bluez.Error."):
+        # "[org.bluez.Error.X] Message" -> "Message"
+        text = text.split("]", 1)[-1].strip() or text
+    return text[:60]
+
+
 def device_card(device, now=None):
     """Name, state line, tone and detail line for one paired device."""
     name = ascii_text(device.get("name") or "BLE device")
-    error = ascii_text(device.get("error") or "")
+    error = friendly_error(device.get("error") or "")
     last = device.get("last_command") or ""
     last_ts = device.get("last_command_ts") or 0
     seen = device.get("last_seen") or 0

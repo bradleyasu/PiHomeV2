@@ -51,6 +51,14 @@ class DeviceCardTest(unittest.TestCase):
         card = m.device_card({"name": "Nano", "connected": False, "error": "Out of range"}, NOW)
         self.assertEqual(card["state"], "Out of range")
 
+    def test_bluez_errors_read_plainly(self):
+        f = m.friendly_error
+        self.assertEqual(f("[org.bluez.Error.InProgress] Operation already in progress"), "Connecting...")
+        self.assertEqual(f("[org.bluez.Error.Failed] le-connection-abort-by-local"), "Couldn't connect, retrying")
+        self.assertEqual(f("[org.bluez.Error.NotPermitted] Not allowed"), "Not allowed")
+        self.assertEqual(f("Device not found -- out of range or powered off"),
+                         "Device not found -- out of range or powered off")
+
     def test_non_ascii_name_is_safe(self):
         self.assertEqual(m.device_card({"name": "Café"}, NOW)["name"], "Caf?")
 
