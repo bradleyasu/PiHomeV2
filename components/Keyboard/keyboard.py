@@ -455,8 +455,14 @@ def _get_keyboard() -> PiHomeKeyboard:
         _keyboard_instance = PiHomeKeyboard()
         # Defer adding to Window until after the current frame so that
         # build() has returned its root widget first (z-order matters).
-        Clock.schedule_once(lambda dt: Window.add_widget(_keyboard_instance), 0)
+        # show() may already have added it in the meantime (first use).
+        Clock.schedule_once(_attach_keyboard, 0)
     return _keyboard_instance
+
+
+def _attach_keyboard(dt):
+    if _keyboard_instance is not None and _keyboard_instance.parent is None:
+        Window.add_widget(_keyboard_instance)
 
 
 def ensure_keyboard_attached():
