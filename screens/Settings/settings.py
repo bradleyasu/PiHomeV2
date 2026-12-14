@@ -400,8 +400,10 @@ class OptionsPicker(SettingsSheet):
         self._options = list(setting.options)
         self._picked = sm.option_value(setting, raw)
         super().__init__(section, setting, raw, colors, on_save, on_close, **kwargs)
-        self.ids.save_btn.opacity = 0
-        self.ids.save_btn.tap_callback = None
+        # Choosing saves, so Cancel is the only button and gets the whole row.
+        save = self.ids.save_btn
+        save.parent.remove_widget(save)
+        save.tap_callback = None
 
     def _build_field(self, colors):
         box = self.ids.field_box
@@ -422,8 +424,26 @@ class OptionsPicker(SettingsSheet):
     def _place(self, *_):
         w, h = self.size
         ch = min(h - dp(32), dp(210) + dp(46) * len(getattr(self, "_options", [])))
-        self.card_size = [min(dp(460), w - dp(32)), ch]
+        self.card_size = [min(self._content_width(), w - dp(32)), ch]
         self.card_pos = [(w - self.card_size[0]) / 2.0, (h - ch) / 2.0]
+
+    def _content_width(self):
+        """Just wide enough for the heading and the longest choice (300-420dp)."""
+        if getattr(self, "_fit_width", None):
+            return self._fit_width
+        from kivy.core.text import Label as CoreLabel
+
+        def measure(text, font, size):
+            lbl = CoreLabel(text=text, font_name=font, font_size=size)
+            lbl.refresh()
+            return lbl.texture.size[0] if lbl.texture else 0
+
+        title = measure(self.heading, "NunitoExtraBold", sp(21))
+        longest = max([measure(ascii_text(o), "NunitoSemiBold", sp(14.5)) for o in self._options] or [0])
+        # row: 14 padding + text + 10 gap + 30 check + 12 padding
+        inner = max(title, longest + dp(66))
+        self._fit_width = max(dp(300), min(dp(420), inner + dp(44)))
+        return self._fit_width
 
     def _build_keypad(self, colors):
         pass
