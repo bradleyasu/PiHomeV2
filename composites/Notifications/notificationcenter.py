@@ -191,8 +191,11 @@ class NotificationCenter(FloatLayout):
 
     # ── public API (called by NotificationEvent) ────────────────────────────────
 
-    def add(self, notification):
+    def add(self, notification, quiet=False):
         """Add (or update, by id) a notification. Returns its id.
+
+        *quiet* files it without the sound and arrival banner: for a toast
+        with ``keep``, where the toast itself was the arrival.
 
         Safe to call from any thread — UI mutation is deferred to the Kivy main
         thread via Clock (events fire on MQTT/HTTP/socket background threads).
@@ -200,10 +203,10 @@ class NotificationCenter(FloatLayout):
         nid = notification.get("id") or uuid.uuid4().hex
         notification["id"] = nid
         notification.setdefault("ts", time.time())
-        Clock.schedule_once(lambda dt: self._add_main(notification), 0)
+        Clock.schedule_once(lambda dt: self._add_main(notification, quiet), 0)
         return nid
 
-    def _add_main(self, notification):
+    def _add_main(self, notification, quiet=False):
         nid = notification["id"]
         is_new = True
         for i, n in enumerate(self._notifications):
@@ -225,7 +228,7 @@ class NotificationCenter(FloatLayout):
 
         # Audible cue + arrival banner for a genuinely new notification (not an
         # upsert/update, and not when restoring persisted notifications on launch).
-        if is_new:
+        if is_new and not quiet:
             try:
                 SFX.play("pop")
             except Exception as e:

@@ -386,6 +386,19 @@ context strip on Home. Up to 3 stack, newest in front; the same message again sh
 `warn`/`danger`/`done` are aliases, and text is forced to ASCII. Stacking rules live in
 the Kivy-free `toastmodel.py` (tests: `components/Toast/test_toastmodel.py`).
 
+Optional extras, on `toast()` and the `toast` event alike:
+```python
+toast("Print complete", "success", title="Bambu Lab", icon="print",       # MaterialIcons name
+      action="View", event={"type": "app", "app": "_bambulab"},           # a button
+      keep=True)                                  # also file it in the Notification Center
+toast("Installing paho-mqtt", id="deps", title="2 of 3", progress=66)    # or progress="spin"
+toast("Installed", "success", id="deps")          # same id: updates that toast in place
+toast_dismiss("deps")                             # from util.helpers; event: toast_dismiss
+```
+A progress toast stays until updated or dismissed. An update without progress comes to
+the front. Use a toast for "this just happened"; use a notification (or `keep`) for
+anything the user must still see later. Reference: `util/dependencies.py`.
+
 **Screen-specific sound effects:**
 
 Screens can include custom audio by adding an `audio/` subdirectory with `.mp3`, `.wav`, or `.ogg` files. These are automatically discovered at startup and namespaced as `screendir.filename` (lowercase directory name, no extension).

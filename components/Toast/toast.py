@@ -11,6 +11,12 @@ clear of the clock; on every other screen it sits bottom centre. Up to three
 show at once, newest in front, older ones peeking out behind it. A toast that
 is already showing bumps a count ("x3") instead of stacking again. Touching the
 stack dismisses the front toast.
+
+Optional extras (all from the ``toast`` event or ``toast(..., **extras)``):
+``title`` (a small key line), ``icon`` (a MaterialIcons name), ``id`` (the same
+id updates that toast in place), ``progress`` (0-100 or "spin"), ``action`` +
+``event`` (a button that fires the event), and ``keep`` (also file it in the
+Notification Center).
 """
 
 import threading
@@ -31,11 +37,17 @@ Builder.load_file("./components/Toast/toast.kv")
 HOME_SCREEN = "_home"
 
 PILL_H = dp(50)
+TALL_H = dp(60)        # with a title line or a progress bar
 FONT_SIZE = sp(14.5)
 PAD_L = dp(10)         # left edge to the icon circle
 ICON = dp(30)          # icon circle
 GAP = dp(12)
 PAD_R = dp(18)
+PAD_R_ACTION = dp(8)   # an action button sits closer to the edge
+ACTION_PAD = dp(14)    # inside the action button, each side
+ACTION_H = dp(34)
+TITLE_SIZE = sp(10.5)
+ACTION_SIZE = sp(13.5)
 BADGE_GAP = dp(8)
 MIN_W = dp(200)
 MAX_W = dp(560)        # other screens
@@ -88,6 +100,13 @@ class Toast(Widget):
     text = StringProperty("")
     icon = StringProperty(TONE_ICONS["info"])
     count_text = StringProperty("")
+    title = StringProperty("")
+    action_text = StringProperty("")
+    action_width = NumericProperty(0)
+    progress = NumericProperty(0)          # 0..1 for a numeric progress bar
+    has_progress = BooleanProperty(False)  # numeric bar shown
+    spinning = BooleanProperty(False)      # any progress: a spinner replaces the icon
+    spin = NumericProperty(0)              # spinner angle, degrees
     tone_color = ColorProperty([1, 1, 1, 1])
     fill_color = ColorProperty(GLASS)
     border_color = ColorProperty(GLASS_BORDER)
@@ -104,6 +123,7 @@ class Toast(Widget):
         self.spec = spec
         self.opacity = 0
         self._running = False
+        self._spin_ev = None
         self.apply(spec, tones)
 
     # ── content ──
@@ -111,19 +131,60 @@ class Toast(Widget):
     def apply(self, spec, tones):
         self.spec = spec
         self.text = spec.message
-        self.icon = TONE_ICONS.get(spec.tone, TONE_ICONS["info"])
+        self.title = spec.title
+        self.icon = spec.glyph or TONE_ICONS.get(spec.tone, TONE_ICONS["info"])
         self.tone_color = tones.get(spec.tone, tones["info"])
         self.count_text = ("x%d" % spec.count) if spec.count > 1 else ""
-        self.has_timer = spec.timeout > 0
+        self.action_text = spec.action
+        self.has_progress = isinstance(spec.progress, float)
+        self.progress = (spec.progress / 100.0) if self.has_progress else 0
+        self.spinning = spec.progress is not None
+        self.has_timer = spec.timeout > 0 and spec.progress is None
+        self._sync_spin()
+
+    @property
+    def pill_height(self):
+        return TALL_H if (self.title or self.has_progress) else PILL_H
 
     def natural_width(self, max_w):
-        fixed = PAD_L + ICON + GAP + PAD_R
+        fixed = PAD_L + ICON + GAP + (PAD_R_ACTION if self.action_text else PAD_R)
         if self.count_text:
             fixed += BADGE_GAP + _text_width(self.count_text, font=BADGE_FONT, size=sp(11.5)) + dp(14)
-        want = fixed + _text_width(self.text) + dp(2)
+        if self.action_text:
+            self.action_width = _text_width(self.action_text, font=BADGE_FONT, size=ACTION_SIZE) + 2 * ACTION_PAD
+            fixed += BADGE_GAP + self.action_width
+        else:
+            self.action_width = 0
+        text = _text_width(self.text)
+        if self.title:
+            text = max(text, _text_width(self.title, font=BADGE_FONT, size=TITLE_SIZE) * 1.08)
+        want = fixed + text + dp(2)
         width = max(MIN_W, min(max_w, want))
         self.text_width = max(dp(40), width - fixed)
         return width
+
+    def action_hit(self, pos):
+        if not self.action_text:
+            return False
+        x, y = pos
+        left = self.right - PAD_R_ACTION - self.action_width
+        return left - dp(6) <= x <= self.right and self.y <= y <= self.top
+
+    # ── spinner ──
+
+    def _sync_spin(self):
+        if self.spinning and self.parent is not None:
+            if self._spin_ev is None:
+                self._spin_ev = Clock.schedule_interval(self._turn, 1 / 30.0)
+        elif self._spin_ev is not None:
+            self._spin_ev.cancel()
+            self._spin_ev = None
+
+    def _turn(self, dt):
+        self.spin = (self.spin + 330 * dt) % 360
+
+    def on_parent(self, *_):
+        self._sync_spin()
 
     # ── timer ──
 
@@ -172,13 +233,24 @@ class ToastStack(Widget):
 
     # ── public ──
 
-    def show(self, message, level="info", timeout=5):
-        """Show a toast. Safe from any thread; returns True once scheduled."""
+    def show(self, message, level="info", timeout=None, **extras):
+        """Show a toast. Safe from any thread; returns True once scheduled.
+
+        *extras*: title, icon, id, progress, action, event, keep (see the module doc).
+        """
         if threading.current_thread() is not threading.main_thread():
-            Clock.schedule_once(lambda dt: self._show(message, level, timeout), 0)
+            Clock.schedule_once(lambda dt: self._show(message, level, timeout, extras), 0)
         else:
-            self._show(message, level, timeout)
+            self._show(message, level, timeout, extras)
         return True
+
+    def dismiss_id(self, toast_id):
+        """Dismiss the toast shown with this id. False when none is showing."""
+        spec = self.queue.find(toast_id)
+        return self.dismiss(spec.key) if spec is not None else False
+
+    def ids_showing(self):
+        return [s.id for s in self.queue.items if s.id]
 
     def dismiss(self, key=None):
         """Dismiss one toast (the front one when *key* is None)."""
@@ -201,8 +273,10 @@ class ToastStack(Widget):
 
     # ── internals ──
 
-    def _show(self, message, level, timeout):
-        spec = ToastSpec(message, level, timeout)
+    def _show(self, message, level, timeout, extras=None):
+        extras = {k: v for k, v in (extras or {}).items()
+                  if k in ("title", "icon", "id", "progress", "action", "event", "keep")}
+        spec = ToastSpec(message, level, timeout, **extras)
         if not spec.message:
             return
         self._tones = tone_colors()
@@ -212,6 +286,8 @@ class ToastStack(Widget):
             toast = self.toasts.pop(old.key, None)
             if toast is not None:
                 self._leave(toast)
+        if spec.keep and (shown is spec or shown.id):
+            self._file(shown)
         if shown is spec:
             toast = Toast(spec, self._tones)
             self.toasts[spec.key] = toast
@@ -223,6 +299,38 @@ class ToastStack(Widget):
             toast.stop_timer()
             toast.frac = 1.0
             self._arrange()
+
+    def _file(self, spec):
+        """``keep``: also file the toast in the Notification Center, quietly."""
+        try:
+            from composites.Notifications.notificationcenter import NOTIFICATION_CENTER
+            NOTIFICATION_CENTER.add({
+                "id": ("toast-" + spec.id) if spec.id else None,
+                "title": spec.title.title() if spec.title else spec.message,
+                "description": spec.message if spec.title else "",
+                "level": spec.tone,
+                "event": spec.event,
+                "action": spec.action or None,
+            }, quiet=True)
+        except Exception as e:
+            from util.phlog import PIHOME_LOGGER
+            PIHOME_LOGGER.error("Toast: could not keep it in the Notification Center: {}".format(e))
+
+    def _run_action(self, spec):
+        event = spec.event
+        self.dismiss(spec.key)
+        if not event:
+            return
+
+        def fire():
+            try:
+                from events.pihomeevent import PihomeEventFactory
+                PihomeEventFactory.create_event_from_dict(dict(event)).execute_safe()
+            except Exception as e:
+                from util.phlog import PIHOME_LOGGER
+                PIHOME_LOGGER.error("Toast: action event failed: {}".format(e))
+
+        threading.Thread(target=fire, daemon=True, name="toast-action").start()
 
     def _mount(self):
         layout = self._layout
@@ -273,14 +381,14 @@ class ToastStack(Widget):
                 continue
             natural = toast.natural_width(max_w)
             if depth == 0:
-                front_w = natural
-                width, height = natural, PILL_H
+                front_w, front_h = natural, toast.pill_height
+                width, height = natural, front_h
             else:
                 scale = 1 - SHRINK * depth
-                width, height = front_w * scale, PILL_H * scale
+                width, height = front_w * scale, front_h * scale
             target = dict(
                 x=x_of(width),
-                y=bottom + PEEK * depth + (PILL_H - height),
+                y=bottom + PEEK * depth + (front_h - height),
                 width=width,
                 height=height,
                 opacity=BACK_OPACITY[min(depth, len(BACK_OPACITY) - 1)],
@@ -304,6 +412,8 @@ class ToastStack(Widget):
 
     def _leave(self, toast):
         toast.stop_timer()
+        toast.spinning = False
+        toast._sync_spin()
         Animation.cancel_all(toast)
         anim = Animation(opacity=0, y=toast.y - dp(10), t="out_cubic", d=LEAVE_S)
         anim.bind(on_complete=lambda *_: self._remove(toast))
@@ -334,6 +444,11 @@ class ToastStack(Widget):
             touch.ungrab(self)
             if self._touch == touch.uid:
                 self._touch = None
-                self.dismiss()
+                front = self.queue.front
+                toast = self.toasts.get(front.key) if front else None
+                if toast is not None and front.action and toast.action_hit(touch.pos):
+                    self._run_action(front)
+                else:
+                    self.dismiss()
             return True
         return False

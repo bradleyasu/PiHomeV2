@@ -123,6 +123,18 @@ def _notify(nid, title, description, level, event=None):
         PIHOME_LOGGER.error(f"Dependencies: notification failed: {e}")
 
 
+_TOAST_ID = "deps"
+
+
+def _toast(message, level="info", **extras):
+    """Progress and results as one toast, updated in place by id. Best-effort."""
+    try:
+        from util.helpers import toast
+        toast(message, level, id=_TOAST_ID, **extras)
+    except Exception as e:
+        PIHOME_LOGGER.error(f"Dependencies: toast failed: {e}")
+
+
 def _auto_restart_enabled():
     return CONFIG.get("dependencies", "auto_restart", "0").strip().lower() in ("1", "true")
 
@@ -143,47 +155,46 @@ def _request_restart():
         except Exception as e:
             PIHOME_LOGGER.error(f"Dependencies: auto-restart failed: {e}")
     else:
-        _notify(
-            _RESTART_NID,
-            "Restart required",
-            "New screen dependencies were installed. Tap to restart PiHome and finish setup.",
-            "warning",
+        # The toast is the arrival; keep files it as the restart notification too.
+        _toast(
+            "Installed - restart to use them",
+            "success",
+            title="Dependencies",
+            action="Restart",
             event=_RESTART_EVENT,
+            keep=True,
+            timeout=12,
         )
 
 
 def _check_and_install():
     """Worker body: scan manifests, install missing deps, report via notifications."""
     installed_any = False
+    todo = []
     for screen_dir, manifest in _iter_screen_manifests():
         deps = manifest.get("dependencies") or []
         if not isinstance(deps, list) or not deps:
             continue
         missing = _missing(deps)
-        if not missing:
-            continue
+        if missing:
+            todo.append((screen_dir, manifest, missing))
 
+    for i, (screen_dir, manifest, missing) in enumerate(todo):
         label = manifest.get("label", screen_dir)
         nid = "depinstall_" + screen_dir
         pkgs = ", ".join(missing)
         PIHOME_LOGGER.info(f"Dependencies: {label} missing {pkgs} - installing")
-        _notify(
-            nid,
-            "Installing dependencies",
-            f"{label}: installing {pkgs}...",
-            "info",
+        step = f"{i + 1} of {len(todo)} - {label}" if len(todo) > 1 else label
+        _toast(
+            f"Installing {pkgs}",
+            title=step,
+            progress=max(5, int(100 * i / len(todo))) if len(todo) > 1 else "spin",
         )
 
         ok, output = _pip_install(missing)
         if ok:
             installed_any = True
             PIHOME_LOGGER.info(f"Dependencies: {label} installed {pkgs}")
-            _notify(
-                nid,
-                "Dependencies installed",
-                f"{label}: dependencies installed.",
-                "success",
-            )
         else:
             PIHOME_LOGGER.error(f"Dependencies: {label} install failed:\n{output}")
             _notify(
@@ -197,6 +208,10 @@ def _check_and_install():
     # restart once, after all screens are handled (not per-screen).
     if installed_any:
         _request_restart()
+    elif todo:
+        # Nothing installed: settle the progress toast (the failures are kept
+        # as notifications above).
+        _toast("Dependency install failed - see notifications", "error", timeout=8)
 
 
 def ensure_screen_dependencies(delay=30):

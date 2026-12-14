@@ -292,12 +292,12 @@ class PiHome(App):
         get_app().stop()
         sys.exit("PiHome Terminated")
 
-    def show_toast(self, label, level = "info", timeout = 5):
+    def show_toast(self, label, level = "info", timeout = None, **extras):
         """Show a toast (components/Toast). Safe from any thread."""
         if self.toast is None:
             PIHOME_LOGGER.warn("Failed to show toast: {}".format(label))
             return False
-        return self.toast.show(label, level=level, timeout=timeout)
+        return self.toast.show(label, level=level, timeout=timeout, **extras)
 
 
     def update_conf(self, json):

@@ -67,8 +67,21 @@ def run_on_main_thread_async(func):
 def appmenu_open(open = True):
     get_app().set_app_menu_open(open)
 
-def toast(label, level = "info", timeout = 5):
-    get_app().show_toast(label = label, level = level, timeout = timeout);
+def toast(label, level = "info", timeout = None, **extras):
+    """Show a toast. Safe from any thread.
+
+    *extras*: title, icon (MaterialIcons name), id (same id updates it in place),
+    progress (0-100 or "spin"), action + event (a button), keep (also file it
+    in the Notification Center). *timeout* defaults to 5s, or to staying put
+    while there is progress; 0 keeps it until tapped.
+    """
+    get_app().show_toast(label = label, level = level, timeout = timeout, **extras)
+
+
+def toast_dismiss(toast_id = None):
+    """Dismiss the toast shown with *toast_id* (the front one when None)."""
+    stack = get_app().toast
+    run_on_main_thread_async(lambda: stack.dismiss_id(toast_id) if toast_id else stack.dismiss())
 
 def process_webhook(webhook):
     if get_app().mqtt is not None:
