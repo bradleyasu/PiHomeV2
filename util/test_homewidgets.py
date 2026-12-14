@@ -272,6 +272,51 @@ class TestDiscovery(unittest.TestCase):
         self.assertEqual(self.reg.get("p.w").tap, {"screen": "_x"})
 
 
+class GraphicTemplatesTest(unittest.TestCase):
+    def test_timeline(self):
+        c = chip_content("timeline", STATUS_OK, {
+            "key": "next hour", "note": "shaded = too soon", "shade": 6, "ticks": 3,
+            "marks": [{"at": 30, "label": "71A", "color": "#dd1133"}, {"at": 4, "label": "75", "tone": "good"},
+                      {"at": 75, "label": "late"}, {"at": "x"}, "junk"]})
+        g = c["graphic"]
+        self.assertEqual((c["key"], c["aside"], g["kind"], g["ticks"]), ("NEXT HOUR", "shaded = too soon", "timeline", 3))
+        self.assertAlmostEqual(g["shade"], 0.1)
+        self.assertEqual([(round(f, 3), l, t) for f, l, _c, t in g["marks"]], [(0.067, "75", "good"), (0.5, "71A", None)])
+        self.assertIsNotNone(g["marks"][1][2])
+
+    def test_timeline_range_and_empty_fallback(self):
+        g = chip_content("timeline", STATUS_OK, {"range": [600, 1200], "marks": [{"at": 900}]})["graphic"]
+        self.assertEqual(g["marks"][0][0], 0.5)
+        c = chip_content("timeline", STATUS_OK, {"key": "today", "marks": [], "empty": "Nothing today"})
+        self.assertEqual((c["graphic"], c["value"]), (None, "Nothing today"))
+
+    def test_bars(self):
+        c = chip_content("bars", STATUS_OK, {"key": "power", "value": "6.4", "unit": "kW", "bars": [1, 2, "x", -3, 4]})
+        self.assertEqual(c["graphic"], {"kind": "bars", "bars": [0.25, 0.5, 0.0, 1.0]})
+        self.assertEqual((c["aside"], c["aside_strong"]), ("6.4 kW", True))
+        self.assertEqual(len(chip_content("bars", STATUS_OK, {"bars": list(range(100))})["graphic"]["bars"]), 48)
+        self.assertIsNone(chip_content("bars", STATUS_OK, {"value": "1", "bars": [3]})["graphic"])
+
+    def test_segments(self):
+        g = chip_content("segments", STATUS_OK, {"value": "1h left", "total": 5, "done": 3, "active": True})["graphic"]
+        self.assertEqual(g, {"kind": "segments", "total": 5, "done": 3, "active": True})
+        g = chip_content("segments", STATUS_OK, {"total": 40, "done": 99, "active": True})["graphic"]
+        self.assertEqual((g["total"], g["done"], g["active"]), (12, 12, False))
+        self.assertIsNone(chip_content("segments", STATUS_OK, {"total": 0})["graphic"])
+
+    def test_no_graphic_when_offline(self):
+        self.assertIsNone(chip_content("bars", "offline", {"bars": [1, 2]})["graphic"])
+
+    def test_size_validation(self):
+        base = {"id": "x", "label": "X", "template": "bars", "provider": "w.p"}
+        self.assertIsNone(validate_declaration(dict(base, size="wide")))
+        self.assertIn("not available", validate_declaration(dict(base, size="panel")))
+        self.assertIn("unknown size", validate_declaration(dict(base, size="huge")))
+        e = WidgetEntry(id="x", label="X", template="bars", provider=None, size="wide")
+        self.assertEqual((e.units, e.to_dict()["size"]), (2, "wide"))
+        self.assertEqual(WidgetEntry(id="y", label="Y", template="stat", provider=None, size="odd").units, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
 

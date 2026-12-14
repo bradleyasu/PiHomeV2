@@ -20,6 +20,14 @@
             "template": "list",
             "provider": "widgets.next_event",
             "priority": 10
+        },
+        {
+            "id": "calendar.today",
+            "label": "Today",
+            "description": "The rest of today's events on a timeline",
+            "template": "timeline",
+            "provider": "widgets.today_widget",
+            "priority": 11
         }
     ],
     "settings": [

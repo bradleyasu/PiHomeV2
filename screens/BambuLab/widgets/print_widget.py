@@ -49,6 +49,29 @@ def print_chip(snap):
     return {"key": "PRINTER", "percent": 0, "caption": "Idle", "tone": "default"}
 
 
+LAYER_SEGMENTS = 10
+
+
+def layers_chip(snap):
+    """Map a snapshot to a ``segments`` payload: the layer count as the key, time
+    left as the value and progress in tenths. Pure, unit-tested.
+
+    Outside a running or paused print it says the same as the progress chip."""
+    base = print_chip(snap)
+    state = snap.get("gcode_state") if snap.get("connected") else None
+    out = {"key": base["key"], "value": base["caption"], "tone": base["tone"]}
+    if state in ("RUNNING", "PAUSE") and not snap.get("alert_active"):
+        try:
+            cur, total = int(snap.get("layer_current") or 0), int(snap.get("layer_total") or 0)
+        except (TypeError, ValueError):
+            cur = total = 0
+        if total > 0:
+            out["key"] = f"LAYER {min(cur, total)} / {total}"
+        out.update(total=LAYER_SEGMENTS, done=base["percent"] * LAYER_SEGMENTS // 100,
+                   active=state == "RUNNING")
+    return out
+
+
 class PrintWidget(HomeWidgetProvider):
     def __init__(self):
         self._listening = False
@@ -65,8 +88,10 @@ class PrintWidget(HomeWidgetProvider):
             return STATUS_NEEDS_SETUP
         return STATUS_OK
 
+    chip_fn = staticmethod(print_chip)
+
     def snapshot(self):
-        return print_chip(self._service().get_snapshot() or {})
+        return self.chip_fn(self._service().get_snapshot() or {})
 
     def sample(self):
         return {"key": "PRINTING", "percent": 72, "caption": "38 min left", "style": "ring"}

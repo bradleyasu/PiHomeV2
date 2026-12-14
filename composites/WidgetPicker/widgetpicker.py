@@ -22,21 +22,24 @@ from kivy.uix.floatlayout import FloatLayout
 from kivy.uix.label import Label
 
 from composites.ContextStrip.contextstrip import HomeChip, apply_content
-from services.homelayout.homelayout import MODE_LABELS
+from services.homelayout.homelayout import HOME_LAYOUT, MODE_LABELS
 from theme.theme import Theme
 from util.homewidgets import HOME_WIDGETS, STATUS_NEEDS_SETUP, STATUS_OK, chip_content
 
 Builder.load_file("./composites/WidgetPicker/widgetpicker.kv")
 
 STATE_TEXT = {"add": "+ Add", "replace": "Swap in", "placed": "On home",
-              "setup": "Needs setup"}
+              "setup": "Needs setup", "nofit": "Needs 2 slots",
+              "full": "No room"}
 
 
-def picker_cards(entries, placed, statuses, replace=None):
+def picker_cards(entries, placed, statuses, replace=None, free=None):
     """Cards for the picker, in registry order. Pure, unit-tested.
 
     *entries*: WidgetEntry-like objects; *placed*: ids on the layout being edited;
-    *statuses*: id -> status; *replace*: the chip being swapped out, if any.
+    *statuses*: id -> status; *replace*: the chip being swapped out, if any;
+    *free*: slots free for the new widget (counting the one being replaced), so a
+    wide widget that doesn't fit is shown but can't be picked.
     """
     cards = []
     for e in entries:
@@ -46,10 +49,14 @@ def picker_cards(entries, placed, statuses, replace=None):
             state = "placed"
         elif statuses.get(e.id) == STATUS_NEEDS_SETUP:
             state = "setup"
+        elif free is not None and getattr(e, "units", 1) > free:
+            state = "nofit" if getattr(e, "units", 1) > 1 else "full"
         else:
             state = "replace" if replace else "add"
-        cards.append({"id": e.id, "label": e.label, "screen": e.screen_label or e.screen_dir,
-                      "state": state, "pickable": state != "placed"})
+        screen = e.screen_label or e.screen_dir
+        cards.append({"id": e.id, "label": e.label, "screen": screen,
+                      "detail": screen + (" - Wide" if getattr(e, "units", 1) > 1 else ""),
+                      "state": state, "pickable": state not in ("placed", "nofit", "full")})
     return cards
 
 
@@ -103,9 +110,12 @@ class WidgetPicker(FloatLayout):
         else:
             self.title = "Add a widget"
             self.subtitle = f"to the {layout_name} layout"
+        free = HOME_LAYOUT.slots() - HOME_LAYOUT.used(self._placed)
+        if replace:
+            free += HOME_WIDGETS.units(replace)
         self._all = picker_cards(HOME_WIDGETS.list(), self._placed,
                                  {e.id: HOME_WIDGETS.status_of(e.id) for e in HOME_WIDGETS.list()},
-                                 replace=replace)
+                                 replace=replace, free=free)
         self._build_rail()
         Clock.schedule_once(lambda _dt: self._build_grid(), 0)
 
@@ -140,7 +150,7 @@ class WidgetPicker(FloatLayout):
                                   color=(1, 1, 1, 0.6), size_hint_y=None, height=dp(60)))
             return
         for c in shown:
-            card = PickerCard(widget_id=c["id"], name=c["label"], screen=c["screen"],
+            card = PickerCard(widget_id=c["id"], name=c["label"], screen=c["detail"],
                               state_text=STATE_TEXT[c["state"]], pickable=c["pickable"],
                               accent_color=self.accent_color)
             self._fill_preview(card.ids.preview, c["id"])
@@ -157,6 +167,7 @@ class WidgetPicker(FloatLayout):
             return
         content = chip_content(entry.template, STATUS_OK, HOME_WIDGETS.sample(widget_id), entry.label)
         th = Theme()
+        chip.units = entry.units
         apply_content(chip, content, th.get_color(th.ACCENT_PRIMARY))
 
     # ── Actions ──

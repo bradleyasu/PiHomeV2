@@ -67,6 +67,24 @@ def power_chip(snap, now=None):
     return out
 
 
+HISTORY_BARS = 20            # the wide chart: the last hour as 3-minute bars
+
+
+def history_chip(snap, now=None):
+    """Map a snapshot to a ``bars`` payload: the last hour of whole-home draw,
+    newest bar on the right, with the current draw as its value. Pure, unit-tested."""
+    base = power_chip(snap, now)
+    out = {"key": "WHOLE HOME - LAST HOUR", "tone": base["tone"],
+           "value": " ".join(x for x in (base.get("value"), base.get("unit", "").replace(" now", "")) if x)}
+    if snap.get("ok"):
+        out["bars"] = spark_points(snap.get("history"), time.time() if now is None else now,
+                                   buckets=HISTORY_BARS)
+        out["empty"] = out["value"]
+    if base.get("rows"):
+        out["rows"] = base["rows"]
+    return out
+
+
 class PowerWidget(HomeWidgetProvider):
     def __init__(self):
         self._listening = False
@@ -83,8 +101,10 @@ class PowerWidget(HomeWidgetProvider):
             return STATUS_NEEDS_SETUP
         return STATUS_OK
 
+    chip_fn = staticmethod(power_chip)
+
     def snapshot(self):
-        return power_chip(self._service().get_snapshot() or {})
+        return self.chip_fn(self._service().get_snapshot() or {})
 
     def sample(self):
         return {"key": "POWER", "value": "1.2", "unit": "kW now", "spark": [0.8, 0.9, 0.7, 1.1, 1.6, 1.4, 1.0, 1.2],

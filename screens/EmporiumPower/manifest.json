@@ -20,6 +20,15 @@
             "template": "stat",
             "provider": "widgets.power_widget",
             "priority": 30
+        },
+        {
+            "id": "emporia.history",
+            "label": "Power, last hour",
+            "description": "Whole-home power over the last hour as a bar chart",
+            "template": "bars",
+            "size": "wide",
+            "provider": "widgets.history_widget",
+            "priority": 31
         }
     ],
     "settings": [

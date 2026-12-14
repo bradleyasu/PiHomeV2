@@ -59,6 +59,15 @@
             "template": "stat",
             "provider": "widgets.departures_widget",
             "priority": 45
+        },
+        {
+            "id": "prt.timeline",
+            "label": "Next hour of buses",
+            "description": "Every departure at your stops over the next hour, with your walk shaded",
+            "template": "timeline",
+            "size": "wide",
+            "provider": "widgets.timeline_widget",
+            "priority": 46
         }
     ]
 }

@@ -3,7 +3,8 @@
 import unittest
 
 from screens.Bus.tests.test_prtboard import HOME, NOW, STOPS, prd
-from screens.Bus.widgets.departures_widget import departures_chip, should_fetch
+from screens.Bus import prtboard as board
+from screens.Bus.widgets.departures_widget import departures_chip, should_fetch, timeline_chip
 
 
 class ChipTest(unittest.TestCase):
@@ -27,6 +28,21 @@ class ChipTest(unittest.TestCase):
         c = departures_chip([prd("1", 3, "2")], STOPS, *HOME, NOW, NOW)
         self.assertEqual((c["value"], c["rows"][0]["value"]), ("No buses soon", "too soon"))
         self.assertEqual(departures_chip([], STOPS, *HOME, NOW, None)["value"], "--")
+
+    def test_timeline_marks_next_hour(self):
+        prds = [prd("87", 10, "1"), prd("71A", 2, "1"), prd("87", 75, "1")]
+        c = timeline_chip(prds, STOPS, *HOME, NOW, NOW - 30, {"87": "#ff69b4"})
+        self.assertEqual(sorted((m["label"], round(m["at"])) for m in c["marks"]), [("71A", 2), ("87", 10)])
+        self.assertEqual([m["color"] for m in c["marks"] if m["label"] == "87"], ["#FB67B1"])
+        walk = min(r["walk"] for r in board.leave_rows(prds, STOPS, *HOME, NOW))
+        self.assertEqual((c["shade"], c["note"], c["range"], c["tone"]), (walk, "shaded: your walk", [0, 60], "good"))
+        self.assertEqual(len(c["rows"]), 2)
+
+    def test_timeline_empty(self):
+        c = timeline_chip([], STOPS, *HOME, NOW, NOW)
+        self.assertEqual((c["marks"], c["empty"]), ([], "No buses in the next hour"))
+        self.assertNotIn("shade", c)
+        self.assertEqual(timeline_chip([], STOPS, *HOME, NOW, None)["value"], "--")
 
     def test_should_fetch(self):
         self.assertTrue(should_fetch(200, 8))

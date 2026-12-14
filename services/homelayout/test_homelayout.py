@@ -59,6 +59,23 @@ class TestHomeLayout(unittest.TestCase):
         self.write({"slots": 2, "layouts": {"default": ["a", "c", "d"]}})
         self.assertEqual(self.layout.placed_ids(), ["a", "c"])
 
+    def test_wide_widgets_take_two_slots(self):
+        self.reg.register(WidgetEntry(id="w", label="w", template="bars", provider=P(),
+                                      priority=5, size="wide"))
+        self.assertEqual(self.layout.placed_ids(), ["w", "a", "c"])
+        self.write({"layouts": {"default": ["a", "c", "w", "d"]}})
+        self.assertEqual(self.layout.placed_ids(), ["a", "c", "w"])
+        self.write({"layouts": {"default": ["a", "c", "d", "w"]}})
+        self.assertEqual(self.layout.placed_ids(), ["a", "c", "d"])   # w no longer fits
+        self.write({"layouts": {"default": ["a", "c", "d"]}})
+        with self.assertRaises(LayoutError) as cm:
+            self.layout.add("w")                                     # 1 slot free, 2 needed
+        self.assertEqual(cm.exception.code, 409)
+        self.assertEqual(self.layout.add("w", replace="a"), ["w", "c", "d"])
+        self.write({"layouts": {"default": ["a", "c", "d", "e"]}})
+        with self.assertRaises(LayoutError):
+            self.layout.add("w", replace="a")                        # full: swap frees only 1
+
     def test_active_and_explicit_mode(self):
         self.write({"active": "night", "layouts": {"default": ["a"], "night": ["f"]}})
         self.assertEqual(self.layout.placed_ids(), ["f"])

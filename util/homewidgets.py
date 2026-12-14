@@ -45,8 +45,17 @@ _MANIFEST_GLOB = "./screens/*/manifest.json"
 
 # Templates the Home strip can draw today. "media" (Now Playing) and "custom"
 # (screen-drawn widgets) are reserved names for later milestones.
-TEMPLATES = ("stat", "progress", "list")
-RESERVED_TEMPLATES = ("media", "custom")
+TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments")
+RESERVED_TEMPLATES = ("media", "custom", "panel")
+
+# How much of the strip a widget takes: a chip is one of the four slots, a wide
+# widget two. "panel" (a card on the wallpaper) is reserved for later.
+SIZES = {"chip": 1, "wide": 2}
+RESERVED_SIZES = ("panel",)
+
+MAX_MARKS = 12           # timeline marks drawn
+MAX_BARS = 48
+MAX_SEGMENTS = 12
 
 STATUS_OK = "ok"
 STATUS_NEEDS_SETUP = "needs_setup"
@@ -103,11 +112,12 @@ class WidgetEntry:
     """One registered widget: its manifest declaration plus its provider."""
 
     __slots__ = ("id", "label", "description", "template", "priority", "tap",
-                 "screen_dir", "screen_label", "provider")
+                 "screen_dir", "screen_label", "provider", "size")
 
     def __init__(self, id, label, template, provider, description="", priority=100,
-                 tap=None, screen_dir="", screen_label=""):
+                 tap=None, screen_dir="", screen_label="", size="chip"):
         self.id = id
+        self.size = size if size in SIZES else "chip"
         self.label = label
         self.description = description
         self.template = template
@@ -127,7 +137,14 @@ class WidgetEntry:
             "tap": self.tap,
             "screen": self.screen_dir,
             "screen_label": self.screen_label,
+            "size": self.size,
+            "slots": self.units,
         }
+
+    @property
+    def units(self):
+        """Strip slots this widget takes."""
+        return SIZES.get(self.size, 1)
 
 
 def _kivy_scheduler(fn):
@@ -246,6 +263,11 @@ class HomeWidgetRegistry:
         except Exception as e:
             self._log_broken(widget_id, "sample", e)
             return {}
+
+    def units(self, widget_id):
+        """Strip slots *widget_id* takes (1 for an unknown id)."""
+        entry = self._entries.get(widget_id)
+        return entry.units if entry is not None else 1
 
     def _log_broken(self, widget_id, method, err):
         if widget_id not in self._broken:
@@ -438,7 +460,73 @@ def peek_rows(rows):
 
 def _plain(key, value, tone, progress=None):
     return {"key": key, "value": value, "progress": progress, "tone": tone, "lead": None,
-            "ring": None, "spark": [], "spark_label": "", "rows": []}
+            "ring": None, "spark": [], "spark_label": "", "rows": [],
+            "aside": "", "aside_strong": False, "graphic": None}
+
+
+def _num(value):
+    try:
+        f = float(value)
+    except (TypeError, ValueError):
+        return None
+    return f if f == f and f not in (float("inf"), float("-inf")) else None
+
+
+def parse_timeline(payload):
+    """``timeline`` payload -> {"kind", "marks": [(frac, label, rgba|None, tone|None)],
+    "shade": frac, "ticks": n}, or None when there is nothing to place."""
+    rng = payload.get("range")
+    lo, hi = 0.0, 60.0
+    if isinstance(rng, (list, tuple)) and len(rng) == 2:
+        a, b = _num(rng[0]), _num(rng[1])
+        if a is not None and b is not None and b > a:
+            lo, hi = a, b
+    span = hi - lo
+    marks = []
+    raw = payload.get("marks")
+    for m in raw if isinstance(raw, (list, tuple)) else []:
+        if not isinstance(m, dict):
+            continue
+        at = _num(m.get("at"))
+        if at is None or not lo <= at <= hi:
+            continue
+        tone = m.get("tone") if m.get("tone") in TONES else None
+        marks.append(((at - lo) / span, ascii_text(m.get("label", ""))[:6],
+                      parse_color(m.get("color")), tone))
+        if len(marks) >= MAX_MARKS:
+            break
+    if not marks:
+        return None
+    marks.sort(key=lambda m: m[0])
+    shade = _num(payload.get("shade"))
+    shade = 0.0 if shade is None else max(0.0, min(1.0, (shade - lo) / span))
+    ticks = _num(payload.get("ticks"))
+    ticks = 4 if ticks is None else max(0, min(12, int(ticks)))
+    return {"kind": "timeline", "marks": marks, "shade": shade, "ticks": ticks}
+
+
+def parse_bars(values):
+    """``bars`` values, oldest first -> heights 0..1 against the largest (zero
+    baseline, so a bar chart reads as amounts), or [] with fewer than two."""
+    if not isinstance(values, (list, tuple)):
+        return []
+    nums = [max(0.0, n) for n in (_num(v) for v in values) if n is not None]
+    if len(nums) < 2:
+        return []
+    nums = nums[-MAX_BARS:]
+    top = max(nums) or 1.0
+    return [n / top for n in nums]
+
+
+def parse_segments(payload):
+    """``segments`` payload -> {"kind", "total", "done", "active"} or None."""
+    total, done = _num(payload.get("total")), _num(payload.get("done"))
+    if total is None or total < 1:
+        return None
+    total = min(MAX_SEGMENTS, int(total))
+    done = max(0, min(total, int(done or 0)))
+    return {"kind": "segments", "total": total, "done": done,
+            "active": bool(payload.get("active")) and done < total}
 
 
 def chip_content(template, status, payload, label=""):
@@ -478,10 +566,28 @@ def chip_content(template, status, payload, label=""):
     elif template == "list":
         rows = payload.get("rows") or []
         text = _row_text(rows[0]) if rows else ascii_text(payload.get("empty", "")) or "--"
+    elif template in ("timeline", "bars", "segments"):
+        value = ascii_text(payload.get("value", ""))
+        unit = ascii_text(payload.get("unit", ""))
+        text = f"{value} {unit}".strip() or ascii_text(payload.get("empty", "")) or "--"
     else:
         text = "--"
 
     out = _plain(key, text, tone, progress)
+    # Graphic templates: drawn in the chip's body. With nothing to draw they fall
+    # back to the value line, so an empty timeline still says something.
+    if template == "timeline":
+        out["graphic"] = parse_timeline(payload)
+        if out["graphic"]:
+            out["aside"] = ascii_text(payload.get("note", ""))[:40]
+    elif template == "bars":
+        bars = parse_bars(payload.get("bars"))
+        if bars:
+            out["graphic"] = {"kind": "bars", "bars": bars}
+            out["aside"] = "" if text == "--" else text
+            out["aside_strong"] = True
+    elif template == "segments":
+        out["graphic"] = parse_segments(payload)
     out["lead"] = parse_lead(payload.get("lead"))
     out["ring"] = parse_ring(payload.get("ring"))
     if template == "progress" and payload.get("style") == "ring" and progress is not None:
@@ -537,6 +643,11 @@ def validate_declaration(decl):
         return f"template '{decl['template']}' is not available yet"
     if decl["template"] not in TEMPLATES:
         return f"unknown template '{decl['template']}'"
+    size = decl.get("size", "chip")
+    if size in RESERVED_SIZES:
+        return f"size '{size}' is not available yet"
+    if size not in SIZES:
+        return f"unknown size '{size}' (use one of: {', '.join(SIZES)})"
     tap = decl.get("tap")
     if tap is not None and not (isinstance(tap, dict) and ("screen" in tap or "event" in tap)):
         return "'tap' must be {\"screen\": ...} or {\"event\": {...}}"
@@ -588,6 +699,7 @@ def load_home_widgets(pattern=_MANIFEST_GLOB, registry=None):
                 screen_dir=screen_dir,
                 screen_label=str(manifest.get("label") or screen_dir),
                 provider=provider,
+                size=decl.get("size", "chip"),
             )
             if registry.register(entry):
                 registered.append(entry.id)

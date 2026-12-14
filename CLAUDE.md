@@ -551,7 +551,8 @@ its own templates, so the screen never sends colours, fonts or sizes:
         "id": "myscreen.status",          // globally unique, prefixed with the screen
         "label": "My status",             // picker name + "Set up in Settings" chip label
         "description": "What it shows",
-        "template": "stat",               // stat | progress | list
+        "template": "stat",               // stat | progress | list | timeline | bars | segments
+        "size": "chip",                   // optional: chip (1 of 4 slots, default) | wide (2 slots)
         "provider": "widgets.status_widget",   // module under screens/MyScreen/
         "priority": 50                    // default-layout order, lower first
         // "tap": {"screen": "_other"} or {"event": {...}}; defaults to this screen's id
@@ -580,6 +581,19 @@ class StatusWidget(HomeWidgetProvider):
 
 - Payloads: `stat` = `key`, `value`, `unit`?; `progress` = `key`, `percent`, `caption`?;
   `list` = `key`, `rows` (first row shown; string or `{"label","value"}`), `empty`?.
+  Graphic templates (all fall back to `value`/`empty` as text when there's nothing to draw):
+  `timeline` = `key`, `marks` (`[{"at", "label"?, "color"? "#RRGGBB", "tone"?}]`, up to 12),
+  `range` (`[start, end]` in the marks' units, default `[0, 60]`), `shade`? (track shaded up
+  to this value), `ticks`? (divisions, default 4), `note`? (dim, right of the key; hidden on
+  narrow chips) · `bars` = `key`, `bars` (values oldest first, newest highlighted, zero
+  baseline, up to 48), `value`/`unit` shown bold right of the key · `segments` = `key`,
+  `value`, `total` (≤12), `done`, `active`? (the next segment half lit).
+- **Size:** `"size": "wide"` takes two of the four slots, for templates that need room
+  (a timeline or bars). The layout counts slots, so a wide widget that doesn't fit is
+  skipped on Home, refused by `home_widget_add` (409), and shown as "Needs 2 slots" in the
+  picker. `"panel"` is reserved. Several widgets from one screen each need their own
+  provider module (one provider per module); subclass the first and swap the pure payload
+  function, as `screens/Bus/widgets/timeline_widget.py` does.
   `tone` ∈ `default|accent|good|warn|danger`. Text is forced to ASCII (Nunito).
 - **Optional extras** (any template; leave them out and the chip is unchanged; bad values
   are dropped, never an error; parsed in `chip_content()`):
@@ -594,6 +608,10 @@ class StatusWidget(HomeWidgetProvider):
   References: `screens/Bus/widgets/departures_widget.py` (lead + ring + rows),
   `screens/EmporiumPower/widgets/power_widget.py` (spark + rows; history kept by its service),
   `screens/BambuLab/widgets/print_widget.py` (ring-style progress).
+  Graphic templates: `screens/Bus/widgets/timeline_widget.py` (wide timeline),
+  `screens/EmporiumPower/widgets/history_widget.py` (wide bars),
+  `screens/BambuLab/widgets/layers_widget.py` (segments),
+  `screens/Calendar/widgets/today_widget.py` (timeline in a chip).
 - Keep the mapping from service state to payload a **pure function** and unit-test it
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in

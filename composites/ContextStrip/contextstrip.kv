@@ -87,11 +87,12 @@
 
     BoxLayout:
         orientation: "vertical"
-        spacing: dp(1)
+        spacing: dp(5) if root.graphic_kind in ("timeline", "bars") else dp(1)
 
         BoxLayout:
             size_hint_y: None
             height: dp(16)
+            spacing: dp(8) if root.aside_text else 0
             Label:
                 text: root.key_text
                 font_name: "NunitoExtraBold"
@@ -102,6 +103,16 @@
                 text_size: self.size
                 shorten: True
                 shorten_from: "right"
+            # Aside: a timeline's note (dim), or bars' current value (strong)
+            Label:
+                text: root.aside_text
+                font_name: "NunitoExtraBold" if root.aside_strong else "NunitoSemiBold"
+                font_size: sp(14) if root.aside_strong else sp(10.5)
+                color: (1, 1, 1, 1) if root.aside_strong else (1, 1, 1, 0.55)
+                size_hint_x: None
+                # A dim note only shows when there's room for it (not in a picker card)
+                width: self.texture_size[0] if (root.aside_text and (root.aside_strong or root.width > dp(330))) else 0
+                opacity: 1 if self.width else 0
             Label:
                 text: root.spark_label
                 font_name: "NunitoSemiBold"
@@ -115,6 +126,10 @@
 
         BoxLayout:
             spacing: dp(6) if root.lead_text else 0
+            # Hidden while a timeline or bars fills the body. (A size hint, not
+            # height 0: a fixed height is set once and kept when the chip changes.)
+            size_hint_y: 0.0001 if root.graphic_kind in ("timeline", "bars") else 1
+            opacity: 0 if root.graphic_kind in ("timeline", "bars") else 1
             # Lead tag (payload "lead"), e.g. a bus route in its own colour
             Label:
                 text: root.lead_text
@@ -149,6 +164,13 @@
                 width: dp(52) if root.spark_points else 0
                 points01: root.spark_points
                 color: root.key_color
+
+        # Graphic templates: timeline and bars fill the body, segments sit under the value
+        ChipGraphic:
+            graphic: root.graphic
+            color: root.key_color
+            size_hint_y: 1 if root.graphic_kind in ("timeline", "bars") else None
+            height: dp(6) if root.graphic_kind == "segments" else 0
 
 <MediaChip>:
     orientation: "horizontal"

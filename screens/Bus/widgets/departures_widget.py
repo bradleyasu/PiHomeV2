@@ -18,6 +18,10 @@ QUIET_HOURS = (1, 5)         # PRT runs very little overnight
 LIVE_MAX_AGE = 5 * 60
 TICK_SECONDS = 30
 RING_WINDOW = 15.0           # the ring fills over the last 15 minutes before you leave
+TIMELINE_MINUTES = 60
+
+# One fetch at a time across both PRT widgets (they share the prediction cache).
+_FETCH_LOCK = threading.Lock()
 
 
 def _lead(row, colors):
@@ -33,6 +37,37 @@ def _when(row, now):
     return "Leave now" if row["leave"] <= 0 else "%d min" % row["leave"]
 
 
+def peek_rows(rows, now, colors):
+    return [{"lead": _lead(r, colors), "label": r["headsign"], "value": _when(r, now)} for r in rows]
+
+
+def timeline_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None):
+    """Map cached predictions to a ``timeline`` payload: every departure in the
+    next hour at your stops, in its route colour, with the walk to your nearest
+    stop shaded (a bus there is too soon to make). Pure, unit-tested."""
+    from screens.Bus import prtboard as board
+
+    key = "NEXT HOUR AT YOUR STOPS"
+    if fetched_at is None:
+        return {"key": key, "value": "--", "tone": "default"}
+    rows = board.leave_rows(prd, stops, home_lat, home_lon, now)
+    marks = []
+    for r in rows:
+        color = _lead(r, colors)["color"]
+        for d in r["deps"]:
+            mins = (d["t"] - now) / 60.0
+            if 0 <= mins <= TIMELINE_MINUTES:
+                marks.append({"at": round(mins, 1), "label": r["name"], "color": color})
+    walks = [r["walk"] for r in rows if r["walk"] is not None]
+    fresh = now - fetched_at <= LIVE_MAX_AGE
+    out = {"key": key, "range": [0, TIMELINE_MINUTES], "ticks": 4, "marks": marks,
+           "tone": "good" if fresh else "default", "empty": "No buses in the next hour",
+           "rows": peek_rows(rows, now, colors)}
+    if walks and marks:
+        out["shade"], out["note"] = min(walks), "shaded: your walk"
+    return out
+
+
 def departures_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None):
     """Map cached predictions to a ``stat`` payload. Pure, unit-tested.
 
@@ -45,7 +80,7 @@ def departures_chip(prd, stops, home_lat, home_lon, now, fetched_at, colors=None
     if fetched_at is None:
         return {"key": "PRT", "value": "--", "tone": "default"}
     rows = board.leave_rows(prd, stops, home_lat, home_lon, now)
-    peek = [{"lead": _lead(r, colors), "label": r["headsign"], "value": _when(r, now)} for r in rows]
+    peek = peek_rows(rows, now, colors)
     for row in rows:
         if row["catch"] is None:
             continue
@@ -69,7 +104,6 @@ def should_fetch(cache_age, hour):
 class DeparturesWidget(HomeWidgetProvider):
     def __init__(self):
         self._tick = None
-        self._fetching = False
 
     @staticmethod
     def _settings():
@@ -80,13 +114,15 @@ class DeparturesWidget(HomeWidgetProvider):
         key, _routes, stops, _lat, _lon = self._settings()
         return STATUS_OK if key and stops else STATUS_NEEDS_SETUP
 
+    chip_fn = staticmethod(departures_chip)
+
     def snapshot(self):
         from screens.Bus.prtapi import CLIENT, stop_index
         _key, routes, stops, lat, lon = self._settings()
         entry = CLIENT.cached_predictions(routes, stops) or {}
         static = CLIENT.cached_static()
-        return departures_chip(entry.get("prd"), stop_index(static), lat, lon,
-                               time.time(), entry.get("ts"), static.get("colors"))
+        return self.chip_fn(entry.get("prd"), stop_index(static), lat, lon,
+                            time.time(), entry.get("ts"), static.get("colors"))
 
     def sample(self):
         return {"key": "LEAVE IN", "value": "Lawrenceville", "tone": "good",
@@ -105,15 +141,15 @@ class DeparturesWidget(HomeWidgetProvider):
 
     def _on_tick(self):
         self.publish()
-        if self._fetching or self.status() != STATUS_OK:
+        if _FETCH_LOCK.locked() or self.status() != STATUS_OK:
             return
         from screens.Bus.prtapi import CLIENT
         _key, routes, stops, _lat, _lon = self._settings()
         entry = CLIENT.cached_predictions(routes, stops) or {}
         if not should_fetch(time.time() - entry.get("ts", 0), time.localtime().tm_hour):
             return
-        self._fetching = True
-        threading.Thread(target=self._fetch, daemon=True, name="prt-widget").start()
+        if _FETCH_LOCK.acquire(blocking=False):
+            threading.Thread(target=self._fetch, daemon=True, name="prt-widget").start()
 
     def _fetch(self):
         from screens.Bus.prtapi import CLIENT
@@ -124,5 +160,5 @@ class DeparturesWidget(HomeWidgetProvider):
         except Exception as e:
             PIHOME_LOGGER.warn(f"PRT widget: refresh failed: {e}")
         finally:
-            self._fetching = False
+            _FETCH_LOCK.release()
             self.publish()

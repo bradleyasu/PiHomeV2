@@ -227,16 +227,29 @@ class HomeLayout:
             n = DEFAULT_SLOTS
         return max(1, min(MAX_SLOTS, n))
 
+    def _units(self, widget_id):
+        """Slots *widget_id* takes: 2 for a wide widget, else 1."""
+        entry = self._registry.get(widget_id)
+        return getattr(entry, "units", 1) if entry is not None else 1
+
+    def used(self, ids):
+        return sum(self._units(w) for w in ids)
+
+    def _fit(self, ids, slots):
+        """The leading *ids* that fit in *slots*, skipping any that would overflow."""
+        out, used = [], 0
+        for wid in ids:
+            u = self._units(wid)
+            if used + u <= slots:
+                out.append(wid)
+                used += u
+        return out
+
     def default_ids(self, slots=DEFAULT_SLOTS):
-        """First *slots* registered widgets by priority that don't need setup."""
-        ids = []
-        for entry in self._registry.list():
-            if self._registry.status_of(entry.id) == STATUS_NEEDS_SETUP:
-                continue
-            ids.append(entry.id)
-            if len(ids) >= slots:
-                break
-        return ids
+        """Registered widgets by priority that don't need setup, filling *slots*."""
+        ready = [e.id for e in self._registry.list()
+                 if self._registry.status_of(e.id) != STATUS_NEEDS_SETUP]
+        return self._fit(ready, slots)
 
     def current_mode(self, data=None):
         """The mode on screen now: unexpired override, then schedule, then active."""
@@ -275,7 +288,7 @@ class HomeLayout:
         if data is None:
             return self.default_ids(DEFAULT_SLOTS)
         mode = mode if mode in MODES else self.current_mode(data)
-        return self._visible(self._raw(data, mode))[: self.slots(data)]
+        return self._fit(self._visible(self._raw(data, mode)), self.slots(data))
 
     def is_customized(self, mode):
         data = self.load()
@@ -328,10 +341,15 @@ class HomeLayout:
                 if replace not in ids:
                     raise LayoutError(404, f"'{replace}' is not on that layout")
                 ids[ids.index(replace)] = widget_id
+                if self.used(ids) > slots:
+                    raise LayoutError(409, f"'{widget_id}' is wide and needs two slots; "
+                                           f"remove another widget first")
                 return ids
-            if len(ids) >= slots:
-                raise LayoutError(409, f"All {slots} slots are full; remove a widget "
-                                       f"or pass 'replace'")
+            if self.used(ids) + self._units(widget_id) > slots:
+                need = self._units(widget_id)
+                raise LayoutError(409, (f"'{widget_id}' is wide and needs {need} free slots"
+                                        if need > 1 else f"All {slots} slots are full")
+                                  + "; remove a widget or pass 'replace'")
             at = len(ids) if index is None else max(0, min(len(ids), int(index)))
             ids.insert(at, widget_id)
             return ids

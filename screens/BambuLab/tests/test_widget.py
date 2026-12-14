@@ -6,7 +6,7 @@ Run:  venv/bin/python -m unittest screens.BambuLab.tests.test_widget
 import unittest
 
 from screens.BambuLab.bambustate import new_snapshot
-from screens.BambuLab.widgets.print_widget import print_chip
+from screens.BambuLab.widgets.print_widget import layers_chip, print_chip
 from util.homewidgets import STATUS_OK, chip_content
 
 
@@ -49,6 +49,19 @@ class TestPrintChip(unittest.TestCase):
         c = chip_content("progress", STATUS_OK, print_chip(snap(gcode_state="RUNNING", progress=72, eta_minutes=38)))
         self.assertEqual((c["key"], c["value"], c["progress"], c["ring"]),
                          ("PRINTING", "38 min left", None, (0.72, "72")))
+
+
+class TestLayersChip(unittest.TestCase):
+    def test_running(self):
+        c = layers_chip(snap(gcode_state="RUNNING", progress=64, eta_minutes=72, layer_current=148, layer_total=240))
+        self.assertEqual((c["key"], c["value"], c["total"], c["done"], c["active"]),
+                         ("LAYER 148 / 240", "1h 12m left", 10, 6, True))
+
+    def test_paused_and_idle(self):
+        c = layers_chip(snap(gcode_state="PAUSE", progress=45))
+        self.assertEqual((c["key"], c["value"], c["done"], c["active"]), ("PRINTER", "Paused", 4, False))
+        c = layers_chip(snap(gcode_state="IDLE"))
+        self.assertEqual((c["value"], "total" in c), ("Idle", False))
 
 
 if __name__ == "__main__":

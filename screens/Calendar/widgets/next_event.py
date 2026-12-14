@@ -75,6 +75,44 @@ def _day_prefix(start, now):
     return start.strftime("%a ")
 
 
+TODAY_MIN_HOURS = 4          # the timeline shows at least this far ahead
+
+
+def _short(dt):
+    return dt.strftime("%I:%M").lstrip("0")
+
+
+def today_chip(events, now):
+    """Map cached events to a ``timeline`` payload: the rest of today's timed
+    events, from now until the last of them (at least a few hours, never past
+    midnight). Positions are minutes since midnight. Pure, unit-tested."""
+    tz = now.tzinfo
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = midnight + timedelta(days=1)
+    todays = []
+    for ev in events:
+        if ev.get("all_day"):
+            continue
+        start = _parse(ev.get("start"), tz)
+        end = _parse(ev.get("end"), tz) or start
+        if start is None or start >= day_end or end <= now or start < midnight:
+            continue
+        todays.append((start, ev))
+    todays.sort(key=lambda t: t[0])
+    lo = (now - midnight).total_seconds() / 60.0
+    last = max([(s - midnight).total_seconds() / 60.0 for s, _ in todays] + [lo])
+    hi = min(24 * 60.0, max(lo + TODAY_MIN_HOURS * 60, last + 30))
+    marks, rows = [], []
+    for start, ev in todays:
+        at = max(lo, (start - midnight).total_seconds() / 60.0)
+        if at <= hi:
+            marks.append({"at": round(at, 1), "label": "Now" if start <= now else _short(start),
+                          "tone": "good" if start <= now else "accent"})
+        rows.append({"label": (ev.get("title") or "Event").strip(), "value": _clock(start)})
+    return {"key": "TODAY", "range": [lo, hi], "ticks": max(1, min(12, int((hi - lo) // 60))),
+            "marks": marks, "rows": rows, "empty": "Nothing else today"}
+
+
 class NextEventWidget(HomeWidgetProvider):
     def __init__(self):
         self._events = []
@@ -100,12 +138,20 @@ class NextEventWidget(HomeWidgetProvider):
         return self._events
 
     def snapshot(self):
+        if self.today:
+            return today_chip(self._events_now(), datetime.now().astimezone())
         key, text = next_event(self._events_now(), datetime.now().astimezone())
         if key is None:
             return {"key": "NEXT", "rows": [], "empty": EMPTY_TEXT}
         return {"key": key, "rows": [text], "tone": "accent"}
 
+    today = False
+
     def sample(self):
+        if self.today:
+            return {"key": "TODAY", "range": [1050, 1290], "ticks": 4,
+                    "marks": [{"at": 1110, "label": "6:30"}, {"at": 1200, "label": "8:00"},
+                              {"at": 1260, "label": "9:00"}]}
         return {"key": "NEXT", "rows": ["9:00 AM Standup"]}
 
     def on_visible(self):

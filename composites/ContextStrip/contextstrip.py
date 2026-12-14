@@ -22,7 +22,7 @@ from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
-from kivy.graphics import Color, Ellipse, Line
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.properties import (BooleanProperty, ColorProperty, ListProperty, NumericProperty,
                              ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
@@ -71,7 +71,7 @@ def text_on(rgba):
     return [0.1, 0.1, 0.1, 1] if (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.6 else [1, 1, 1, 1]
 
 
-def apply_content(chip, content, key_color):
+def apply_content(chip, content, key_color, tones=None):
     """Fill a HomeChip (or picker preview) from ``chip_content()``'s result."""
     chip.key_text = content["key"]
     chip.value_text = content["value"]
@@ -88,6 +88,113 @@ def apply_content(chip, content, key_color):
     chip.spark_points = list(content.get("spark") or [])
     chip.spark_label = content.get("spark_label", "")
     chip.peek_rows = list(content.get("rows") or [])
+    chip.aside_text = content.get("aside", "")
+    chip.aside_strong = bool(content.get("aside_strong"))
+    graphic = content.get("graphic")
+    if graphic and graphic.get("kind") == "timeline":
+        tones = tones or _tone_colors()
+        marks = [(f, label, list(rgba) if rgba else list(tones.get(tone) or key_color))
+                 for f, label, rgba, tone in graphic["marks"]]
+        graphic = dict(graphic, marks=marks)
+    chip.graphic = graphic
+    chip.graphic_kind = graphic["kind"] if graphic else ""
+
+
+def _label_texture(text, size, bold=True):
+    from kivy.core.text import Label as CoreLabel
+    lbl = CoreLabel(text=text, font_name="NunitoExtraBold" if bold else "NunitoSemiBold",
+                    font_size=size)
+    lbl.refresh()
+    return lbl.texture
+
+
+class ChipGraphic(Widget):
+    """The body of a graphic template: a timeline, bars or segments.
+
+    *graphic* is the dict ``chip_content()`` made (timeline mark colours already
+    resolved by :func:`apply_content`); *color* is the chip's tone colour.
+    """
+
+    graphic = ObjectProperty(None, allownone=True)
+    color = ColorProperty([1, 1, 1, 1])
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._textures = {}
+        self.bind(pos=self._redraw, size=self._redraw, graphic=self._redraw, color=self._redraw)
+
+    def _tex(self, text):
+        tex = self._textures.get(text)
+        if tex is None:
+            if len(self._textures) > 40:
+                self._textures.clear()
+            tex = self._textures[text] = _label_texture(text, dp(10.5))
+        return tex
+
+    def _redraw(self, *_):
+        self.canvas.clear()
+        g = self.graphic
+        if not g or self.width < dp(20) or self.height < dp(4):
+            return
+        with self.canvas:
+            getattr(self, "_draw_" + g["kind"], lambda g: None)(g)
+
+    def _draw_timeline(self, g):
+        x0, w = self.x + dp(5), self.width - dp(10)
+        ty = self.y + dp(9)                               # track centre
+        Color(1, 1, 1, 0.16)
+        RoundedRectangle(pos=(x0, ty - dp(2)), size=(w, dp(4)), radius=[dp(2)])
+        if g["shade"] > 0:                                 # e.g. too soon to walk
+            Color(1, 1, 1, 0.30)
+            RoundedRectangle(pos=(x0, ty - dp(2)), size=(w * g["shade"], dp(4)), radius=[dp(2)])
+        n = g["ticks"]
+        Color(1, 1, 1, 0.28)
+        for i in range(n + 1):
+            tx = x0 + w * i / float(n) if n else x0
+            Rectangle(pos=(tx - dp(0.5), self.y), size=(dp(1), dp(4)))
+        placed = []                                        # label spans, to skip overlaps
+        for frac, label, rgba in g["marks"]:
+            mx = x0 + w * frac
+            Color(0.08, 0.09, 0.10, 1)
+            Ellipse(pos=(mx - dp(6.5), ty - dp(6.5)), size=(dp(13), dp(13)))
+            Color(*rgba)
+            Ellipse(pos=(mx - dp(5), ty - dp(5)), size=(dp(10), dp(10)))
+            if not label:
+                continue
+            tex = self._tex(label)
+            lx = max(self.x, min(self.right - tex.width, mx - tex.width / 2))
+            if any(lx < b + dp(6) and lx + tex.width > a - dp(6) for a, b in placed):
+                continue
+            placed.append((lx, lx + tex.width))
+            Color(1, 1, 1, 0.92)
+            Rectangle(texture=tex, pos=(lx, ty + dp(7)), size=tex.size)
+
+    def _draw_bars(self, g):
+        bars = g["bars"]
+        gap = dp(3) if len(bars) <= 24 else dp(1.5)
+        bw = (self.width - gap * (len(bars) - 1)) / len(bars)
+        if bw < dp(1):
+            return
+        r, gg, b = self.color[:3]
+        for i, v in enumerate(bars):
+            Color(r, gg, b, 1 if i == len(bars) - 1 else 0.45)
+            h = max(dp(2), self.height * v)
+            RoundedRectangle(pos=(self.x + i * (bw + gap), self.y), size=(bw, h),
+                             radius=[min(dp(2), bw / 2)] * 2 + [0, 0])
+
+    def _draw_segments(self, g):
+        n, gap = g["total"], dp(5)
+        sw = (self.width - gap * (n - 1)) / n
+        r, gg, b = self.color[:3]
+        for i in range(n):
+            if i < g["done"]:
+                Color(r, gg, b, 0.95)
+            elif i == g["done"] and g["active"]:
+                Color(r, gg, b, 0.45)
+            else:
+                Color(1, 1, 1, 0.16)
+            RoundedRectangle(pos=(self.x + i * (sw + gap), self.y), size=(sw, self.height),
+                             radius=[self.height / 2])
 
 
 class ChipSpark(Widget):
@@ -176,6 +283,20 @@ class ChipPeek(FloatLayout):
         return True
 
 
+def drop_slot(widths, spacing, x):
+    """Where a dragged chip lands among the others (*widths*, left to right) when
+    its left edge is *x* (relative to the strip): ``(index, landing_x)``. Works
+    for chips of mixed widths. Pure, unit-tested."""
+    best, at = 0, 0.0
+    pos = 0.0
+    for i in range(len(widths) + 1):
+        if abs(pos - x) < abs(at - x) or i == 0:
+            best, at = i, pos
+        if i < len(widths):
+            pos += widths[i] + spacing
+    return best, at
+
+
 def drop_index(centers, x):
     """Slot index for a dragged chip whose centre is at *x*. Pure, unit-tested."""
     if not centers:
@@ -201,6 +322,13 @@ class HomeChip(ButtonBehavior, BoxLayout):
     spark_points = ListProperty([])
     spark_label = StringProperty("")
     peek_rows = ListProperty([])            # rows for the long-press peek
+
+    # Graphic templates (timeline, bars, segments): drawn by ChipGraphic
+    graphic = ObjectProperty(None, allownone=True)
+    graphic_kind = StringProperty("")       # "" for text templates
+    aside_text = StringProperty("")         # right of the key: a note, or bars' value
+    aside_strong = BooleanProperty(False)
+    units = NumericProperty(1)              # strip slots: 2 for a wide widget
 
     # The strip sits on a photo, so the glass stays dark in both themes.
     fill_color = ColorProperty([0.08, 0.09, 0.10, 0.70])
@@ -274,12 +402,20 @@ class HomeChip(ButtonBehavior, BoxLayout):
 MEDIA_SLOTS = 2          # the Now Playing chip is two slots wide
 
 
-def shown_ids(placed, media, editing):
+def shown_ids(placed, media, editing, units=None):
     """Placed widget ids that get a chip. While media plays (outside edit mode)
-    the media chip takes two slots, so only the first ones still fit."""
-    if media and not editing:
-        return list(placed[: max(0, MAX_SLOTS - MEDIA_SLOTS)])
-    return list(placed)
+    the media chip takes two slots, so only the first ones that still fit show.
+    *units* maps an id to the slots it takes (default 1)."""
+    if not media or editing:
+        return list(placed)
+    out, free = [], MAX_SLOTS - MEDIA_SLOTS
+    for wid in placed:
+        u = units(wid) if units else 1
+        if u > free:
+            break
+        out.append(wid)
+        free -= u
+    return out
 
 
 def cover_texture(raw_bytes):
@@ -368,8 +504,9 @@ class ContextStrip(Widget):
     def _slot_width(self):
         return max(0, (self.width - self.spacing * (MAX_SLOTS - 1)) / MAX_SLOTS)
 
-    def _slot_x(self, index):
-        return self.x + index * (self._slot_width() + self.spacing)
+    def _span(self, units):
+        """Edit-mode width of a widget *units* slots wide."""
+        return self._slot_width() * units + self.spacing * (units - 1)
 
     def _relayout(self, *_):
         self._resize()
@@ -388,15 +525,20 @@ class ContextStrip(Widget):
         self._media_chip.width = slot * MEDIA_SLOTS + self.spacing * (MEDIA_SLOTS - 1)
         self._media_chip.height = self.height
         self._media_chip.y = self.y
+        chips = self._chips[: len(self._shown)]
         if self.editing or media:
-            width = slot
+            for c in chips:
+                c.width = self._span(c.units)
         else:
-            count = max(1, len(self._placed))
-            share = (self.width - self.spacing * (count - 1)) / count
-            width = max(0, min(share, slot * 2 + self.spacing))
+            # Share the strip by slots taken; none grows past twice its slots.
+            total = max(1, sum(c.units for c in chips))
+            free = self.width - self.spacing * max(0, len(chips) - 1)
+            for c in chips:
+                c.width = max(0, min(free * c.units / total, self._span(c.units * 2)))
         for w in self._chips + self._adds:
             w.size_hint = (None, None)
-            w.width = slot if isinstance(w, AddSlot) else width
+            if isinstance(w, AddSlot):
+                w.width = slot
             w.height = self.height
             w.y = self.y
 
@@ -410,7 +552,8 @@ class ContextStrip(Widget):
                     Animation(x=x, t="out_quad", d=_SLIDE).start(w)
                 else:
                     w.x = x
-            x += (w.width if w is not None else self._slot_width()) + self.spacing
+            gap = skip.width if skip is not None else self._slot_width()   # the dragged chip's hole
+            x += (w.width if w is not None else gap) + self.spacing
 
     def refresh_layout(self, force=False):
         """Re-read which widgets are placed; rebind chips only if that changed."""
@@ -420,18 +563,19 @@ class ContextStrip(Widget):
         except Exception as e:
             PIHOME_LOGGER.error(f"ContextStrip: layout read failed: {e}")
             ids, slots = [], MAX_SLOTS
-        shown = shown_ids(ids, self._media, self.editing)
+        shown = shown_ids(ids, self._media, self.editing, HOME_WIDGETS.units)
         if force or ids != self._placed or shown != self._shown:
             self._drag = None
             self.clear_widgets()
             order = [self._media_chip] if (self._media and not self.editing) else []
             for chip, wid in zip(self._chips, shown):
                 chip.widget_id = wid
+                chip.units = HOME_WIDGETS.units(wid)
                 chip.editing = self.editing
                 chip.lifted = (wid == self._lifted)
                 order.append(chip)
             if self.editing:
-                for n, add in enumerate(self._adds[: max(0, slots - len(ids))]):
+                for n, add in enumerate(self._adds[: max(0, slots - HOME_LAYOUT.used(ids))]):
                     add.index = len(ids) + n
                     order.append(add)
             for w in order:
@@ -464,7 +608,7 @@ class ContextStrip(Widget):
         status, payload = HOME_WIDGETS.read(widget_id)
         HOME_WIDGETS.remember(widget_id, (status, payload))
         content = chip_content(entry.template, status, payload, entry.label)
-        apply_content(chip, content, self._tones.get(content["tone"], self._tones["accent"]))
+        apply_content(chip, content, self._tones.get(content["tone"], self._tones["accent"]), self._tones)
 
     # ── Registry events (main thread) ──
 
@@ -608,10 +752,9 @@ class ContextStrip(Widget):
         x, y = touch.pos
         if not (self.x <= x <= self.right and self.y - _HIT_BELOW <= y <= self.top + _HIT_ABOVE):
             return None
-        step = self._slot_width() + self.spacing
-        index = int((x - self.x) // step) if step > 0 else 0
-        if 0 <= index < len(self._order):
-            return self._order[index]
+        for w in self._order:
+            if w.x - self.spacing / 2 <= x < w.right + self.spacing / 2:
+                return w
         return None
 
     def on_touch_down(self, touch):
@@ -658,10 +801,10 @@ class ContextStrip(Widget):
             self.remove_widget(d["chip"])          # re-add so it draws on top
             self.add_widget(d["chip"])
         chip = d["chip"]
-        last = self._slot_x(len(self._placed) - 1)
+        others = [c.width for c in self._order if isinstance(c, HomeChip) and c is not chip]
+        last = self.x + sum(others) + self.spacing * len(others)
         chip.x = max(self.x, min(last, d["chip_x"] + dx))
-        centers = [self._slot_x(i) + self._slot_width() / 2 for i in range(len(self._placed))]
-        to = drop_index(centers, chip.center_x)
+        to, _at = drop_slot(others, self.spacing, chip.x - self.x)
         if to != d["to"]:
             d["to"] = to
             self._place(self._preview(d), animate=True, skip=chip)
@@ -688,7 +831,9 @@ class ContextStrip(Widget):
             else:
                 self._place()
             self._apply_selection()
-        anim = Animation(x=self._slot_x(d["to"]), t="out_quad", d=_SLIDE)
+        others = [c.width for c in self._order if isinstance(c, HomeChip) and c is not chip]
+        land = self.x + sum(others[: d["to"]]) + self.spacing * d["to"]
+        anim = Animation(x=land, t="out_quad", d=_SLIDE)
         anim.bind(on_complete=settle)
         anim.start(chip)
         return True

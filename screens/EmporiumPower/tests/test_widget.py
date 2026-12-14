@@ -5,7 +5,7 @@ Run:  venv/bin/python -m unittest screens.EmporiumPower.tests.test_widget
 
 import unittest
 
-from screens.EmporiumPower.widgets.power_widget import power_chip, spark_points
+from screens.EmporiumPower.widgets.power_widget import history_chip, power_chip, spark_points
 from util.homewidgets import STATUS_OK, chip_content
 
 
@@ -40,6 +40,22 @@ class TestPowerExtras(unittest.TestCase):
         self.assertEqual((len(c["spark"]), c["spark_label"]), (12, "1 hr"))
         self.assertEqual(c["rows"], [{"label": "Dryer", "value": "4.2 kW"}, {"label": "Fridge", "value": "150 W"}])
         self.assertNotIn("spark", power_chip({"ok": True, "home_watts": 5, "history": [(3590, 5)]}, now=3600))
+
+
+class TestHistoryChip(unittest.TestCase):
+    def test_bars_for_last_hour(self):
+        snap = {"ok": True, "home_watts": 6400, "history": [(t, 1000 + t) for t in range(1, 3600, 60)],
+                "rows": [{"name": "Dryer", "watts": 4200.0}]}
+        c = history_chip(snap, now=3600)
+        self.assertEqual((c["key"], c["value"], len(c["bars"])), ("WHOLE HOME - LAST HOUR", "6.4 kW", 20))
+        self.assertEqual(c["rows"][0]["label"], "Dryer")
+        self.assertLess(c["bars"][0], c["bars"][-1])
+
+    def test_not_polled(self):
+        c = history_chip({"ok": False})
+        self.assertEqual((c["value"], "bars" in c), ("--", False))
+        c = chip_content("bars", STATUS_OK, history_chip({"ok": True, "home_watts": 800, "history": []}, now=10))
+        self.assertEqual((c["graphic"], c["value"]), (None, "800 W"))
 
 
 if __name__ == "__main__":

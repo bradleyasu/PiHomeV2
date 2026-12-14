@@ -20,6 +20,14 @@
             "template": "progress",
             "provider": "widgets.print_widget",
             "priority": 20
+        },
+        {
+            "id": "bambu.layers",
+            "label": "Print layers",
+            "description": "Current layer and time left, with progress in segments",
+            "template": "segments",
+            "provider": "widgets.layers_widget",
+            "priority": 41
         }
     ],
     "settings": [
