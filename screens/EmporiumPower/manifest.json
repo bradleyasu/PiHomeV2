@@ -7,7 +7,7 @@
     "category": "devices",
     "settingsLabel": "Emporia Power",
     "settingsIndex": 35,
-    "description": "Live home power usage from an Emporia Vue monitor, with per-circuit ranking and a daily usage trend chart",
+    "description": "Live home power from an Emporia Vue monitor: what is using it now, where today went, daily history and the bill",
     "hidden": false,
     "requires_pin": false,
     "index": 35,
@@ -31,6 +31,31 @@
             "size": "wide",
             "provider": "widgets.history_widget",
             "priority": 31
+        },
+        {
+            "id": "emporia.today",
+            "label": "Power today",
+            "description": "What today has cost so far; hold it to see where it went",
+            "template": "stat",
+            "provider": "widgets.today_widget",
+            "priority": 32
+        },
+        {
+            "id": "emporia.bill",
+            "label": "This bill",
+            "description": "The electric bill so far and where it's heading this cycle",
+            "template": "progress",
+            "provider": "widgets.bill_widget",
+            "priority": 33
+        },
+        {
+            "id": "emporia.panel",
+            "label": "Power",
+            "description": "Power now, today and the bill, and what's using the most",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.panel_widget",
+            "priority": 34
         }
     ],
     "settings": [
@@ -65,8 +90,8 @@
         },
         {
             "type": "numeric",
-            "title": "Default Chart Days",
-            "desc": "Default number of days shown in the usage trend chart (1-30)",
+            "title": "History Days",
+            "desc": "Days the History tab opens on: 7, 14 or 30",
             "section": "emporiumpower",
             "key": "default_days"
         },

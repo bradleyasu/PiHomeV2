@@ -28,6 +28,7 @@ from kivy.clock import Clock
 from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 from util.rulestore import RuleStore
+from screens.EmporiumPower import powerview as pv
 
 try:
     from pyemvue import PyEmVue
@@ -39,10 +40,13 @@ except Exception:  # ImportError or any transitive import error
 
 _TOKEN_FILE = "cache/emporia_tokens.json"
 _STATE_FILE = "cache/emporia_alerts_state.json"
+_RUNS_FILE = "cache/emporia_runs.json"
 
 
 def _describe(rule):
     """Human-readable trigger text for the Automations screen."""
+    if rule.get("direction") == "finishes":
+        return f"{rule.get('device', '?')} finishes running"
     limit = rule.get("limit", "?")
     try:
         limit = f"{float(limit):g}"
@@ -64,6 +68,9 @@ RULES = RuleStore(
         {"device": "Whole Home", "direction": "above", "limit": 3000, "cooldown": 600,
          "event": {"type": "toast", "message": "Using over 3000W",
                    "level": "warning", "timeout": 8}},
+        {"device": "Dishwasher / Disposal", "direction": "finishes", "limit": 30, "quiet": 5,
+         "cooldown": 60, "event": {"type": "toast", "title": "Power", "message": "$device finished",
+                                   "level": "success", "timeout": 10}},
     ],
 )
 
@@ -77,8 +84,12 @@ _HOME_ALIASES = ("whole home", "wholehome", "home", "total", "mains", "main")
 _NON_CHARTABLE = {"balance", "totalusage", "mainsfromgrid", "mainstogrid"}
 
 # Cost/energy totals change slowly, so we refresh them on their own (slower)
-# cadence rather than on every live-watts poll.
+# cadence rather than on every live-watts poll. Hourly use rides along with them;
+# the daily history (for "a usual day" and the History tab) is slower still.
 _COST_INTERVAL = 300  # seconds
+_DAYS_INTERVAL = 1800
+_DAYS_KEPT = 30
+_HOURS_BACK = 7       # past days of hourly use, for "a usual day by now"
 
 
 class EmporiaService:
@@ -90,12 +101,20 @@ class EmporiaService:
         self._all_gids = []
         self._cost = {"today": None, "month": None, "projected": None, "rate_cents": 0.0}
         self._today_by_key = {}        # (gid, chnum) -> {"kwh": float, "cost": float}
+        self._month_by_key = {}        # (gid, chnum) -> cost this month
+        self._hours = {"today": [], "usual": []}      # kWh by hour: today, a usual day
+        self._days = {"vals": [], "dates": []}         # whole home, kWh per day
+        self._last_days_fetch = 0.0
         self._last_cost_fetch = 0.0
         self._rate_cents = 0.0
         self._billing_start_day = 1
         self._snapshot = {"ok": False, "rows": [], "home_watts": 0.0,
                           "channels": {}, "home_channel": None, "ts": 0,
                           "cost": self._cost, "today_by_key": self._today_by_key}
+        # Every circuit's runs (busy, then quiet): the one in progress and the last
+        # one that finished, for "Last ran 1:04 to 2:51 AM". Keyed "gid|chnum".
+        self._run_state = {}
+        self._runs = self._load_json(_RUNS_FILE, {})
         self._listeners = []
         # (ts, home watts) for the Home chip's spark line: an hour at the fastest poll
         self._history = deque(maxlen=240)
@@ -203,6 +222,9 @@ class EmporiaService:
                 self._vue = None  # force re-auth / re-fetch next cycle
             if self._vue is not None and time.time() - self._last_cost_fetch >= _COST_INTERVAL:
                 self._fetch_costs()
+                self._fetch_hours()
+            if self._vue is not None and time.time() - self._last_days_fetch >= _DAYS_INTERVAL:
+                self._fetch_days()
             self._stop.wait(interval)
 
     def _apply_usage(self, usage):
@@ -235,10 +257,11 @@ class EmporiaService:
 
         now = time.time()
         self._history.append((now, home_watts))
+        self._track_runs(rows, now)
         self._snapshot = {
             "ok": True, "rows": rows, "home_watts": home_watts, "history": list(self._history),
             "channels": channels, "home_channel": home_channel, "ts": now,
-            "cost": self._cost, "today_by_key": self._today_by_key,
+            **self._slow_fields(),
         }
         self._evaluate_rules(watts_by_name)
         self._notify()
@@ -301,10 +324,15 @@ class EmporiaService:
                 "projected": self._project_month(month_cost),
                 "rate_cents": self._rate_cents,
             }
+            month_by_key = {}
+            for gid, udev in (mon_usd or {}).items():
+                for chnum, chu in (getattr(udev, "channels", {}) or {}).items():
+                    if str(chnum) not in _MAIN_CHANNELS:
+                        month_by_key[(str(gid), str(chnum))] = getattr(chu, "usage", None) or 0.0
             self._today_by_key = by_key
+            self._month_by_key = month_by_key
             self._last_cost_fetch = time.time()
-            self._snapshot = {**self._snapshot, "cost": self._cost,
-                              "today_by_key": self._today_by_key}
+            self._snapshot = {**self._snapshot, **self._slow_fields()}
             self._notify()
         except Exception as e:
             PIHOME_LOGGER.error(f"Emporia: cost fetch failed: {e}")
@@ -314,21 +342,74 @@ class EmporiaService:
         if not mtd_cost:
             return mtd_cost or 0.0
         today = datetime.now().astimezone().date()
-        sd = min(max(1, self._billing_start_day), 28)
-        if today.day >= sd:
-            cycle_start = today.replace(day=sd)
-        else:
-            first = today.replace(day=1)
-            cycle_start = (first - timedelta(days=1)).replace(day=sd)
-        if cycle_start.month == 12:
-            nxt = cycle_start.replace(year=cycle_start.year + 1, month=1)
-        else:
-            nxt = cycle_start.replace(month=cycle_start.month + 1)
-        total_days = (nxt - cycle_start).days
-        elapsed = (today - cycle_start).days + 1
+        _start, total_days, elapsed = pv.billing_cycle(today, self._billing_start_day)
         if elapsed <= 0:
             return mtd_cost
         return mtd_cost / elapsed * total_days
+
+    def _slow_fields(self):
+        """The slow-cadence parts of the snapshot, merged into every new one."""
+        return {"cost": self._cost, "today_by_key": self._today_by_key,
+                "month_by_key": self._month_by_key, "hours": self._hours, "days": self._days,
+                "runs": dict(self._runs), "billing_start_day": self._billing_start_day}
+
+    def _fetch_hours(self):
+        """Whole-home kWh by hour for today and the past week (for "a usual day")."""
+        channel = self._snapshot.get("home_channel")
+        if channel is None:
+            return
+        try:
+            today = datetime.now().astimezone().date()
+            start = datetime.combine(today - timedelta(days=_HOURS_BACK),
+                                     datetime.min.time()).astimezone()
+            with self._vue_lock:
+                usage, first = self._vue.get_chart_usage(
+                    channel, start=start, end=datetime.now().astimezone(),
+                    scale=Scale.HOUR.value, unit=Unit.KWH.value)
+            if first is not None and first.tzinfo is None:
+                first = first.replace(tzinfo=timezone.utc)
+            today_hours, past = pv.group_hours(usage or [], first.astimezone() if first else None,
+                                               today)
+            self._hours = {"today": today_hours, "usual": pv.usual_hours(past)}
+            self._snapshot = {**self._snapshot, **self._slow_fields()}
+            self._notify()
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Emporia: hourly fetch failed: {e}")
+
+    def _fetch_days(self):
+        """The whole home's daily kWh for the last month (History tab, Home chips)."""
+        channel = self._snapshot.get("home_channel")
+        if channel is None:
+            return
+        vals, dates = self._chart_days(channel, _DAYS_KEPT)
+        self._last_days_fetch = time.time()
+        if vals is None:
+            return
+        self._days = {"vals": vals, "dates": dates}
+        self._snapshot = {**self._snapshot, **self._slow_fields()}
+        self._notify()
+
+    # ── Runs: each circuit busy, then quiet ──
+
+    def _track_runs(self, rows, now):
+        finished = False
+        for r in rows:
+            key = "|".join(r["key"])
+            state, done = pv.run_step(self._run_state.get(key), r["watts"], now)
+            self._run_state[key] = state
+            entry = dict(self._runs.get(key) or {})
+            if done:
+                entry = {"start": done["start"], "end": done["end"]}
+                finished = True
+            elif state.get("start") is not None and now - state["start"] >= pv.RUN_MIN:
+                entry["running"] = state["start"]
+            else:
+                entry.pop("running", None)
+            if entry:
+                self._runs[key] = entry
+        if finished:
+            self._save_json(_RUNS_FILE, {k: {"start": v.get("start"), "end": v.get("end")}
+                                         for k, v in self._runs.items() if v.get("end")})
 
     # ── Rule evaluation (rising/falling edge + cooldown) ──
 
@@ -349,6 +430,10 @@ class EmporiaService:
                 continue
 
             watts = watts_by_name[dev]
+            if direction == "finishes":
+                self._evaluate_finish(rule, rid, watts, limit)
+                changed = True
+                continue
             now_over = watts >= limit
             st = self._state.get(rid) or {"was_over": now_over}
             was_over = st.get("was_over", now_over)
@@ -369,6 +454,23 @@ class EmporiaService:
         if changed:
             self._save_json(_STATE_FILE, self._state)
 
+    def _evaluate_finish(self, rule, rid, watts, limit):
+        try:
+            quiet = max(1.0, float(rule.get("quiet") or 5)) * 60
+        except (TypeError, ValueError):
+            quiet = 300
+        st = self._state.get(rid)
+        st = st if isinstance(st, dict) and "was_over" not in st else {}
+        st, done = pv.run_step(st, watts, time.time(), limit=limit, quiet=quiet)
+        self._state[rid] = st
+        if done:
+            RULES.fire(rule, {
+                "device": rule.get("device"),
+                "minutes": str(done["minutes"]),
+                "limit": f"{limit:.0f}",
+                "direction": "finishes",
+            })
+
     # ── Public rule API (called by the rule-management events) ──
 
     def add_or_update_rule(self, rule):
@@ -380,15 +482,26 @@ class EmporiaService:
                 return "'device' is required"
             if stored.get("limit") is None:
                 return "'limit' (watts) is required"
-            if stored.get("direction") not in ("above", "below"):
-                return "'direction' must be 'above' or 'below'"
+            if stored.get("direction") not in ("above", "below", "finishes"):
+                return "'direction' must be 'above', 'below' or 'finishes'"
             return None
 
         # Preserve this store's own defaults (300s cooldown, "above").
         prepared = dict(rule)
-        prepared["direction"] = str(rule.get("direction", "above")).lower()
+        prepared["direction"] = str(rule.get("direction") or "above").lower()
         if rule.get("cooldown") is None:
             prepared["cooldown"] = 300
+        if prepared["direction"] == "finishes":
+            # Busy above 30 W, finished after 5 quiet minutes, unless told otherwise.
+            if prepared.get("limit") in (None, ""):
+                prepared["limit"] = pv.RUN_WATTS
+            try:
+                prepared["quiet"] = max(1, int(float(prepared.get("quiet") or 5)))
+            except (TypeError, ValueError):
+                return {"code": 400, "body": {
+                    "status": "error", "message": "'quiet' must be a number of minutes"}}
+        else:
+            prepared.pop("quiet", None)
         try:
             if prepared.get("limit") is not None:
                 prepared["limit"] = float(prepared["limit"])
@@ -416,6 +529,11 @@ class EmporiaService:
 
     def list_rules(self):
         return RULES.list()
+
+    def refresh(self):
+        """Fetch the totals again on the next poll (the knob press on the screen)."""
+        self._last_cost_fetch = 0.0
+        self._last_days_fetch = 0.0
 
     # ── Snapshot / listeners (consumed by the screen) ──
 
@@ -452,6 +570,17 @@ class EmporiaService:
         (including today) with 0. This keeps the x-axis identical across circuits and
         always ends on today's date.
         """
+        vals, dates = self._chart_days(channel, days)
+        if vals is None:
+            return None, None
+        return vals, [d.strftime("%m/%d") for d in dates]
+
+    def daily(self, channel, days):
+        """Blocking: (kWh per day, local dates) ending today, or (None, None)."""
+        return self._chart_days(channel, days)
+
+    def _chart_days(self, channel, days):
+        """(kWh per day, local dates) ending today, or (None, None) on failure."""
         if self._vue is None or Scale is None or channel is None:
             return None, None
         if str(getattr(channel, "channel_num", "")).lower() in _NON_CHARTABLE:
@@ -485,9 +614,7 @@ class EmporiaService:
                     by_date[d] = float(v) if v is not None else 0.0
 
             axis = [today - timedelta(days=days - 1 - i) for i in range(days)]
-            vals = [by_date.get(d, 0.0) for d in axis]
-            labels = [d.strftime("%m/%d") for d in axis]
-            return vals, labels
+            return [by_date.get(d, 0.0) for d in axis], axis
         except Exception as e:
             PIHOME_LOGGER.error(f"Emporia: chart fetch failed: {e}")
             return None, None

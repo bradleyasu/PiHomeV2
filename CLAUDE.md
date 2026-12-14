@@ -974,7 +974,7 @@ parts, both required:
    them `color=self.text_color` etc., they must be built *after* this call or they'll capture
    the stale default. **Calendar (`screens/Calendar/calendar.py`) is the reference** — see its
    class-scope defaults and its `on_enter`. `screens/Automations/automations.py` follows the
-   same shape. (EmporiumPower does *not* implement this pattern; don't copy it for theming.)
+   same shape, as do BambuLab and EmporiumPower.
 
 **For custom colors beyond the standard set:**
 ```python
@@ -1119,6 +1119,7 @@ Leave real interaction testing (touch, rotary, hardware) to the user on the Pi.
 Use these as examples when building new screens:
 
 - **BambuLab** (`screens/BambuLab/`) — Full-featured: always-on service + MQTT (status *and* commands), camera streaming, rule store, print history in `cache/`. Pages chosen by a Kivy-free view model (`bambuview.py`, tests in `tests/test_view.py`); widgets built once per page shape and updated in place (`bambuwidgets.py`), sheets from `components/Sheet`
+- **EmporiumPower** (`screens/EmporiumPower/`) — Always-on service with hourly/daily totals, costs and per-circuit run tracking; Now / Today / History tabs and a circuit sheet built from a Kivy-free view model (`powerview.py`, tests in `tests/test_view.py`) and `powerwidgets.py` (bar and spark charts); five Home widgets including a panel and a bill progress chip; a "finishes running" automation
 - **Calendar** (`screens/Calendar/`) — **the theming reference** (theme-derived defaults + `on_enter`), service/pure-logic/screen split, headless tests
 - **Automations** (`screens/Automations/`) — the design language end to end: card grid, detail and create sheets built on `components/Sheet`, a form generated from event definitions (`automodel.py`, tests beside it), Msgbox confirm, first-run ideas
 - **TaskManagerScreen** (`screens/TaskManagerScreen/`) — persisted list with custom row widget + delete confirm

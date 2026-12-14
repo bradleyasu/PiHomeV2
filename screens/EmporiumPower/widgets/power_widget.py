@@ -123,3 +123,88 @@ class PowerWidget(HomeWidgetProvider):
         if self._listening:
             self._service().remove_listener(self._on_update)
             self._listening = False
+
+
+# ── Today, the bill, and the Home panel ─────────────────────────────────────
+
+def _names(snap):
+    return {r.get("key"): r.get("name") for r in snap.get("rows") or []}
+
+
+def today_chip(snap, now=None):
+    """``stat``: what today has cost so far; the peek lists where it went."""
+    import datetime
+    from screens.EmporiumPower import powerview as pv
+    if not snap.get("ok"):
+        return {"key": "TODAY", "value": "--", "tone": "default"}
+    cost = snap.get("cost") or {}
+    hours = (snap.get("hours") or {}).get("today") or []
+    out = {"key": "TODAY", "value": pv.money(cost.get("today")), "unit": "so far", "tone": "accent"}
+    rows = []
+    if hours:
+        now = now or datetime.datetime.now()
+        rows.append({"label": "Used so far", "value": pv.kwh_text(sum(hours))})
+        usual = pv.usual_so_far((snap.get("hours") or {}).get("usual") or [], now)
+        if usual:
+            rows.append({"label": "A usual day by now", "value": pv.kwh_text(usual)})
+    for r in pv.went_rows(snap.get("today_by_key"), _names(snap), 4):
+        if r["cost_text"]:
+            rows.append({"label": r["name"], "value": r["cost_text"]})
+    if rows:
+        out["rows"] = rows[:6]
+    return out
+
+
+def bill_chip(snap, today=None):
+    """``progress``: this bill so far and where it's heading; the bar is how far
+    through the billing cycle we are."""
+    import datetime
+    from screens.EmporiumPower import powerview as pv
+    if not snap.get("ok") or (snap.get("cost") or {}).get("month") is None:
+        return {"key": "THIS BILL", "percent": 0, "caption": "--", "tone": "default"}
+    today = today or datetime.date.today()
+    cost = snap.get("cost") or {}
+    b = pv.bill(cost, today, snap.get("billing_start_day") or 1)
+    out = {"key": "THIS BILL", "percent": round(b["frac"] * 100), "caption": b["text"],
+           "tone": "accent"}
+    rows = [{"label": "So far", "value": b["so_far"]},
+            {"label": "On track for", "value": b["projected"]},
+            {"label": b["day_text"], "value": "ends " + b["end_text"]}]
+    names = _names(snap)
+    month = sorted(((v, k) for k, v in (snap.get("month_by_key") or {}).items() if v),
+                   key=lambda x: x[0], reverse=True)
+    for v, k in month[:3]:
+        rows.append({"label": pv.display_name(names.get(k) or "Circuit"), "value": pv.money(v)})
+    out["rows"] = rows
+    return out
+
+
+def panel_chip(snap):
+    """``panel``: the draw now, today and the bill, and what's using the most."""
+    from screens.EmporiumPower import powerview as pv
+    if not snap.get("ok"):
+        return {"key": "POWER", "tone": "default", "title": "Connecting to Emporia...",
+                "subtitle": "The first reading takes a few seconds"}
+    watts = snap.get("home_watts") or 0.0
+    hero, unit = pv.hero_power(watts)
+    if len(hero) > 4:
+        hero = "{:.1f}".format(watts / 1000.0)
+    cost = snap.get("cost") or {}
+    out = {"key": "POWER", "tone": "accent", "badge": {"text": "Live", "tone": "good"},
+           "hero": hero, "hero_unit": unit,
+           "title": "{} today".format(pv.money(cost.get("today"))) if cost.get("today") is not None
+           else "Today's total is on its way",
+           "subtitle": "bill on track for {}".format(pv.money(cost.get("projected"), approx=True))
+           if cost.get("projected") is not None else ""}
+    rows = []
+    shown, _rest = pv.now_rows(snap.get("rows"), watts, 2)
+    for r in shown:
+        if r["watts"] > 0:
+            rows.append({"lead": {"text": "{:.0f}%".format(r["share"] * 100)}, "label": r["name"],
+                         "value": r["text"], "sub": "now"})
+    went = pv.went_rows(snap.get("today_by_key"), _names(snap), 1)
+    if went and went[0]["cost_text"]:
+        rows.append({"lead": {"text": "TOP"}, "label": went[0]["name"],
+                     "value": went[0]["cost_text"], "sub": "most today"})
+    out["rows"] = rows[:3]
+    return out

@@ -3,10 +3,12 @@
 Run:  venv/bin/python -m unittest screens.EmporiumPower.tests.test_widget
 """
 
+import datetime
 import unittest
 
-from screens.EmporiumPower.widgets.power_widget import history_chip, power_chip, spark_points
-from util.homewidgets import STATUS_OK, chip_content
+from screens.EmporiumPower.widgets.power_widget import (
+    bill_chip, history_chip, panel_chip, power_chip, spark_points, today_chip)
+from util.homewidgets import STATUS_OK, chip_content, panel_content
 
 
 class TestPowerChip(unittest.TestCase):
@@ -56,6 +58,48 @@ class TestHistoryChip(unittest.TestCase):
         self.assertEqual((c["value"], "bars" in c), ("--", False))
         c = chip_content("bars", STATUS_OK, history_chip({"ok": True, "home_watts": 800, "history": []}, now=10))
         self.assertEqual((c["graphic"], c["value"]), (None, "800 W"))
+
+
+
+SNAP = {
+    "ok": True, "home_watts": 1347.5, "billing_start_day": 1,
+    "rows": [{"key": ("g", "12"), "name": "Kitchen", "watts": 797},
+             {"key": ("g", "Balance"), "name": "Balance", "watts": 212},
+             {"key": ("g", "7"), "name": "Dishwasher", "watts": 0}],
+    "cost": {"today": 5.06, "month": 117.5, "projected": 260.19, "rate_cents": 27.5},
+    "today_by_key": {("g", "7"): {"kwh": 4.8, "cost": 1.32}, ("g", "12"): {"kwh": 1.2, "cost": 0.33}},
+    "month_by_key": {("g", "7"): 23.34, ("g", "12"): 5.11},
+    "hours": {"today": [1.0, 2.6, 3.9], "usual": [1.0] * 24},
+}
+
+
+class TestTodayBillPanel(unittest.TestCase):
+    def test_today(self):
+        c = today_chip(SNAP, now=datetime.datetime(2026, 12, 14, 3, 30))
+        self.assertEqual((c["value"], c["unit"]), ("$5.06", "so far"))
+        self.assertEqual(c["rows"][0], {"label": "Used so far", "value": "7.5 kWh"})
+        self.assertEqual(c["rows"][1], {"label": "A usual day by now", "value": "3.5 kWh"})
+        self.assertEqual(c["rows"][2], {"label": "Dishwasher", "value": "$1.32"})
+        self.assertEqual(chip_content("stat", STATUS_OK, c)["value"], "$5.06 so far")
+        self.assertEqual(today_chip({})["value"], "--")
+
+    def test_bill(self):
+        c = bill_chip(SNAP, today=datetime.date(2026, 12, 14))
+        self.assertEqual((c["caption"], c["percent"]), ("$118 of ~$260", 45))
+        self.assertEqual([r["label"] for r in c["rows"]][:4],
+                         ["So far", "On track for", "Day 14 of 31", "Dishwasher"])
+        self.assertEqual(bill_chip({"ok": True, "cost": {}})["caption"], "--")
+
+    def test_panel(self):
+        p = panel_content(STATUS_OK, panel_chip(SNAP))
+        self.assertEqual((p["hero"], p["hero_unit"], p["title"]), ("1.35", "kW", "$5.06 today"))
+        self.assertEqual(p["subtitle"], "bill on track for ~$260")
+        self.assertEqual([r["label"] for r in p["rows"]], ["Kitchen", "Not on a circuit", "Dishwasher"])
+        self.assertEqual(p["rows"][0]["lead"][0], "59%")
+        self.assertEqual(p["rows"][2]["sub"], "most today")
+        self.assertEqual(panel_chip({})["title"], "Connecting to Emporia...")
+        big = panel_content(STATUS_OK, panel_chip(dict(SNAP, home_watts=12345)))
+        self.assertEqual(big["hero"], "12.3")
 
 
 if __name__ == "__main__":
