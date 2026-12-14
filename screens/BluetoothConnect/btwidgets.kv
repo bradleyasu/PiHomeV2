@@ -1,0 +1,428 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<BtButton>:
+    orientation: "horizontal"
+    size_hint: None, None
+    height: dp(44)
+    width: self.minimum_width
+    padding: (dp(14), 0, dp(18), 0) if self.glyph else (dp(18), 0)
+    spacing: dp(6) if self.glyph else 0
+    canvas.before:
+        Color:
+            rgba: self.fill_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0]
+        Color:
+            rgba: (0, 0, 0, 0.18) if self.pressed else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height / 2.0]
+        Color:
+            rgba: self.ring_color if self.focused else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: [self.x - dp(3), self.y - dp(3), self.width + dp(6), self.height + dp(6), self.height / 2.0 + dp(3)]
+            width: 1
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(18)
+        color: root.label_color
+        size_hint_x: None
+        width: self.texture_size[0] if root.glyph else 0
+        opacity: 1 if root.glyph else 0
+    Label:
+        text: root.text
+        font_name: "NunitoExtraBold"
+        font_size: root.font_size
+        color: root.label_color
+        size_hint_x: None
+        width: self.texture_size[0]
+
+<BtCircleButton>:
+    size_hint: None, None
+    size: dp(44), dp(44)
+    canvas.before:
+        Color:
+            rgba: self.fill_color
+        Ellipse:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: (0, 0, 0, 0.18) if self.pressed else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.pos
+            size: self.size
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(19)
+        color: root.label_color
+        center: root.center
+        size: root.size
+
+<BtTokenPill>:
+    font_name: "NunitoExtraBold"
+    font_size: sp(12.5)
+    size_hint: None, None
+    size: self.texture_size[0] + dp(16), dp(24)
+    canvas.before:
+        Color:
+            rgba: self.fill_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(7)]
+
+<BtGlyphTile>:
+    size_hint: None, None
+    canvas.before:
+        Color:
+            rgba: self.fill_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [self.height * 0.29]
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: root.height * 0.52
+        color: root.glyph_color
+        center: root.center
+        size: root.size
+
+<BtDeviceCard>:
+    size_hint_y: None
+    height: dp(88)
+    canvas.before:
+        Color:
+            rgba: self.card_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(16)]
+        Color:
+            rgba: self.state_color
+        Ellipse:
+            pos: self.x + dp(76), self.y + dp(40)
+            size: dp(7), dp(7)
+    BtGlyphTile:
+        size: dp(48), dp(48)
+        pos: root.x + dp(14), root.center_y - dp(24)
+        glyph: root.glyph
+        fill_color: root.tile_color
+        glyph_color: root.hue_color
+    Label:
+        text: root.name
+        font_name: "NunitoExtraBold"
+        font_size: sp(17)
+        color: root.text_color
+        pos: root.x + dp(76), root.y + dp(52)
+        size: root.width - dp(76) - dp(64), dp(24)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.state
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(13)
+        color: root.state_color
+        pos: root.x + dp(89), root.y + dp(33)
+        size: root.width - dp(89) - dp(64), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.sub
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(12.5)
+        color: root.muted_color
+        pos: root.x + dp(76), root.y + dp(13)
+        size: root.width - dp(76) - dp(64), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    BtCircleButton:
+        id: forget_btn
+        glyph: ""
+        pos: root.right - dp(56), root.center_y - dp(22)
+        fill_color: root.button_color
+        label_color: root.muted_color
+
+<BtFeedRow>:
+    size_hint_y: None
+    height: dp(54)
+    canvas.before:
+        Color:
+            rgba: self.row_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+        Color:
+            rgba: (0, 0, 0, 0.12) if self.pressed else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(12)]
+    BtTokenPill:
+        id: pill
+        text: root.token
+        color: root.text_color
+        fill_color: root.pill_color
+        pos: root.x + dp(10), root.center_y - dp(12)
+    Label:
+        text: root.action
+        font_name: "NunitoExtraBold"
+        font_size: sp(13.5)
+        color: root.action_color
+        pos: pill.right + dp(10), root.y + dp(27)
+        size: root.right - pill.right - dp(20) - root.trail_width, dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.meta
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(11.5)
+        color: root.muted_color
+        pos: pill.right + dp(10), root.y + dp(8)
+        size: root.right - pill.right - dp(20) - root.trail_width, dp(18)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+
+<BtChoiceTile>:
+    size_hint_y: None
+    height: dp(62)
+    canvas.before:
+        Color:
+            rgba: self.sel_fill if self.selected else self.card_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+        Color:
+            rgba: self.accent_color if (self.selected or self.focused) else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: [self.x + 1, self.y + 1, self.width - 2, self.height - 2, dp(13)]
+            width: 1
+        Color:
+            rgba: self.accent_color if self.selected else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: [self.x + 2, self.y + 2, self.width - 4, self.height - 4, dp(12)]
+            width: 1
+        Color:
+            rgba: (0, 0, 0, 0.12) if self.pressed else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(14)]
+    BtGlyphTile:
+        size: dp(32), dp(32)
+        pos: root.x + dp(12), root.center_y - dp(16)
+        glyph: root.glyph
+        fill_color: root.tile_color
+        glyph_color: root.hue_color
+    Label:
+        text: root.label
+        font_name: "NunitoExtraBold"
+        font_size: sp(14)
+        color: root.text_color
+        pos: root.x + dp(54), root.y + dp(31)
+        size: root.width - dp(64), dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.verb
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(12)
+        color: root.muted_color
+        pos: root.x + dp(54), root.y + dp(11)
+        size: root.width - dp(64), dp(18)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+
+<BtKindRow>:
+    size_hint_y: None
+    height: dp(40)
+    canvas.before:
+        Color:
+            rgba: self.sel_fill if self.selected else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(11)]
+        Color:
+            rgba: self.accent_color if (self.selected or self.focused) else (0, 0, 0, 0)
+        Line:
+            rounded_rectangle: [self.x + 1, self.y + 1, self.width - 2, self.height - 2, dp(10)]
+            width: 1
+        Color:
+            rgba: (0, 0, 0, 0.12) if self.pressed else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(11)]
+    BtGlyphTile:
+        size: dp(26), dp(26)
+        pos: root.x + dp(10), root.center_y - dp(13)
+        glyph: root.glyph
+        fill_color: root.tile_color
+        glyph_color: root.hue_color
+    Label:
+        text: root.label
+        font_name: "NunitoExtraBold" if root.selected else "Nunito"
+        bold: not root.selected
+        font_size: sp(14)
+        color: root.text_color
+        pos: root.x + dp(46), root.y
+        size: root.width - dp(52), root.height
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+
+<BtFoundRow>:
+    size_hint_y: None
+    height: dp(68)
+    canvas.before:
+        Color:
+            rgba: self.card_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(15)]
+        Color:
+            rgba: self.bar1
+        Rectangle:
+            pos: self.x + dp(66), self.y + dp(15)
+            size: dp(3), dp(4)
+        Color:
+            rgba: self.bar2
+        Rectangle:
+            pos: self.x + dp(71), self.y + dp(15)
+            size: dp(3), dp(8)
+        Color:
+            rgba: self.bar3
+        Rectangle:
+            pos: self.x + dp(76), self.y + dp(15)
+            size: dp(3), dp(12)
+    BtGlyphTile:
+        size: dp(42), dp(42)
+        pos: root.x + dp(12), root.center_y - dp(21)
+        glyph: root.glyph
+        fill_color: root.tile_color
+        glyph_color: root.hue_color
+    Label:
+        text: root.name
+        font_name: "NunitoExtraBold"
+        font_size: sp(15.5)
+        color: root.text_color
+        pos: root.x + dp(66), root.y + dp(34)
+        size: root.width - dp(66) - root.trail_width, dp(22)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+    Label:
+        text: root.sub
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(12)
+        color: root.muted_color
+        pos: root.x + dp(86), root.y + dp(11)
+        size: root.width - dp(86) - root.trail_width, dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"
+        shorten: True
+        shorten_from: "right"
+
+<BtRings>:
+    canvas:
+        Color:
+            rgba: self.ring_color[0], self.ring_color[1], self.ring_color[2], 0.05 + 0.05 * self.pulse
+        Ellipse:
+            pos: self.center_x - dp(100), self.center_y - dp(100)
+            size: dp(200), dp(200)
+        Color:
+            rgba: self.ring_color[0], self.ring_color[1], self.ring_color[2], 0.10
+        Ellipse:
+            pos: self.center_x - dp(73), self.center_y - dp(73)
+            size: dp(146), dp(146)
+        Color:
+            rgba: self.ring_color[0], self.ring_color[1], self.ring_color[2], 0.20
+        Ellipse:
+            pos: self.center_x - dp(46), self.center_y - dp(46)
+            size: dp(92), dp(92)
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: sp(40)
+        color: root.ring_color
+        center: root.center
+        size: root.size
+
+<BtSheet>:
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, 0.55
+        Rectangle:
+            pos: self.pos
+            size: self.size
+    FloatLayout:
+        id: card
+        size_hint: None, None
+        pos: root.x + dp(16), root.y
+        size: root.width - dp(32), root.height - dp(22)
+        canvas.before:
+            Color:
+                rgba: root.sheet_color
+            RoundedRectangle:
+                pos: self.pos
+                size: self.size
+                radius: [dp(22), dp(22), 0, 0]
+            Color:
+                rgba: root.line_color
+            Line:
+                points: [self.x, self.y, self.x, self.top - dp(22)]
+                width: 1
+            Line:
+                points: [self.right, self.y, self.right, self.top - dp(22)]
+                width: 1
+            Line:
+                circle: (self.x + dp(22), self.top - dp(22), dp(22), 270, 360)
+                width: 1
+            Line:
+                circle: (self.right - dp(22), self.top - dp(22), dp(22), 0, 90)
+                width: 1
+            Line:
+                points: [self.x + dp(22), self.top, self.right - dp(22), self.top]
+                width: 1
