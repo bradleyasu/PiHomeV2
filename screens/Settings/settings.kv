@@ -492,12 +492,8 @@
                 padding: [dp(54), dp(10), dp(16), dp(10)]
                 spacing: dp(12)
 
-                SettingsIconButton:
-                    id: back_btn
-                    glyph: ''
-                    fill_color: root.text_color[0], root.text_color[1], root.text_color[2], 0.08
-                    text_color: root.text_color
-                    pos_hint: {'center_y': 0.5}
+                # Back is the corner button (components/NavButton); handle_back()
+                # steps from a page to the hub first.
 
                 Widget:
                     size_hint: None, None

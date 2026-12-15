@@ -50,6 +50,11 @@ class PiHomeScreen(Screen):
             return
         self.manager.current = self.name
 
+    def handle_back(self):
+        """The corner Back button was tapped. Return True to handle it here (close a
+        sheet, leave a sub-page); False goes back to the previous screen."""
+        return False
+
     def go_back(self):
         if self.manager is None:
             return

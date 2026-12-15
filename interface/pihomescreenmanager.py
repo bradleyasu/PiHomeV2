@@ -92,8 +92,16 @@ class PiHomeScreenManager(ScreenManager):
             _save_recents(recents)
 
     def back(self):
-        """Go to the previous screen (Back in the corner); Home when there is none."""
+        """Go to the previous screen (Back in the corner); Home when there is none.
+        The current screen may handle Back itself first (``handle_back()``), to close
+        a sheet or step back from a page within it."""
         from composites.AppMenu import appmodel
+        handler = getattr(self.current_screen, "handle_back", None)
+        try:
+            if handler is not None and handler():
+                return
+        except Exception as e:
+            PIHOME_LOGGER.error("back: {} handle_back failed: {}".format(self.current, e))
         target, self.nav_history = appmodel.pop_back(self.nav_history, self.current, self._nav_valid())
         if target not in self.loaded_screens:
             target = appmodel.HOME_ID

@@ -124,7 +124,9 @@ draws every app from its manifest, so a screen never supplies its own artwork fo
 - **Status line:** the Recent row and the switcher show each app's first Home widget value
   (`chip_content()`), so declaring a widget also gives the app a live status in the menu.
 - **Navigation:** the corner button is *Apps* on Home and *Back* elsewhere (tap: back through
-  history, `PIHOME_SCREEN_MANAGER.back()`; hold: switcher). A knob press on idle Home opens the
+  history, `PIHOME_SCREEN_MANAGER.back()`; hold: switcher). Never draw a second Back button in a screen: to
+  step back within one (close a sheet, leave a sub-page), override `handle_back()` and return
+  True (Settings does). A knob press on idle Home opens the
   menu; while it is open the knob moves the focus and a press opens. Recent apps persist in
   `cache/app_recents.json`. `hidden` screens are never listed, remembered or returned to.
 

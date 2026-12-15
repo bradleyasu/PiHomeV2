@@ -498,7 +498,6 @@ class SettingsScreen(PiHomeScreen):
         return out
 
     def _wire(self):
-        self.ids.back_btn.tap_callback = self._back
         self.show_hub()
 
     # ── colours ───────────────────────────────────────────────────────────────
@@ -837,7 +836,9 @@ class SettingsScreen(PiHomeScreen):
 
     # ── navigation ────────────────────────────────────────────────────────────
 
-    def _back(self):
+    def handle_back(self):
+        """The corner Back: close the sheet, leave search or a page for the hub.
+        On the hub, False: the screen manager goes back to the previous screen."""
         if self._sheet is not None:
             self.close_sheet()
         elif self.searching:
@@ -850,6 +851,11 @@ class SettingsScreen(PiHomeScreen):
                 if idx:
                     self._focus = idx[0]
         else:
+            return False
+        return True
+
+    def _back(self):
+        if not self.handle_back():
             self.go_back()
 
     def request_section(self, screen_dir):
