@@ -30,6 +30,11 @@ class View(unittest.TestCase):
         self.assertEqual(tv.tone(10), "urgent")
         self.assertEqual(tv.tone(10, paused=True), "paused")
 
+    def test_urgent_grows_the_pill(self):
+        self.assertTrue(tv.is_urgent(10))
+        self.assertFalse(tv.is_urgent(48))
+        self.assertFalse(tv.is_urgent(10, paused=True))
+
     def test_done_at(self):
         self.assertEqual(tv.done_at(372, NOW), "Done at 5:48 PM")
 

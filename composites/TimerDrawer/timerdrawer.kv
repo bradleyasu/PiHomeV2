@@ -6,6 +6,22 @@
 # Labels only, with the colour reset after each canvas (Pi GL ES batching).
 
 <TdPill>:
+    # The shrink-back bar: empties as the full pill waits to go compact.
+    canvas.after:
+        Color:
+            rgba: (1, 1, 1, 0.08) if (root.drawer and root.drawer.idle_frac > 0) else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(30), self.y + dp(3)
+            size: self.width - dp(60), dp(3)
+            radius: [dp(1.5)]
+        Color:
+            rgba: (root.drawer.muted_color[0], root.drawer.muted_color[1], root.drawer.muted_color[2], 0.6) if (root.drawer and root.drawer.idle_frac > 0) else (0, 0, 0, 0)
+        RoundedRectangle:
+            pos: self.x + dp(30), self.y + dp(3)
+            size: (self.width - dp(60)) * (root.drawer.idle_frac if root.drawer else 0), dp(3)
+            radius: [dp(1.5)]
+        Color:
+            rgba: 1, 1, 1, 1
     orientation: 'horizontal'
     padding: dp(6), dp(6), dp(6), dp(6)
     spacing: dp(12)
@@ -75,6 +91,72 @@
         color: root.drawer.text_color if root.drawer else (1, 1, 1, 1)
         fill: 1, 1, 1, 0.10
         on_release: root.drawer.pill_add_minute()
+
+
+# The compact pill: ring, time and "+N". The widget is 48 tall for touch;
+# the pill is drawn 36 tall in its middle. Border = a larger rectangle under
+# the fill (no Line at the app root).
+<TdMini>:
+    orientation: 'horizontal'
+    padding: dp(6), 0, dp(14) if not (root.drawer and root.drawer.p_count) else dp(11), 0
+    spacing: dp(8)
+    on_release: root.drawer.grow()
+    canvas.before:
+        Color:
+            rgba: (0, 0, 0, 0.30)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(4)
+            size: self.width, dp(36)
+            radius: [dp(18)]
+        Color:
+            rgba: root.drawer.border_color if root.drawer else (1, 1, 1, 0.1)
+        RoundedRectangle:
+            pos: self.x, self.y + dp(6)
+            size: self.width, dp(36)
+            radius: [dp(18)]
+        Color:
+            rgba: root.drawer.bg_color if root.drawer else (0, 0, 0, 0.9)
+        RoundedRectangle:
+            pos: self.x + dp(1), self.y + dp(7)
+            size: self.width - dp(2), dp(34)
+            radius: [dp(17)]
+        Color:
+            rgba: 1, 1, 1, 1
+    TimerRing:
+        size_hint: None, None
+        size: dp(26), dp(26)
+        pos_hint: {'center_y': 0.5}
+        frac: root.drawer.p_frac if root.drawer else 1
+        color: root.drawer.p_tone if root.drawer else (1, 1, 1, 1)
+        hole: root.drawer.bg_color if root.drawer else (0, 0, 0, 1)
+        thickness: dp(3)
+        glyph: ''
+    Label:
+        text: root.drawer.p_time if root.drawer else ''
+        font_name: 'Nunito'
+        font_size: sp(17)
+        bold: True
+        color: root.drawer.p_time_color if root.drawer else (1, 1, 1, 1)
+        size_hint_x: None
+        width: self.texture_size[0]
+    Label:
+        text: root.drawer.p_count if root.drawer else ''
+        font_name: 'Nunito'
+        font_size: sp(11)
+        bold: True
+        color: root.drawer.muted_color if root.drawer else (1, 1, 1, 0.6)
+        size_hint_x: None
+        width: (self.texture_size[0] + dp(14)) if self.text else 0
+        opacity: 1 if self.text else 0
+        canvas.before:
+            Color:
+                rgba: (1, 1, 1, 0.09) if self.text else (0, 0, 0, 0)
+            RoundedRectangle:
+                pos: self.x, self.center_y - dp(10)
+                size: self.width, dp(20)
+                radius: [dp(10)]
+            Color:
+                rgba: 1, 1, 1, 1
 
 
 <TdTray>:

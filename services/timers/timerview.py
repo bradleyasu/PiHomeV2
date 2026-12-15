@@ -43,6 +43,11 @@ def tone(remaining, paused=False):
     return "normal"
 
 
+def is_urgent(remaining, paused=False):
+    """The last seconds of a running timer: the pill grows to show it."""
+    return not paused and remaining < URGENT_S
+
+
 def short_time(dt):
     h = dt.hour % 12 or 12
     return "%d:%02d %s" % (h, dt.minute, "AM" if dt.hour < 12 else "PM")
