@@ -41,6 +41,11 @@ class MyHttpRequestHandler(http.server.SimpleHTTPRequestHandler):
                 self.path = "./web" + self.path
                 super().do_GET()
 
+    @staticmethod
+    def _is_callback_path(path: str) -> bool:
+        from server.callbacks import _REGISTRY
+        return any(path.startswith(prefix) for prefix in list(_REGISTRY))
+
     def _dispatch_callback(self, path: str, form=None) -> bool:
         """Check the generic callback registry and invoke a matching handler.
 
@@ -254,13 +259,15 @@ class MyHttpRequestHandler(http.server.SimpleHTTPRequestHandler):
 
             # An HTML form posted to a registered callback (e.g. adding a
             # calendar from a phone): its fields stay out of the URL and the log.
-            if self.headers.get("Content-Type", "").startswith("application/x-www-form-urlencoded"):
+            # Only for a callback's path: webhook JSON sent by curl -d also says
+            # form-urlencoded, and must still reach the JSON handling below.
+            if self._is_callback_path(self.path) and self.headers.get(
+                    "Content-Type", "").startswith("application/x-www-form-urlencoded"):
                 from urllib.parse import parse_qs
                 length = min(int(self.headers.get("Content-Length") or 0), 64 * 1024)
                 form = parse_qs(self.rfile.read(length).decode("utf-8", "replace"))
                 form.pop("_method", None)
-                if not self._dispatch_callback(self.path, form=form):
-                    self._send_html_response(404, "<h2>Not found</h2>")
+                self._dispatch_callback(self.path, form=form)
                 return
 
             content_length = int(self.headers['Content-Length']) # <--- Gets the size of data
