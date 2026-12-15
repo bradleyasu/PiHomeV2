@@ -609,6 +609,26 @@ Reference implementations: `screens/BambuLab/services/bambu_service.py` (simple 
   `{"state": "FINISH", "event": {"type": "sfx", "name": "success"}}`). The Automations
   first-run screen shows them as one-tap "Add" cards, skipping ones already set up.
 
+**Screen actions — add your screen to the "Then" step, never edit the picker:**
+
+The action picker (`components/ActionPicker/`, used by the Automations create flow and the
+Bluetooth bind sheet) offers built-in kinds (Home Assistant, Open an app, Timer, Screen, Play a
+sound, Show a message). A screen adds a kind of its own from its manifest:
+
+```json
+"actions": {"provider": "actions", "label": "Speakers", "types": ["speakers_set", "speakers_scene"]}
+```
+
+`screens/MyScreen/actions.py` defines `choices()` (a list of `{"label", "verb", "glyph",
+"event", "description"?}`, built from live data, each `event` one of your screen's events) and
+optionally `describe(event)` (a stored event of one of your `types` as a sentence, or None).
+The kind's icon and tint come from the manifest's `glyph`/`category`; `label` defaults to the
+screen's. `types` maps a stored event back to your kind (to reopen the picker on it, and for
+its icon and sentence). Registry: `util/screenactions.py` (Kivy-free; tests in
+`components/ActionPicker/tests/test_actionmodel.py`). Manifests are read once, providers are
+imported on first use, and a provider that raises just offers nothing. Disabled manifests
+are skipped. Keep `choices()` cheap: it runs on the main thread when the kind is opened.
+
 **Event naming convention** — follow the existing trio so the API stays predictable:
 
 | Purpose | Type | Notes |

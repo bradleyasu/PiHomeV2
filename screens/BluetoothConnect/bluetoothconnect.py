@@ -474,6 +474,9 @@ class BluetoothConnectScreen(PiHomeScreen):
                 return bm.sound_choices(list(SFX.SOURCES.keys()))
             if kind == bm.KIND_MESSAGE:
                 return bm.message_choices(row["command"], row.get("device"))
+            from util import screenactions
+            if screenactions.has(kind):
+                return screenactions.choices(kind)
         except Exception as e:
             PIHOME_LOGGER.error(f"Bluetooth: could not list {kind} actions: {e}")
         return []

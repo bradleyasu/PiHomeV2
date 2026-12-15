@@ -52,7 +52,14 @@ class ActionPicker(BoxLayout):
         kinds = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(232),
                           padding=(dp(10), dp(8)), spacing=dp(2))
         kinds.add_widget(kicker("   " + title, c))
-        for kind, text, icon, hue_name in am.KINDS:
+        # Seven kinds fill the column; screens may add more (util/screenactions.py).
+        self._kind_scroll = ScrollView(do_scroll_x=False, bar_width=dp(3),
+                                       bar_color=with_alpha(c["accent"], 0.6),
+                                       scroll_type=["bars", "content"])
+        kind_list = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(2))
+        kind_list.bind(minimum_height=kind_list.setter("height"))
+        self._kind_scroll.add_widget(kind_list)
+        for kind, text, icon, hue_name in am.all_kinds():
             row = KitKindRow(label=text, glyph=glyph(icon),
                              accent_color=c["accent"], sel_fill=with_alpha(c["accent"], 0.16),
                              tile_color=with_alpha(hue(hue_name), 0.17),
@@ -60,8 +67,8 @@ class ActionPicker(BoxLayout):
             row.tap_callback = lambda k=kind: self.show_kind(k)
             row.kind = kind
             self._kind_rows.append(row)
-            kinds.add_widget(row)
-        kinds.add_widget(Widget())
+            kind_list.add_widget(row)
+        kinds.add_widget(self._kind_scroll)
 
         right = BoxLayout(orientation="vertical", padding=(dp(14), dp(8), dp(14), dp(8)),
                           spacing=dp(6))
@@ -125,6 +132,10 @@ class ActionPicker(BoxLayout):
             Clock.schedule_once(
                 lambda dt: tile.parent and self._scroll.scroll_to(tile, padding=dp(8),
                                                                   animate=False), 0.1)
+        row = next((r for r in self._kind_rows if r.kind == kind), None)
+        if row is not None and row.parent:
+            Clock.schedule_once(lambda dt: self._kind_scroll.scroll_to(
+                row, padding=dp(4), animate=False), 0.1)
         self._changed()
 
     def pick(self, index):
@@ -158,6 +169,8 @@ class ActionPicker(BoxLayout):
         target = items[self._focus]
         if target in self._choice_tiles:
             self._scroll.scroll_to(target, padding=dp(8), animate=False)
+        else:
+            self._kind_scroll.scroll_to(target, padding=dp(4), animate=False)
 
     def knob_press(self):
         """Open the focused kind or pick the focused choice. Returns True when

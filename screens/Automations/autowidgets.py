@@ -588,7 +588,7 @@ class CreateSheet(KitSheet):
                                       icon=source["icon"], hue_name=source["category"]))
         from components.ActionPicker import actionmodel as acts
         kind = acts.kind_of_event(self._event)
-        icon = next((g for k, _t, g, _h in acts.KINDS if k == kind), "bolt")
+        icon = acts.kind_glyph(kind)
         then = sentence_block(c, "THEN", cap(self._then_sentence()),
                               icon=icon, hue_name=acts.kind_hue(kind))
         box.add_widget(then)

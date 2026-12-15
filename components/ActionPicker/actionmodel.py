@@ -4,6 +4,8 @@ Shared by every screen that binds a trigger to an action (the Bluetooth bind
 sheet, the Automations create flow), so the two always offer the same list.
 Kivy-free: the choices are plain dicts, tested in tests/test_actionmodel.py.
 Gathering live data (HA favourites, apps, sounds) is in actioncatalog.py.
+Screens add kinds of their own from their manifest (util/screenactions.py);
+``all_kinds()`` lists both.
 
 A choice is ``{"label", "verb", "glyph", "event", "description"}``: ``event``
 is the PiHome event it fires, ``glyph`` a MaterialIcons name and
@@ -64,12 +66,25 @@ def choice(label, verb, glyph, event, description=None):
             "event": event, "description": ascii_text(description or label)}
 
 
+def all_kinds():
+    """The built-in kinds, then any a screen declares (util/screenactions.py)."""
+    try:
+        from util import screenactions
+        return KINDS + screenactions.kinds()
+    except Exception:
+        return list(KINDS)
+
+
 def kind_label(kind):
-    return next((t for k, t, _g, _h in KINDS if k == kind), kind)
+    return next((t for k, t, _g, _h in all_kinds() if k == kind), kind)
 
 
 def kind_hue(kind):
-    return next((h for k, _t, _g, h in KINDS if k == kind), "devices")
+    return next((h for k, _t, _g, h in all_kinds() if k == kind), "devices")
+
+
+def kind_glyph(kind):
+    return next((g for k, _t, g, _h in all_kinds() if k == kind), "bolt")
 
 
 def ha_choices(favorites, states):
@@ -171,10 +186,17 @@ def index_of_event(choices, event):
 
 def kind_of_event(event):
     etype = (event or {}).get("type")
-    return {
+    builtin = {
         "homeassistant": KIND_HA, "app": KIND_APP, "timer": KIND_TIMER,
         "brightness": KIND_SCREEN, "sfx": KIND_SOUND, "toast": KIND_MESSAGE,
-    }.get(etype, KIND_HA)
+    }.get(etype)
+    if builtin:
+        return builtin
+    try:
+        from util import screenactions
+        return screenactions.kind_for_event(event) or KIND_HA
+    except Exception:
+        return KIND_HA
 
 
 _HA_VERBS = {
@@ -228,5 +250,12 @@ def describe_action(event, names=None):
         return ascii_text(f"Run {command}" if command else "Run a command")
     if etype == "alert":
         return ascii_text(f"Show an alert: {event.get('title') or event.get('message', '')}")
+    try:
+        from util import screenactions
+        text = screenactions.describe(event)
+    except Exception:
+        text = None
+    if text:
+        return ascii_text(text)
     from util.rulestore import describe_event
     return ascii_text(describe_event(event))

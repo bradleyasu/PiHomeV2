@@ -1,6 +1,7 @@
-"""Live choices for the action picker: reads HA favourites, the app list and
-the sound bank. Every source is imported lazily and a failure just gives an
-empty list, so a missing service never breaks the picker."""
+"""Live choices for the action picker: reads HA favourites, the app list, the
+sound bank and the kinds screens declare (util/screenactions.py). Every source
+is imported lazily and a failure just gives an empty list, so a missing service
+never breaks the picker."""
 
 from components.ActionPicker import actionmodel as am
 from util.phlog import PIHOME_LOGGER
@@ -34,6 +35,9 @@ def build(kind, exclude_app=None, messages=None, with_value=True):
             return am.sound_choices(list(SFX.SOURCES.keys()))
         if kind == am.KIND_MESSAGE:
             return am.message_choices(messages)
+        from util import screenactions
+        if screenactions.has(kind):
+            return screenactions.choices(kind)
     except Exception as e:
         PIHOME_LOGGER.error(f"ActionPicker: could not list {kind} actions: {e}")
     return []
