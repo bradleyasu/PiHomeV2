@@ -664,8 +664,8 @@ def connect_page(colors, trust_qr, auth_qr, trusted, waiting_text):
 
     steps = BoxLayout(spacing=dp(16))
     steps.add_widget(_step(c, 1, "Trust PiHome on your phone",
-                           "Scan, then tap Advanced and Proceed. This page is PiHome's own; "
-                           "your phone remembers it.", trust_qr, done=trusted))
+                           "Scan, and allow the warning. iPhone: Show Details, then visit this "
+                           "website. Android: Advanced, then Proceed.", trust_qr, done=trusted))
     steps.add_widget(_step(c, 2, "Approve PiHome in Spotify",
                            "Scan, sign in and tap Agree. PiHome asks to see and control what's "
                            "playing, your queue, playlists and Liked Songs.", auth_qr,

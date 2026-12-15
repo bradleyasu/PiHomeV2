@@ -7,10 +7,16 @@ Generates a cert on first run that covers:
 
 This lets Spotify (and other OAuth providers) accept https:// redirect URIs
 pointing at the Pi's LAN address.  Mobile browsers will show a one-time
-"untrusted certificate" warning on first visit — tap Advanced → Proceed.
+"untrusted certificate" warning on first visit: on an iPhone, Show Details then
+"visit this website"; on Android, Advanced then Proceed.
 
 The cert and key are stored in TEMP_DIR and regenerated whenever the
-detected LAN IP changes (i.e. after a DHCP reassignment).
+detected LAN IP changes (i.e. after a DHCP reassignment), when it was made by
+an older version of this module, and before it expires.
+
+Apple devices refuse a TLS server certificate valid for more than 825 days,
+with no option to proceed (Safari just can't load the page), so certs last
+CERT_DAYS and are renewed RENEW_DAYS after they were made.
 """
 
 import os
@@ -18,6 +24,7 @@ import socket
 import ssl
 import subprocess
 import tempfile
+import time
 
 from util.const import TEMP_DIR
 from util.phlog import PIHOME_LOGGER
@@ -25,6 +32,14 @@ from util.phlog import PIHOME_LOGGER
 _CERT_FILE = os.path.join(TEMP_DIR, "pihome-tls.crt")
 _KEY_FILE  = os.path.join(TEMP_DIR, "pihome-tls.key")
 _IP_FILE   = os.path.join(TEMP_DIR, "pihome-tls.ip")   # stores IP the cert was issued for
+
+CERT_DAYS = 800          # under Apple's 825-day limit for TLS server certs
+RENEW_DAYS = 700         # make a new one well before it runs out
+_CERT_VERSION = "v2"     # v1 certs lasted 10 years: iPhones refused them
+
+
+def _marker(lan_ip: str) -> str:
+    return f"{lan_ip} {_CERT_VERSION}"
 
 
 def _local_lan_ip() -> str:
@@ -43,9 +58,10 @@ def _cert_is_current(lan_ip: str) -> bool:
         return False
     try:
         stored = open(_IP_FILE).read().strip()
-        return stored == lan_ip
+        age_days = (time.time() - os.path.getmtime(_CERT_FILE)) / 86400.0
     except OSError:
         return False
+    return stored == _marker(lan_ip) and age_days < RENEW_DAYS
 
 
 def _generate(lan_ip: str) -> bool:
@@ -87,7 +103,7 @@ IP.2  = {lan_ip}
                 "-newkey", "rsa:2048",
                 "-keyout", _KEY_FILE,
                 "-out",    _CERT_FILE,
-                "-days",   "3650",
+                "-days",   str(CERT_DAYS),
                 "-nodes",
                 "-config", cfg_path,
             ],
@@ -95,7 +111,7 @@ IP.2  = {lan_ip}
             capture_output=True,
         )
         with open(_IP_FILE, "w") as f:
-            f.write(lan_ip)
+            f.write(_marker(lan_ip))
         PIHOME_LOGGER.info(
             f"SSL: generated self-signed cert for {lan_ip} / {hostname}"
         )
