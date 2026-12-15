@@ -175,17 +175,37 @@ class TimerDrawer(FloatLayout):
         timer.start()
         self._changed(save)
 
-    def create_timer(self, duration, label, on_complete=None, remember=True, alert=False):
+    def create_timer(self, duration, label, on_complete=None, remember=True, alert=False, id=None):
         """Start a timer. ``remember`` puts named ones on the Start again
-        lists; extra time from the Done screen passes False."""
+        lists; extra time from the Done screen passes False. With an ``id``
+        that a running timer already has, that timer is updated instead."""
+        return self.start_or_update(duration, label, on_complete, remember, alert, id)[0]
+
+    def start_or_update(self, duration, label, on_complete=None, remember=True, alert=False,
+                        id=None):
+        """Like create_timer; returns (timer, updated)."""
         duration = max(1, int(duration))
         label = (label or "").strip() or tv.auto_label(duration)
-        timer = Timer(duration, label, on_complete, alert=alert)
-        self.add_timer(timer)
+        existing = self.find(id)
+        if existing is not None:
+            existing.restart(duration, label, on_complete, alert=alert)
+            self._changed()
+            updated, timer = True, existing
+        else:
+            timer = Timer(duration, label, on_complete, alert=alert, id=id)
+            self.add_timer(timer)
+            updated = False
         if remember:
             TIMER_RECENTS.record(label, duration)
         SFX.play("pop")
-        return timer
+        return timer, updated
+
+    def find(self, id):
+        """The running timer with this id, or None."""
+        key = str(id).strip() if id not in (None, "") else None
+        if key is None:
+            return None
+        return next((t for t in self.timers if t.id == key and t.is_running), None)
 
     def pause(self, timer):
         timer.pause()

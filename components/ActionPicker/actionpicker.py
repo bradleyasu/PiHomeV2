@@ -33,6 +33,7 @@ from kivy.uix.scrollview import ScrollView
 from kivy.uix.widget import Widget
 
 from components.ActionPicker import actionmodel as am
+from components.Switch.switch import PiHomeSwitch
 from components.Sheet.sheetkit import (
     KitButton, KitChoiceTile, KitKindRow, KitTap, glyph, hue, kicker, label, paint,
     with_alpha,
@@ -44,6 +45,15 @@ EXTRA_ROW_H = dp(44)
 
 class ExtraRow(KitTap, BoxLayout):
     pass
+
+
+class RowSwitch(PiHomeSwitch):
+    """A switch that leaves touches to its row. PiHomeSwitch flips on
+    touch-down without claiming the touch, so the row's tap flipped it straight
+    back; the row does the flipping instead."""
+
+    def on_touch_down(self, touch):
+        return False
 
 
 class ActionPicker(BoxLayout):
@@ -260,10 +270,9 @@ class ActionPicker(BoxLayout):
             row.add_widget(label(extra["label"], c, size=13, color="muted",
                                  size_hint_x=None, width=dp(116)))
             if extra["kind"] == "bool":
-                from components.Switch.switch import PiHomeSwitch
                 row.add_widget(Widget())
-                switch = PiHomeSwitch(size=(dp(46), dp(26)), size_hint=(None, None),
-                                      pos_hint={"center_y": 0.5})
+                switch = RowSwitch(size=(dp(46), dp(26)), size_hint=(None, None),
+                                   pos_hint={"center_y": 0.5})
                 switch.set_state(bool(self._values.get(extra["field"])), animate=False)
                 switch.on_change = lambda value, f=extra["field"]: self._set_value(f, bool(value))
                 row.add_widget(switch)

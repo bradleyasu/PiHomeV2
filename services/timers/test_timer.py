@@ -86,5 +86,37 @@ class AlertTest(unittest.TestCase):
         self.assertFalse(t.event_ok)
 
 
+
+class TestTimerId(unittest.TestCase):
+    def test_id_survives_a_save(self):
+        t = Timer(100, "Laundry", id=" laundry ")
+        self.assertEqual(t.id, "laundry")
+        r = Timer.from_dict(t.to_dict())
+        self.assertEqual(r.id, "laundry")
+        self.assertIsNone(Timer(5, "Eggs").id)
+        self.assertIsNone(Timer(5, "Eggs", id="").id)
+
+    def test_restart_updates_in_place(self):
+        calls = []
+        t = Timer(100, "Laundry", id="laundry")
+        t.start()
+        t.pause()
+        t.restart(0.3, "Dryer", alert=True)
+        self.assertFalse(t.paused)
+        self.assertEqual((t.label, t.duration, t.alert), ("Dryer", 0.3, True))
+        self.assertLess(t.remaining(), 0.31)
+        t.add_listener(calls.append)
+        end = time.time() + 3
+        while not calls and time.time() < end:
+            time.sleep(0.02)
+        self.assertTrue(t.finished)
+        self.assertEqual(len(calls), 1)
+
+    def test_no_event_no_report(self):
+        t = Timer(0.2, "Eggs")
+        t.start()
+        wait_done(t)
+        self.assertIsNone(t.event_ok)
+
 if __name__ == "__main__":
     unittest.main()

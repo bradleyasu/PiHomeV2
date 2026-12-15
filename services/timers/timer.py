@@ -14,13 +14,17 @@ class Timer:
     cancelled; check ``cancelled`` to tell the two apart. ``on_complete`` (a
     PihomeEvent dict) runs only when it really finishes; ``event_ok`` then
     says whether it worked. ``alert`` asks for the Done screen as well: without
-    it a timer with an event just runs the event.
+    it a timer with an event just runs the event. ``id`` (optional) names the
+    timer, so starting one with the same id again updates it (``restart``)
+    instead of adding a second.
     """
 
-    def __init__(self, duration=0, label=None, on_complete=None, remaining=None, paused=False, alert=False):
+    def __init__(self, duration=0, label=None, on_complete=None, remaining=None, paused=False, alert=False,
+                 id=None):
         if label is None:
             label = "{} second timer".format(duration)
         self.label = label
+        self.id = str(id).strip() if id not in (None, "") else None
         self.duration = float(duration)          # the whole length, grows with add_time
         self.on_complete = on_complete
         self.alert = bool(alert)
@@ -38,8 +42,8 @@ class Timer:
         self.deadline = time.time() + left
         self.paused_left = left
         self.elapsed_time = self.duration - left
-        if self.on_complete is not None:
-            self.add_listener(lambda _: self.process_on_complete())
+        # Always listening: restart() may give a timer an event it didn't have.
+        self.add_listener(lambda _: self.process_on_complete())
 
     # ── state ──
 
@@ -59,6 +63,7 @@ class Timer:
             "deadline": self.deadline,
             "paused": self.paused,
             "alert": self.alert,
+            "id": self.id,
         }
 
     @classmethod
@@ -76,7 +81,7 @@ class Timer:
         if left <= 0:
             return None
         return cls(duration, d.get("label"), d.get("on_complete"), remaining=left, paused=bool(d.get("paused")),
-                   alert=bool(d.get("alert")))
+                   alert=bool(d.get("alert")), id=d.get("id"))
 
     # ── control ──
 
@@ -93,6 +98,21 @@ class Timer:
                 return
             self.deadline = time.time() + self.paused_left
             self.paused = False
+
+    def restart(self, duration, label, on_complete=None, alert=False):
+        """Start over with new settings: the same timer, counting down from the
+        new ``duration`` (running, even if it was paused)."""
+        with self._lock:
+            self.duration = float(duration)
+            self.label = label
+            self.on_complete = on_complete
+            self.alert = bool(alert)
+            self.event_ok = None
+            self.paused = False
+            self.paused_left = self.duration
+            self.start_time = time.time()
+            self.deadline = self.start_time + self.duration
+            self.elapsed_time = 0
 
     def add_time(self, seconds):
         with self._lock:
@@ -158,7 +178,7 @@ class Timer:
     # ── on_complete ──
 
     def process_on_complete(self):
-        if self.cancelled:
+        if self.cancelled or self.on_complete is None:
             return
         event = self.generate_event(self.on_complete)
         if event is None:
