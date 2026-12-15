@@ -312,6 +312,7 @@ class ActionPicker(BoxLayout):
         clear = KitButton(text="Nothing", glyph=glyph("close"), height=dp(40),
                           fill_color=with_alpha(c["text"], 0.08), label_color=c["text"])
         clear.tap_callback = lambda f=field: (self._values.pop(f, None), self.back())
+        # (back() tells the host about the cleared value.)
         head.add_widget(clear)
         line = Widget(size_hint_y=None, height=1)
         paint(line, c["line"])
@@ -319,8 +320,10 @@ class ActionPicker(BoxLayout):
                               title="THEN", ask=self.ask, depth=self.depth + 1)
 
         def picked(item, f=field):
+            # Tell the host straight away: it may save (Next) without Done.
             if item is not None:
                 self._values[f] = item["event"]
+                self._changed()
         nested.on_pick = picked
         page.add_widget(head)
         page.add_widget(line)
