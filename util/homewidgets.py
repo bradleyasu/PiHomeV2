@@ -104,7 +104,7 @@ class HomeWidgetProvider:
         return False
 
     def on_action(self, action_id):
-        """A button in the chip's peek was pressed (main thread): one of the ids
+        """A button in the chip's peek or along the panel was pressed (main thread): one of the ids
         the payload's ``actions`` sent. Act and ``publish()``; return True if
         handled. The peek stays open and redraws from the next snapshot."""
         return False
@@ -575,8 +575,10 @@ def parse_track(value):
 
 
 def parse_actions(value):
-    """Peek ``actions``: up to 3 icon buttons, ``[{"id", "icon", "primary"?}]``.
-    -> [{"id", "glyph", "primary"}]. An unknown icon drops that button."""
+    """``actions``: up to 3 buttons, ``[{"id", "icon", "label"?, "primary"?}]``.
+    -> [{"id", "glyph", "label", "primary"}]. An unknown icon drops that button.
+    A chip's peek draws them as round icon buttons; a panel draws them in a row
+    under the card, with the label beside the icon when there is one."""
     out = []
     if not isinstance(value, (list, tuple)):
         return out
@@ -589,7 +591,8 @@ def parse_actions(value):
         aid = ascii_text(a.get("id", ""))[:24]
         g = icon_glyph(a.get("icon", ""))
         if aid and g:
-            out.append({"id": aid, "glyph": g, "primary": a.get("primary") is True})
+            out.append({"id": aid, "glyph": g, "label": ascii_text(a.get("label", ""))[:14],
+                        "primary": a.get("primary") is True})
     return out
 
 
@@ -612,14 +615,14 @@ def panel_content(status, payload, label=""):
     ``hero_unit``, ``lead``, ``title``, ``subtitle``, ``track`` (see
     :func:`parse_track`), ``art`` (a local cover image path, or ""), ``progress``
     (0..1 or None: a thin bar under the title), ``rows`` (up to 3: lead, label,
-    value, sub) and
+    value, sub), ``actions`` (buttons along the bottom, see :func:`parse_actions`) and
     ``hidden``: the payload sent ``"hide": true`` (nothing worth showing now, e.g.
     the printer is off), so Home leaves the wallpaper bare outside edit mode.
     Needs-setup and offline come back as a title so the card still reads. Pure.
     """
     out = {"key": ascii_text(label).upper(), "tone": "default", "badge": None, "hero": "",
            "hero_unit": "", "lead": None, "title": "", "subtitle": "", "track": None, "rows": [],
-           "hidden": False, "art": "", "progress": None}
+           "hidden": False, "art": "", "progress": None, "actions": []}
     if status == STATUS_NEEDS_SETUP:
         return dict(out, title="Set up in Settings", tone="warn")
     if status != STATUS_OK:
@@ -641,6 +644,7 @@ def panel_content(status, payload, label=""):
     out["track"] = parse_track(payload.get("track"))
     out["art"] = parse_art(payload.get("art"))
     out["progress"] = _frac(payload.get("progress"))
+    out["actions"] = parse_actions(payload.get("actions"))
     rows = payload.get("rows")
     for row in rows if isinstance(rows, (list, tuple)) else []:
         if len(out["rows"]) >= MAX_PANEL_ROWS:

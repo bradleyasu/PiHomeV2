@@ -412,6 +412,18 @@ class TestPeekActionsAndPanelArt(RegistryTestCase):
         self.assertEqual(chip_content("stat", STATUS_NEEDS_SETUP, {"actions": [{"id": "a", "icon": "pause"}]},
                                       "S")["actions"], [])
 
+    def test_panel_actions_with_labels(self):
+        c = panel_content(STATUS_OK, {"title": "Vinyl", "actions": [
+            {"id": "scene:vinyl", "icon": "album", "label": "Vinyl", "primary": True},
+            {"id": "scene:air", "icon": "airplay", "label": "AirPlay → now"},
+            {"id": "power", "icon": "power_settings_new"}]}, "S")
+        self.assertEqual([a["id"] for a in c["actions"]], ["scene:vinyl", "scene:air", "power"])
+        self.assertEqual([a["label"] for a in c["actions"]], ["Vinyl", "AirPlay -> now", ""])
+        self.assertTrue(c["actions"][0]["primary"])
+        self.assertEqual(panel_content(STATUS_OK, {"title": "x"}, "S")["actions"], [])
+        self.assertEqual(panel_content(STATUS_NEEDS_SETUP, {"actions": [{"id": "a", "icon": "add"}]},
+                                       "S")["actions"], [])
+
     def test_act_reaches_provider(self):
         class Acts(FakeProvider):
             def __init__(self):

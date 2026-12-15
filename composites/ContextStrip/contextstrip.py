@@ -528,7 +528,14 @@ class ContextStrip(Widget):
         panel.on_edit_tap = self._on_panel_edit_tap
         panel.on_remove = lambda: self._panel_id and self._layout_op(
             HOME_LAYOUT.remove, self._panel_id, mode=self._mode)
+        panel.on_action = self._on_panel_action
         panel.accent_color = _accent()
+
+    def _on_panel_action(self, action_id):
+        """A button along the panel's bottom: run it on the provider, which
+        publishes what changed."""
+        if self._panel_id and not self.editing:
+            HOME_WIDGETS.act(self._panel_id, action_id)
 
     def _on_panel_edit_tap(self):
         if not self.editing:
@@ -993,7 +1000,8 @@ class ContextStrip(Widget):
         peek.title = (label or chip.key_text).upper()
         peek.key_color = chip.key_color
         if "screen" in tap:
-            peek.open_text = "Open " + (entry.screen_label or label)
+            # With buttons beside it there is room for "Open" only; the title names the screen.
+            peek.open_text = "Open" if chip.peek_actions else "Open " + (entry.screen_label or label)
         elif tap.get("event"):
             peek.open_text = label or "Run"
         else:

@@ -80,6 +80,32 @@ class PanelRow(BoxLayout):
     text_color = ColorProperty([1, 1, 1, 1])
 
 
+class PanelAction(ButtonBehavior, BoxLayout):
+    """A button along the panel's bottom: an icon, and a label when it has one.
+    Does nothing in edit mode, where a tap anywhere on the card edits it."""
+
+    glyph = StringProperty("")
+    text = StringProperty("")
+    primary = BooleanProperty(False)
+    fill_color = ColorProperty([1, 1, 1, 0.10])
+    label_color = ColorProperty([1, 1, 1, 1])
+
+    def __init__(self, panel, action_id, **kwargs):
+        super().__init__(**kwargs)
+        self.panel = panel
+        self.action_id = action_id
+
+    def on_touch_down(self, touch):
+        if self.panel.editing:
+            return False
+        return super().on_touch_down(touch)
+
+    def on_release(self):
+        cb = self.panel.on_action
+        if cb:
+            cb(self.action_id)
+
+
 class HomePanel(ButtonBehavior, BoxLayout):
     """The card. Filled by :func:`apply_panel`; touches go to the strip's callbacks."""
 
@@ -106,6 +132,7 @@ class HomePanel(ButtonBehavior, BoxLayout):
     has_rows = BooleanProperty(False)
     art_texture = ObjectProperty(None, allownone=True)   # a cover, left of the title
     progress = NumericProperty(-1)                       # 0..1, or -1 for no bar
+    has_actions = BooleanProperty(False)                 # buttons along the bottom
 
     fill_color = ColorProperty([0.08, 0.09, 0.10, 0.78])
     border_color = ColorProperty([1, 1, 1, 0.14])
@@ -118,6 +145,8 @@ class HomePanel(ButtonBehavior, BoxLayout):
         self.on_tap = None        # () -> None, outside edit mode
         self.on_edit_tap = None   # () -> None, edit mode: replace, or add when empty
         self.on_remove = None     # () -> None, edit mode remove badge
+        self.on_action = None     # (action_id) -> None, a button along the bottom
+        self._actions_sig = None
 
     def remove_hit(self, x, y):
         return (self.editing and not self.empty_slot and x >= self.right - _REMOVE_HIT
@@ -157,6 +186,28 @@ class HomePanel(ButtonBehavior, BoxLayout):
             box.add_widget(row)
         self.has_rows = bool(rows)
 
+    def set_actions(self, actions, key_color):
+        """Buttons along the bottom (``panel_content()["actions"]``). Labelled ones
+        share the width; icon-only ones are round. Rebuilt only when they change."""
+        sig = (tuple((a["id"], a["glyph"], a["label"], a["primary"]) for a in actions),
+               tuple(key_color))
+        if sig == self._actions_sig:
+            return
+        self._actions_sig = sig
+        box = self.ids.actions
+        box.clear_widgets()
+        for a in actions:
+            btn = PanelAction(self, a["id"], glyph=a["glyph"], text=a["label"], primary=a["primary"])
+            if a["primary"]:
+                btn.fill_color = list(key_color[:3]) + [1]
+                btn.label_color = _text_on(key_color)
+            if not a["label"]:
+                btn.size_hint_x = None
+                btn.bind(height=lambda w, h: setattr(w, "width", h))
+                btn.width = dp(40)
+            box.add_widget(btn)
+        self.has_actions = bool(actions)
+
 
 def apply_panel(panel, content, tones):
     """Fill a :class:`HomePanel` from ``panel_content()``'s result."""
@@ -181,6 +232,7 @@ def apply_panel(panel, content, tones):
     panel.track_left = track["left"] if track else ""
     panel.track_right = track["right"] if track else ""
     panel.set_rows(content.get("rows") or [], panel.text_color)
+    panel.set_actions(content.get("actions") or [], key_color)
     progress = content.get("progress")
     panel.progress = progress if progress is not None else -1
     art = content.get("art") or ""

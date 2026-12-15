@@ -688,7 +688,7 @@ class StatusWidget(HomeWidgetProvider):
   long-press opens the chip in place with those rows and an "Open <screen>" button; without
   `rows`, long-press runs the declared `tap` as before. `list` widgets get it for free.
   `actions` (`[{"id", "icon", "primary"?}]`, up to 3, `icon` a MaterialIcons name) adds round
-  buttons left of Open; a press calls the provider's `on_action(action_id)` on the main thread
+  buttons left of Open (the button then reads just "Open"); a press calls the provider's `on_action(action_id)` on the main thread
   (return True if handled) and the peek stays open, redrawn from your next `publish()`. An
   unknown icon drops that button. Use them for the one or two things worth doing without
   opening the screen (Spotify: previous, play/pause, next).
@@ -708,7 +708,11 @@ class StatusWidget(HomeWidgetProvider):
   dots leading to yours, the last; `at` places the vehicle between them), `rows`? (up to 3:
   `{"lead"?, "label", "value", "sub"?}`), `art`? (a **local** `.jpg`/`.png` path, a cover drawn
   64dp square left of the title; never a URL, so download it in your service and cache it under
-  `cache/`), `progress`? (0..1, a thin bar under the title: a song, a print), `empty`?,
+  `cache/`), `progress`? (0..1, a thin bar under the title: a song, a print),
+  `actions`? (up to 3 buttons in a row along the bottom, the same shape as a chip's peek
+  `actions` plus an optional `label` (≤14 chars): labelled ones share the width, icon-only
+  ones are round, `primary` fills with the key colour; a press calls `on_action(id)`, never
+  in edit mode. Use them for the few things worth one tap from Home, like scenes), `empty`?,
   `hide`? (`true`: nothing worth showing now,
   so Home leaves the wallpaper bare until a payload without it; still drawn in edit mode, and
   setup/offline statuses always show. The printer panel hides while the printer is off). Drawn by
