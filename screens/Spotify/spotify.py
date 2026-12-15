@@ -401,13 +401,26 @@ class SpotifyScreen(PiHomeScreen):
 
     # ── Connecting ──
 
-    def _redirect(self):
-        redir = CONFIG.get("spotify", "redirect_uri", "").strip()
-        if redir:
-            return redir
+    @staticmethod
+    def _callback_base():
+        """The HTTPS callback server on this Pi (the trust page lives here)."""
         from server.ssl_cert import lan_ip
         from util.const import HTTPS_CALLBACK_PORT
-        return f"https://{lan_ip()}:{HTTPS_CALLBACK_PORT}{CALLBACK}"
+        return f"https://{lan_ip()}:{HTTPS_CALLBACK_PORT}"
+
+    def _redirect(self):
+        """Where Spotify sends the phone back. A configured ``redirect_uri`` wins,
+        unless it names PiHome's plain HTTP port: https there can never connect
+        (the phone just says it can't make a secure connection)."""
+        redir = CONFIG.get("spotify", "redirect_uri", "").strip()
+        if redir:
+            from util.const import HTTPS_CALLBACK_PORT, SERVER_PORT
+            fixed = sv.fix_redirect(redir, SERVER_PORT, HTTPS_CALLBACK_PORT)
+            if fixed != redir:
+                PIHOME_LOGGER.warning("Spotify: redirect_uri pointed at the plain HTTP port; "
+                                      "using the HTTPS callback port instead")
+            return fixed
+        return self._callback_base() + CALLBACK
 
     def _start_connect(self):
         if self._qr:
@@ -416,7 +429,7 @@ class SpotifyScreen(PiHomeScreen):
         register_callback(CALLBACK, self._oauth_callback)
         register_callback(TRUST, self._trust_callback)
         redirect = self._redirect()
-        base = redirect.split(CALLBACK)[0]
+        base = self._callback_base()
         self._redirect_uri = redirect
 
         def make():

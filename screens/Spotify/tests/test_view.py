@@ -64,6 +64,13 @@ class TestState(unittest.TestCase):
         self.assertEqual(sv.fmt_ms(3729000), "1:02:09")
         self.assertEqual(sv.fmt_ms(None), "0:00")
 
+    def test_fix_redirect(self):
+        self.assertEqual(sv.fix_redirect("https://192.168.1.246:8989/spotify/callback"),
+                         "https://192.168.1.246:8990/spotify/callback")
+        for ok in ("https://192.168.1.246:8990/spotify/callback", "https://example.com/cb",
+                   "http://127.0.0.1:8989/spotify/callback", "not a url"):
+            self.assertEqual(sv.fix_redirect(ok), ok)
+
     def test_scopes(self):
         self.assertEqual(sv.scopes_missing(""), [])
         self.assertIn("user-library-modify", sv.scopes_missing(" ".join(sv.BASIC_SCOPES)))

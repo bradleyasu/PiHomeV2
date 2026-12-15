@@ -74,6 +74,21 @@ def uri_id(uri):
     return "", ""
 
 
+def fix_redirect(url, http_port=8989, https_port=8990):
+    """A redirect URI that asks for https on PiHome's plain HTTP port, moved to
+    the HTTPS callback port. Anything else is returned unchanged."""
+    import urllib.parse
+    try:
+        parts = urllib.parse.urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return url
+    if parts.scheme == "https" and port == http_port:
+        host = parts.hostname or ""
+        return urllib.parse.urlunsplit(parts._replace(netloc=f"{host}:{https_port}"))
+    return url
+
+
 def scopes_missing(granted):
     """The scopes PiHome asks for that a token's ``scope`` string lacks.
     An empty string means unknown (an old token): nothing is reported."""
