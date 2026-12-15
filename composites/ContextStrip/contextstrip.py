@@ -28,6 +28,7 @@ from kivy.properties import (BooleanProperty, ColorProperty, ListProperty, Numer
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.label import Label
 from kivy.uix.screenmanager import Screen
 from kivy.uix.widget import Widget
 
@@ -88,6 +89,7 @@ def apply_content(chip, content, key_color, tones=None):
     chip.spark_points = list(content.get("spark") or [])
     chip.spark_label = content.get("spark_label", "")
     chip.peek_rows = list(content.get("rows") or [])
+    chip.peek_actions = list(content.get("actions") or [])
     chip.aside_text = content.get("aside", "")
     chip.aside_strong = bool(content.get("aside_strong"))
     graphic = content.get("graphic")
@@ -232,6 +234,12 @@ class PeekRow(BoxLayout):
     value = StringProperty("")
 
 
+class PeekAction(ButtonBehavior, Label):
+    """A round icon button in a peek (a provider's ``actions``)."""
+
+    primary = BooleanProperty(False)
+
+
 class ChipPeek(FloatLayout):
     """A chip opened in place (long-press): its rows, and a button to its screen.
     Mounted in the current Screen (never the app root: that blacks out the Pi)."""
@@ -258,6 +266,15 @@ class ChipPeek(FloatLayout):
                 bg = list(color) if color else list(self.key_color[:3]) + [1]
                 w.lead_text, w.lead_color, w.lead_fg = text, bg, text_on(bg)
             box.add_widget(w)
+
+    def set_actions(self, actions, on_action):
+        """The provider's buttons (previous, pause, next...), left of Open."""
+        box = self.ids.actions
+        box.clear_widgets()
+        for a in actions:
+            btn = PeekAction(text=a["glyph"], primary=a["primary"])
+            btn.bind(on_release=lambda _b, aid=a["id"]: on_action(aid))
+            box.add_widget(btn)
 
     def do_open(self):
         if self._on_open:
@@ -322,6 +339,7 @@ class HomeChip(ButtonBehavior, BoxLayout):
     spark_points = ListProperty([])
     spark_label = StringProperty("")
     peek_rows = ListProperty([])            # rows for the long-press peek
+    peek_actions = ListProperty([])         # its buttons: [{"id", "glyph", "primary"}]
 
     # Graphic templates (timeline, bars, segments): drawn by ChipGraphic
     graphic = ObjectProperty(None, allownone=True)
@@ -947,7 +965,8 @@ class ContextStrip(Widget):
     def _on_chip_hold(self, chip):
         if self.editing:
             return
-        if chip.peek_rows and HOME_WIDGETS.status_of(chip.widget_id) != STATUS_NEEDS_SETUP:
+        if ((chip.peek_rows or chip.peek_actions)
+                and HOME_WIDGETS.status_of(chip.widget_id) != STATUS_NEEDS_SETUP):
             self.open_peek(chip)
         else:
             self._chip_action(chip, hold=True)
@@ -980,6 +999,13 @@ class ContextStrip(Widget):
         else:
             peek.open_text = ""
         peek.set_rows(chip.peek_rows)
+        on_action = lambda aid, wid=chip.widget_id: HOME_WIDGETS.act(wid, aid)
+        peek.set_actions(chip.peek_actions, on_action)
+        # The provider's next snapshot (after a button) redraws the open peek.
+        peek._follow = lambda *_: (peek.set_rows(chip.peek_rows),
+                                   peek.set_actions(chip.peek_actions, on_action))
+        chip.bind(peek_rows=peek._follow, peek_actions=peek._follow)
+        peek._chip = chip
         # The card covers the chip, grows up from the strip, and stays on screen.
         wx, wy = chip.to_window(chip.x, chip.y)
         sx, sy = screen.to_widget(wx, wy)
@@ -993,6 +1019,9 @@ class ContextStrip(Widget):
 
     def close_peek(self):
         if self._peek is not None:
+            chip = getattr(self._peek, "_chip", None)
+            if chip is not None:
+                chip.unbind(peek_rows=self._peek._follow, peek_actions=self._peek._follow)
             if self._peek.parent is not None:
                 self._peek.parent.remove_widget(self._peek)
             self._peek = None

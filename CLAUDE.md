@@ -687,6 +687,11 @@ class StatusWidget(HomeWidgetProvider):
 - **Peek:** send `rows` (`[{"label", "value", "lead"?}]` or strings, up to 6 shown) and a
   long-press opens the chip in place with those rows and an "Open <screen>" button; without
   `rows`, long-press runs the declared `tap` as before. `list` widgets get it for free.
+  `actions` (`[{"id", "icon", "primary"?}]`, up to 3, `icon` a MaterialIcons name) adds round
+  buttons left of Open; a press calls the provider's `on_action(action_id)` on the main thread
+  (return True if handled) and the peek stays open, redrawn from your next `publish()`. An
+  unknown icon drops that button. Use them for the one or two things worth doing without
+  opening the screen (Spotify: previous, play/pause, next).
   References: `screens/Bus/widgets/departures_widget.py` (lead + ring + rows),
   `screens/EmporiumPower/widgets/power_widget.py` (spark + rows; history kept by its service),
   `screens/BambuLab/widgets/print_widget.py` (ring-style progress; also the printer panel,
@@ -701,12 +706,16 @@ class StatusWidget(HomeWidgetProvider):
   `key`, `badge`? (`{"text", "tone"}`, e.g. Live), `hero`? (≤4 chars, big) + `hero_unit`?,
   `lead`?, `title`, `subtitle`?, `track`? (`{"stops": 2..8, "at": position, "left", "right"}`:
   dots leading to yours, the last; `at` places the vehicle between them), `rows`? (up to 3:
-  `{"lead"?, "label", "value", "sub"?}`), `empty`?, `hide`? (`true`: nothing worth showing now,
+  `{"lead"?, "label", "value", "sub"?}`), `art`? (a **local** `.jpg`/`.png` path, a cover drawn
+  64dp square left of the title; never a URL, so download it in your service and cache it under
+  `cache/`), `progress`? (0..1, a thin bar under the title: a song, a print), `empty`?,
+  `hide`? (`true`: nothing worth showing now,
   so Home leaves the wallpaper bare until a payload without it; still drawn in edit mode, and
   setup/offline statuses always show. The printer panel hides while the printer is off). Drawn by
   `composites/ContextStrip/homepanel.py`, driven by the ContextStrip like a chip (visibility,
   ticks, taps, edit mode). Reference: `screens/Bus/widgets/panel_widget.py` (it also
-  fetches live positions for one route, once a minute, only while visible).
+  fetches live positions for one route, once a minute, only while visible);
+  `screens/Spotify/widgets/panel_widget.py` (art + progress).
 - Keep the mapping from service state to payload a **pure function** and unit-test it
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in
@@ -1124,7 +1133,7 @@ Use these as examples when building new screens:
 - **Automations** (`screens/Automations/`) — the design language end to end: card grid, detail and create sheets built on `components/Sheet`, a form generated from event definitions (`automodel.py`, tests beside it), Msgbox confirm, first-run ideas
 - **TaskManagerScreen** (`screens/TaskManagerScreen/`) — persisted list with custom row widget + delete confirm
 - **Home** (`screens/Home/`) — Animations, gestures, multiple widgets, wallpaper management
-- **Spotify** (`screens/Spotify/`) — OAuth2 flow with a QR pairing panel, media playback controls
+- **Spotify** (`screens/Spotify/`) — Playing / Up next / Library from a Kivy-free view model (`spview.py`, tests in `tests/test_view.py`) drawn by `spwidgets.py`; an always-on service that polls only while the screen or a Home widget wants it (`want(key, fast, slow)`), caches covers under `cache/spotify_art/` and backs off on 429s; a Play on sheet for speakers; two-scan QR connect (trust PiHome's certificate, then approve in Spotify); a Home chip whose peek has previous/pause/next `actions`, and a Now playing panel with `art`
 - **ShaderTest** (`screens/ShaderTest/`) — GLSL shader usage
 - **Cocktail** (`screens/Cocktail/`) — API-driven search, dynamic UI construction
 - **Settings** (`screens/Settings/`) — Config panel rendering from manifests

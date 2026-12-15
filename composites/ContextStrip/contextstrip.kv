@@ -337,6 +337,11 @@
             height: dp(48)
             padding: 0, dp(8), 0, 0
             spacing: dp(8)
+            BoxLayout:
+                id: actions
+                size_hint_x: None
+                width: self.minimum_width
+                spacing: dp(8)
             Button:
                 text: root.open_text
                 font_name: "NunitoExtraBold"
@@ -373,6 +378,19 @@
                         pos: self.pos
                         size: self.size
                         radius: [dp(12)]
+
+<PeekAction>:
+    size_hint_x: None
+    width: self.height
+    font_name: "MaterialIcons"
+    font_size: sp(22)
+    color: (0.12, 0.10, 0.09, 1) if root.primary else (1, 1, 1, 0.92)
+    canvas.before:
+        Color:
+            rgba: (1, 1, 1, (0.8 if self.state == "down" else 0.95)) if root.primary else (1, 1, 1, (0.18 if self.state == "down" else 0.10))
+        Ellipse:
+            pos: self.pos
+            size: self.size
 
 <PeekRow>:
     size_hint_y: None

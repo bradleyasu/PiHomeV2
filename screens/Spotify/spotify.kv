@@ -1,4 +1,6 @@
 #:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
 
 <SpotifyScreen>:
     canvas.before:
@@ -7,15 +9,203 @@
         Rectangle:
             size: self.size
             pos: self.pos
-        # Subtle top-center accent blob
+        # A glow behind the cover, tinted from it
         Color:
-            rgba: 0.11, 0.73, 0.33, 0.03
-        Ellipse:
-            pos: self.center_x - self.width * 0.7, self.height * 0.45
-            size: self.width * 1.4, self.height * 0.9
+            rgba: root.glow_color
+        Rectangle:
+            texture: root.glow_texture
+            pos: self.x - dp(80), self.y - dp(60)
+            size: dp(600), dp(560)
 
+    FloatLayout:
+        id: root_layer
+
+        BoxLayout:
+            orientation: "vertical"
+            size_hint: 1, 1
+            pos_hint: {"x": 0, "y": 0}
+
+            # Header: tile, title, tabs, the speaker. Left padding clears the Back button.
+            BoxLayout:
+                orientation: "horizontal"
+                size_hint_y: None
+                height: dp(60)
+                padding: dp(62), 0, dp(16), 0
+                spacing: dp(12)
+
+                KitGlyphTile:
+                    size_hint: None, None
+                    size: dp(30), dp(30)
+                    pos_hint: {"center_y": 0.5}
+                    glyph: root.header_glyph
+                    fill_color: root.tile_color
+                    glyph_color: root.hue_color
+
+                Label:
+                    text: "Spotify"
+                    font_name: "NunitoExtraBold"
+                    font_size: sp(19)
+                    color: root.text_color
+                    size_hint_x: None
+                    width: self.texture_size[0]
+
+                Widget:
+
+                BoxLayout:
+                    id: tabs_holder
+                    size_hint: None, None
+                    size: (dp(290), dp(40)) if root.show_tabs else (0, dp(40))
+                    opacity: 1 if root.show_tabs else 0
+                    pos_hint: {"center_y": 0.5}
+
+                KitButton:
+                    id: speaker_btn
+                    height: dp(40)
+                    pos_hint: {"center_y": 0.5}
+                    glyph: root.speaker_glyph
+                    text: root.speaker_text
+                    font_size: sp(14)
+                    fill_color: root.button_fill
+                    label_color: root.text_color
+                    opacity: 1 if root.show_tabs else 0
+                    disabled: not root.show_tabs
+
+            BoxLayout:
+                id: body
+                padding: dp(24), dp(16), dp(24), dp(20)
+
+
+# ── Pieces the pages are built from ─────────────────────────────────────────
+
+<SpCover>:
+    canvas.before:
+        Color:
+            rgba: root.fill_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [root.radius]
+        Color:
+            rgba: (1, 1, 1, 1) if root.texture else (0, 0, 0, 0)
+        RoundedRectangle:
+            texture: root.texture
+            pos: self.pos
+            size: self.size
+            radius: [root.radius]
+    Label:
+        text: "" if root.texture else root.glyph
+        font_name: "MaterialIcons"
+        font_size: root.height * 0.38
+        color: root.glyph_color
+        center: root.center
+        size: root.size
+
+<SpCircle>:
+    size_hint: None, None
+    canvas.before:
+        Color:
+            rgba: self.fill_color
+        Ellipse:
+            pos: self.pos
+            size: self.size
+        Color:
+            rgba: (0, 0, 0, 0.18) if self.pressed else (0, 0, 0, 0)
+        Ellipse:
+            pos: self.pos
+            size: self.size
+    Label:
+        text: root.glyph
+        font_name: "MaterialIcons"
+        font_size: root.glyph_size
+        color: root.label_color
+        center: root.center
+        size: root.size
+
+<SpVolumeCard>:
+    orientation: "vertical"
+    size_hint: None, None
+    size: dp(320), dp(150)
+    padding: dp(22), dp(16)
+    spacing: dp(6)
+    canvas.before:
+        Color:
+            rgba: 0, 0, 0, 0.35
+        RoundedRectangle:
+            pos: self.x, self.y - dp(4)
+            size: self.size
+            radius: [dp(22)]
+        Color:
+            rgba: root.card_color
+        RoundedRectangle:
+            pos: self.pos
+            size: self.size
+            radius: [dp(22)]
     BoxLayout:
-        id: content_area
-        orientation: "vertical"
-        size_hint: 1, 1
-        pos_hint: {"center_x": 0.5, "center_y": 0.5}
+        size_hint_y: None
+        height: dp(18)
+        spacing: dp(8)
+        Label:
+            text: root.glyph
+            font_name: "MaterialIcons"
+            font_size: sp(16)
+            color: root.muted_color
+            size_hint_x: None
+            width: dp(16)
+        Label:
+            text: root.title
+            font_name: "NunitoExtraBold"
+            font_size: sp(11.5)
+            color: root.muted_color
+            text_size: self.size
+            halign: "left"
+            valign: "middle"
+            shorten: True
+    BoxLayout:
+        size_hint_y: None
+        height: dp(52)
+        Label:
+            text: root.value_text
+            font_name: "NunitoExtraBold"
+            font_size: sp(44)
+            color: root.text_color
+            size_hint_x: None
+            width: self.texture_size[0]
+        Label:
+            text: "%"
+            font_name: "NunitoExtraBold"
+            font_size: sp(20)
+            color: root.muted_color
+            size_hint_x: None
+            width: dp(28)
+            text_size: self.size
+            halign: "center"
+            valign: "bottom"
+            padding_y: dp(8)
+        Widget:
+    Widget:
+        size_hint_y: None
+        height: dp(10)
+        canvas:
+            Color:
+                rgba: root.track_color
+            RoundedRectangle:
+                pos: self.x, self.center_y - dp(3)
+                size: self.width, dp(6)
+                radius: [dp(3)]
+            Color:
+                rgba: root.fill_color
+            RoundedRectangle:
+                pos: self.x, self.center_y - dp(3)
+                size: self.width * root.value / 100.0, dp(6)
+                radius: [dp(3)]
+    Label:
+        text: root.hint
+        font_name: "Nunito"
+        bold: True
+        font_size: sp(12)
+        color: root.muted_color
+        size_hint_y: None
+        height: dp(20)
+        text_size: self.size
+        halign: "left"
+        valign: "middle"

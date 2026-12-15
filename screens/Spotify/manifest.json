@@ -8,7 +8,7 @@
     "iconStyle": "brand",
     "settingsLabel": "Spotify",
     "settingsIndex": 4,
-    "description": "Spotify playback controller",
+    "description": "What's playing, what's next and your music, on any speaker",
     "hidden": false,
     "requires_pin": false,
     "index": 11,
@@ -16,32 +16,59 @@
     "settings": [
         {
             "type": "title",
-            "title": "Spotify Integration"
+            "title": "Spotify app"
         },
         {
             "type": "string",
             "title": "Client ID",
-            "desc": "Your Spotify app Client ID from developer.spotify.com/dashboard",
+            "desc": "From your app at developer.spotify.com/dashboard. Add https://<this PiHome's address>:8990/spotify/callback as a Redirect URI there.",
             "section": "spotify",
             "key": "client_id"
         },
         {
             "type": "string",
             "title": "Client Secret",
-            "desc": "Your Spotify app Client Secret from developer.spotify.com/dashboard",
+            "desc": "From the same app's settings",
             "section": "spotify",
-            "key": "client_secret"
+            "key": "client_secret",
+            "secret": true
         },
         {
             "type": "title",
-            "title": "Authorization (auto-managed)"
+            "title": "Connection"
         },
         {
             "type": "string",
             "title": "Refresh Token",
-            "desc": "Stored automatically after you authorize. Clear this value to trigger re-authorization.",
+            "desc": "Saved when you connect on the Spotify screen. Clear it to connect again.",
             "section": "spotify",
-            "key": "refresh_token"
+            "key": "refresh_token",
+            "secret": true
+        }
+    ],
+    "services": [
+        "spotify_service"
+    ],
+    "dependencies": [
+        "requests"
+    ],
+    "widgets": [
+        {
+            "id": "spotify.playing",
+            "label": "Now playing",
+            "description": "The song and how far through it; hold for what's next and the controls",
+            "template": "progress",
+            "provider": "widgets.playing_widget",
+            "priority": 40
+        },
+        {
+            "id": "spotify.panel",
+            "label": "Now playing panel",
+            "description": "The cover, song, progress and the next two songs; hides when nothing plays",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.panel_widget",
+            "priority": 40
         }
     ]
 }

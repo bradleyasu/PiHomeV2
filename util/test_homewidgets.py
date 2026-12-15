@@ -395,3 +395,49 @@ class ChipExtrasTest(unittest.TestCase):
     def test_extras_ignored_when_not_ok(self):
         c = chip_content("stat", STATUS_NEEDS_SETUP, {"ring": {"frac": 0.5}, "rows": ["a"]}, "PRT")
         self.assertEqual((c["value"], c["ring"], c["rows"]), ("Set up in Settings", None, []))
+
+
+class TestPeekActionsAndPanelArt(RegistryTestCase):
+    def test_actions_parsed(self):
+        c = chip_content("progress", STATUS_OK, {"percent": 10, "actions": [
+            {"id": "previous", "icon": "skip_previous"},
+            {"id": "toggle", "icon": "pause", "primary": True},
+            {"id": "bad", "icon": "no_such_icon_name"},
+            {"id": "next", "icon": "skip_next"},
+            {"id": "fourth", "icon": "stop"}]}, "S")
+        self.assertEqual([a["id"] for a in c["actions"]], ["previous", "toggle", "next"])
+        self.assertEqual([a["primary"] for a in c["actions"]], [False, True, False])
+        self.assertTrue(all(len(a["glyph"]) == 1 for a in c["actions"]))
+        self.assertEqual(chip_content("stat", STATUS_OK, {"value": 1}, "S")["actions"], [])
+        self.assertEqual(chip_content("stat", STATUS_NEEDS_SETUP, {"actions": [{"id": "a", "icon": "pause"}]},
+                                      "S")["actions"], [])
+
+    def test_act_reaches_provider(self):
+        class Acts(FakeProvider):
+            def __init__(self):
+                super().__init__()
+                self.got = []
+
+            def on_action(self, aid):
+                self.got.append(aid)
+                return True
+
+        p = Acts()
+        self.reg.register(entry("a.b", provider=p))
+        self.assertTrue(self.reg.act("a.b", "toggle"))
+        self.assertEqual(p.got, ["toggle"])
+        self.assertFalse(self.reg.act("missing", "toggle"))
+        class Raises(FakeProvider):
+            def on_action(self, aid):
+                raise RuntimeError("boom")
+
+        self.reg.register(entry("c.d", provider=Raises()))
+        self.assertFalse(self.reg.act("c.d", "toggle"))       # logged, never raised
+
+    def test_panel_art_and_progress(self):
+        c = panel_content(STATUS_OK, {"title": "Song", "art": "cache/spotify_art/a.jpg", "progress": 0.4})
+        self.assertEqual((c["art"], c["progress"]), ("cache/spotify_art/a.jpg", 0.4))
+        for bad in ("https://i.scdn.co/a.jpg", "../secret.jpg", "cache/a.txt", 5, ""):
+            self.assertEqual(panel_content(STATUS_OK, {"title": "S", "art": bad})["art"], "", bad)
+        self.assertIsNone(panel_content(STATUS_OK, {"title": "S"})["progress"])
+        self.assertEqual(panel_content(STATUS_OK, {"title": "S", "progress": 3})["progress"], 1.0)

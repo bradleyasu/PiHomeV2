@@ -103,6 +103,12 @@ class HomeWidgetProvider:
         A hold on the chip always runs the declared ``tap``."""
         return False
 
+    def on_action(self, action_id):
+        """A button in the chip's peek was pressed (main thread): one of the ids
+        the payload's ``actions`` sent. Act and ``publish()``; return True if
+        handled. The peek stays open and redraws from the next snapshot."""
+        return False
+
     def publish(self):
         """Tell Home this widget's values changed. Safe from any thread."""
         reg = self._registry
@@ -337,6 +343,18 @@ class HomeWidgetRegistry:
     def visible(self):
         return set(self._visible)
 
+    def act(self, widget_id, action_id):
+        """Run a peek button's action on its provider. False when it failed or
+        wasn't handled; a provider that raises is logged, never fatal."""
+        entry = self._entries.get(widget_id)
+        if entry is None or entry.provider is None:
+            return False
+        try:
+            return bool(entry.provider.on_action(action_id))
+        except Exception as e:
+            self._log_broken(widget_id, "on_action", e)
+            return False
+
     def _safe_call(self, entry, method):
         if entry is None:
             return
@@ -383,6 +401,8 @@ def _row_text(row):
 
 
 MAX_PEEK_ROWS = 6
+MAX_PEEK_ACTIONS = 3
+_ART_EXTS = (".jpg", ".jpeg", ".png")
 MAX_SPARK = 48
 
 
@@ -471,7 +491,7 @@ def peek_rows(rows):
 def _plain(key, value, tone, progress=None):
     return {"key": key, "value": value, "progress": progress, "tone": tone, "lead": None,
             "ring": None, "spark": [], "spark_label": "", "rows": [],
-            "aside": "", "aside_strong": False, "graphic": None}
+            "aside": "", "aside_strong": False, "graphic": None, "actions": []}
 
 
 def _num(value):
@@ -554,19 +574,52 @@ def parse_track(value):
             "left": ascii_text(value.get("left", ""))[:28], "right": ascii_text(value.get("right", ""))[:14]}
 
 
+def parse_actions(value):
+    """Peek ``actions``: up to 3 icon buttons, ``[{"id", "icon", "primary"?}]``.
+    -> [{"id", "glyph", "primary"}]. An unknown icon drops that button."""
+    out = []
+    if not isinstance(value, (list, tuple)):
+        return out
+    from components.Toast.toastmodel import icon_glyph
+    for a in value:
+        if len(out) >= MAX_PEEK_ACTIONS:
+            break
+        if not isinstance(a, dict):
+            continue
+        aid = ascii_text(a.get("id", ""))[:24]
+        g = icon_glyph(a.get("icon", ""))
+        if aid and g:
+            out.append({"id": aid, "glyph": g, "primary": a.get("primary") is True})
+    return out
+
+
+def parse_art(value):
+    """Panel ``art``: a local image file (a cover the provider downloaded), never a
+    URL, so Home never fetches. A relative path or one under the project. -> str."""
+    if not isinstance(value, str):
+        return ""
+    path = value.strip()
+    if (not path or len(path) > 240 or "://" in path or ".." in path.replace("\\", "/").split("/")
+            or not path.lower().endswith(_ART_EXTS)):
+        return ""
+    return path
+
+
 def panel_content(status, payload, label=""):
     """Turn a panel widget's status + payload into what the Home panel draws.
 
     Keys: ``key``, ``tone``, ``badge`` ((text, tone) or None), ``hero``,
     ``hero_unit``, ``lead``, ``title``, ``subtitle``, ``track`` (see
-    :func:`parse_track`), ``rows`` (up to 3: lead, label, value, sub) and
+    :func:`parse_track`), ``art`` (a local cover image path, or ""), ``progress``
+    (0..1 or None: a thin bar under the title), ``rows`` (up to 3: lead, label,
+    value, sub) and
     ``hidden``: the payload sent ``"hide": true`` (nothing worth showing now, e.g.
     the printer is off), so Home leaves the wallpaper bare outside edit mode.
     Needs-setup and offline come back as a title so the card still reads. Pure.
     """
     out = {"key": ascii_text(label).upper(), "tone": "default", "badge": None, "hero": "",
            "hero_unit": "", "lead": None, "title": "", "subtitle": "", "track": None, "rows": [],
-           "hidden": False}
+           "hidden": False, "art": "", "progress": None}
     if status == STATUS_NEEDS_SETUP:
         return dict(out, title="Set up in Settings", tone="warn")
     if status != STATUS_OK:
@@ -586,6 +639,8 @@ def panel_content(status, payload, label=""):
     out["title"] = ascii_text(payload.get("title", "")) or ascii_text(payload.get("empty", "")) or "--"
     out["subtitle"] = ascii_text(payload.get("subtitle", ""))
     out["track"] = parse_track(payload.get("track"))
+    out["art"] = parse_art(payload.get("art"))
+    out["progress"] = _frac(payload.get("progress"))
     rows = payload.get("rows")
     for row in rows if isinstance(rows, (list, tuple)) else []:
         if len(out["rows"]) >= MAX_PANEL_ROWS:
@@ -605,7 +660,8 @@ def chip_content(template, status, payload, label=""):
     Returns a dict: ``key`` (small label line), ``value`` (main line),
     ``progress`` (0..1 or None) and ``tone``, plus the optional extras a payload
     may send: ``lead`` ((text, rgba or None) or None), ``ring`` ((frac, text) or
-    None), ``spark`` (points 0..1), ``spark_label`` and ``rows`` (peek lines).
+    None), ``spark`` (points 0..1), ``spark_label``, ``rows`` (peek lines) and
+    ``actions`` (peek buttons: [{"id", "glyph", "primary"}]).
     A payload without extras draws exactly as before. Pure, so it is unit-tested.
     """
     fallback_key = ascii_text(label).upper()
@@ -666,6 +722,7 @@ def chip_content(template, status, payload, label=""):
     out["spark"] = parse_spark(payload.get("spark"))
     out["spark_label"] = ascii_text(payload.get("spark_label", ""))[:8] if out["spark"] else ""
     out["rows"] = peek_rows(payload.get("rows"))
+    out["actions"] = parse_actions(payload.get("actions"))
     return out
 
 

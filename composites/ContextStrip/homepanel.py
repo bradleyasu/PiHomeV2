@@ -10,7 +10,7 @@ places it. In edit mode, a layout with no panel shows a dashed "Add panel" box.
 from kivy.lang import Builder
 from kivy.metrics import dp
 from kivy.graphics import Color, Ellipse, Line
-from kivy.properties import (BooleanProperty, ColorProperty, ListProperty,
+from kivy.properties import (BooleanProperty, ColorProperty, ListProperty, NumericProperty,
                              ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
@@ -104,6 +104,8 @@ class HomePanel(ButtonBehavior, BoxLayout):
     track_left = StringProperty("")
     track_right = StringProperty("")
     has_rows = BooleanProperty(False)
+    art_texture = ObjectProperty(None, allownone=True)   # a cover, left of the title
+    progress = NumericProperty(-1)                       # 0..1, or -1 for no bar
 
     fill_color = ColorProperty([0.08, 0.09, 0.10, 0.78])
     border_color = ColorProperty([1, 1, 1, 0.14])
@@ -179,3 +181,23 @@ def apply_panel(panel, content, tones):
     panel.track_left = track["left"] if track else ""
     panel.track_right = track["right"] if track else ""
     panel.set_rows(content.get("rows") or [], panel.text_color)
+    progress = content.get("progress")
+    panel.progress = progress if progress is not None else -1
+    art = content.get("art") or ""
+    if art != getattr(panel, "_art_path", ""):
+        panel._art_path = art
+        panel.art_texture = _load_art(art)
+
+
+def _load_art(path):
+    """A cover file as a texture (None when missing or unreadable). Covers are
+    small (a provider downloads ~300 px), well under the Pi's texture limit."""
+    if not path:
+        return None
+    try:
+        from kivy.core.image import Image as CoreImage
+        return CoreImage(path).texture
+    except Exception as e:
+        from util.phlog import PIHOME_LOGGER
+        PIHOME_LOGGER.warning(f"HomePanel: cover not loaded: {e}")
+        return None

@@ -169,7 +169,19 @@
         size_hint_y: None
         height: 0 if root.empty_slot else dp(64)
         opacity: 0 if root.empty_slot else 1
-        spacing: dp(12) if root.hero else 0
+        spacing: dp(12) if (root.hero or root.art_texture) else 0
+        Widget:
+            size_hint_x: None
+            width: dp(64) if root.art_texture else 0
+            opacity: 1 if root.art_texture else 0
+            canvas:
+                Color:
+                    rgba: 1, 1, 1, 1
+                RoundedRectangle:
+                    texture: root.art_texture
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(12)]
         Label:
             text: root.hero
             font_name: "NunitoExtraBold"
@@ -221,6 +233,25 @@
                 text_size: self.size
                 shorten: True
                 shorten_from: "right"
+
+    # ── Progress: a thin bar under the title (a song, a print) ──
+    Widget:
+        size_hint_y: None
+        height: dp(14) if (root.progress >= 0 and not root.empty_slot) else 0
+        opacity: 1 if (root.progress >= 0 and not root.empty_slot) else 0
+        canvas:
+            Color:
+                rgba: 1, 1, 1, 0.16
+            RoundedRectangle:
+                pos: self.x, self.center_y - dp(1.5)
+                size: self.width, dp(3)
+                radius: [dp(1.5)]
+            Color:
+                rgba: root.key_color
+            RoundedRectangle:
+                pos: self.x, self.center_y - dp(1.5)
+                size: self.width * max(0, root.progress), dp(3)
+                radius: [dp(1.5)]
 
     # ── Track: stops leading to yours ──
     PanelTrack:
