@@ -26,12 +26,17 @@ class PlayingWidget(HomeWidgetProvider):
         self._listening = False
 
     def status(self):
-        svc = _service()
-        return STATUS_OK if svc.connected() else STATUS_NEEDS_SETUP
+        # Needs setup (Settings) only without an app; connecting happens on the
+        # Spotify screen, which a tap opens.
+        return STATUS_OK if _service().configured() else STATUS_NEEDS_SETUP
 
     def snapshot(self):
         from screens.Spotify import spview as sv
         svc = _service()
+        if not svc.connected():
+            if self.kind == "panel":
+                return {"key": "SPOTIFY", "title": "Not connected", "hide": True}
+            return {"key": "SPOTIFY", "percent": 0, "caption": "Tap to connect"}
         state, queue, ms = svc.state, svc.queue, svc.progress_ms()
         if self.kind == "panel":
             item = (state or {}).get("item")

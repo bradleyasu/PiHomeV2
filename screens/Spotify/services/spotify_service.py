@@ -71,6 +71,7 @@ class SpotifyService:
         self._cid = self._csec = self._rtok = ""
         self._granted = ""
         self._backoff_until = 0.0
+        self._refused = None              # a refresh token Spotify turned down
 
         # What the pages read (main thread reads, worker writes under _lock)
         self.state = None
@@ -114,7 +115,9 @@ class SpotifyService:
         return bool(self._cid and self._csec)
 
     def connected(self):
-        return self.configured() and bool(self._rtok)
+        """Configured with a login Spotify hasn't refused (a refused one is not
+        retried: the screen shows Connect until a new one is saved)."""
+        return self.configured() and bool(self._rtok) and self._rtok != self._refused
 
     def missing_scopes(self):
         return sv.scopes_missing(self._granted)
@@ -348,12 +351,15 @@ class SpotifyService:
                 PIHOME_LOGGER.error(f"Spotify: token refresh refused ({r.status_code})")
                 if r.status_code in (400, 401):
                     self.error = REAPPROVE
+                    self._refused = self._rtok
+                    self._notify()
                 return None
             data = r.json()
             self._take_tokens(data)
             return self._access
 
     def _take_tokens(self, data):
+        self._refused = None
         self._access = data.get("access_token")
         self._expires = time.monotonic() + int(data.get("expires_in") or 3600)
         scope = data.get("scope") or ""
