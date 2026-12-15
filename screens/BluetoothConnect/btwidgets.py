@@ -135,13 +135,15 @@ class BtRings(Widget):
 class BtBindSheet(BtSheet):
     """'When <token> arrives from <device>, do this.'
 
-    ``catalogue(kind)`` returns the choices for a kind; ``on_save(event,
+    ``catalogue(kind)`` returns the choices for a kind; ``ask(spec, current,
+    done)`` opens a keypad for a custom value; ``on_save(event,
     description, device_or_None)``, ``on_test(event)``, ``on_remove()`` and
     ``on_close()`` are assigned after construction.
     """
 
-    def __init__(self, colors, glyph_for, hue_for, row, existing, catalogue, **kw):
+    def __init__(self, colors, glyph_for, hue_for, row, existing, catalogue, ask=None, **kw):
         super().__init__(**kw)
+        self._ask = ask
         self.colors = colors
         self._glyph_for = glyph_for
         self._hue_for = hue_for
@@ -193,7 +195,7 @@ class BtBindSheet(BtSheet):
             header.add_widget(w)
 
         body = BoxLayout(orientation="horizontal", size_hint=(None, None))
-        self._picker = ActionPicker(c, self._catalogue, select_event=event)
+        self._picker = ActionPicker(c, self._catalogue, select_event=event, ask=self._ask)
         body.add_widget(self._picker)
 
         footer = BoxLayout(orientation="horizontal", size_hint=(None, None), height=dp(66),

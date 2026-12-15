@@ -18,7 +18,8 @@ from live data when it has some:
                  "event": {"type": "speakers_scene", "scene": "vinyl"},
                  "description": "Run the Vinyl scene"}]
 
-and optionally ``describe(event)``: a stored event of one of its types as a
+A choice may add ``ask`` (a number typed on a keypad, see
+components/ActionPicker/actionmodel.py ``clean_ask``), and optionally ``describe(event)``: a stored event of one of its types as a
 short sentence ("Run the Vinyl scene"), or None to use the generic text. The
 kind takes its icon and tint from the manifest's ``glyph`` and ``category``.
 
@@ -117,7 +118,7 @@ def _clean(item, glyph):
     if not isinstance(event, dict) or not isinstance(event.get("type"), str) or not label:
         return None
     return choice(label, item.get("verb") or "", item.get("glyph") or glyph, dict(event),
-                  item.get("description"))
+                  item.get("description"), item.get("ask"))
 
 
 def choices(kind):

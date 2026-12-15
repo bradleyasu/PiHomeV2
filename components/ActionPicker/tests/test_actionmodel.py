@@ -130,5 +130,75 @@ class ScreenActionsTest(unittest.TestCase):
         self.assertEqual(self.sa.choices("_good"), [])          # module doesn't import
 
 
+class FollowUpTest(unittest.TestCase):
+    DEF = {"type": "timer", "label": {"type": "string", "required": True},
+           "duration": {"type": "integer", "required": True},
+           "on_complete": {"type": "event", "required": False, "label": "When it ends"},
+           "on_error": {"type": "event", "required": False},
+           "alert": {"type": "boolean", "required": False, "label": "Ring too"},
+           "quiet": {"type": "boolean", "required": False},
+           "hidden_one": {"type": "event", "required": False, "hidden": True},
+           "event": {"type": "event", "required": True}}
+
+    def test_extras_from_a_definition(self):
+        extras = m.extras_of(self.DEF)
+        self.assertEqual([(e["field"], e["kind"], e["label"]) for e in extras],
+                         [("on_complete", "event", "When it ends"),
+                          ("on_error", "event", "If it fails"),
+                          ("alert", "bool", "Ring too")])
+        self.assertEqual(m.extras_of({"x": {"type": "event", "required": False}})[0]["label"], "X")
+        self.assertEqual(m.extras_of(None), [])
+
+    def test_compose_and_describe(self):
+        item = m.timer_choices()[2]
+        scene = {"type": "sfx", "name": "pop"}
+        out = m.compose(item, {"on_complete": scene, "alert": True})
+        self.assertEqual(out["event"]["on_complete"], scene)
+        self.assertTrue(out["event"]["alert"])
+        self.assertEqual(out["description"], "Start a 5 min timer; when it ends, play the pop sound")
+        self.assertNotIn("alert", m.compose(item, {"alert": False})["event"])
+        self.assertIs(m.compose(item, {}), item)
+
+    def test_custom_value(self):
+        choices = m.timer_choices()
+        custom = choices[-1]
+        self.assertEqual(custom["ask"]["field"], "duration")
+        filled = m.apply_ask(custom, 25)
+        self.assertEqual(filled["event"], {"type": "timer", "label": "25 min timer", "duration": 1500})
+        self.assertEqual((filled["label"], filled["verb"]), ("25 min", "Custom"))
+        self.assertEqual(filled["description"], "Start a 25 min timer")
+        self.assertFalse(m.ask_ok(custom["ask"], 0))
+        self.assertFalse(m.ask_ok(custom["ask"], 5000))
+        self.assertEqual(m.apply_ask(custom, 1.5)["event"]["duration"], 90)
+
+    def test_match_a_stored_event(self):
+        choices = m.timer_choices()
+        five = dict(choices[2]["event"], on_complete={"type": "sfx", "name": "pop"})
+        self.assertEqual(m.match_event(choices, five),
+                         (2, {"on_complete": {"type": "sfx", "name": "pop"}}, None))
+        self.assertEqual(m.match_event(choices, choices[2]["event"]), (2, {}, None))
+        custom = {"type": "timer", "label": "25 min timer", "duration": 1500, "alert": True}
+        self.assertEqual(m.match_event(choices, custom), (len(choices) - 1, {"alert": True}, 25))
+        self.assertEqual(m.match_event(choices, {"type": "timer", "duration": 0})[0], -1)
+        self.assertEqual(m.match_event(choices, {"type": "sfx"})[0], -1)
+        self.assertEqual(m.match_event(choices, None)[0], -1)
+
+    def test_screen_choices_keep_ask(self):
+        from util import screenactions
+        screenactions.reset(loaded=True)
+
+        class P:
+            def choices(self):
+                return [{"label": "Custom", "event": {"type": "x_set", "level": 0},
+                         "ask": {"field": "level", "min": 0, "max": 100, "title": "Level"}},
+                        {"label": "Bad ask", "event": {"type": "x_set"}, "ask": {"min": 1}}]
+        screenactions.register("_x", "X", "bolt", "fun", ["x_set"], P())
+        try:
+            out = screenactions.choices("_x")
+            self.assertEqual(out[0]["ask"]["field"], "level")
+            self.assertNotIn("ask", out[1])
+        finally:
+            screenactions.reset()
+
 if __name__ == "__main__":
     unittest.main()

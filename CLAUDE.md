@@ -620,14 +620,38 @@ sound, Show a message). A screen adds a kind of its own from its manifest:
 ```
 
 `screens/MyScreen/actions.py` defines `choices()` (a list of `{"label", "verb", "glyph",
-"event", "description"?}`, built from live data, each `event` one of your screen's events) and
-optionally `describe(event)` (a stored event of one of your `types` as a sentence, or None).
-The kind's icon and tint come from the manifest's `glyph`/`category`; `label` defaults to the
-screen's. `types` maps a stored event back to your kind (to reopen the picker on it, and for
-its icon and sentence). Registry: `util/screenactions.py` (Kivy-free; tests in
+"event", "description"?, "ask"?}`, built from live data, each `event` one of your screen's
+events) and optionally `describe(event)` (a stored event of one of your `types` as a sentence,
+or None). The kind's icon and tint come from the manifest's `glyph`/`category`; `label`
+defaults to the screen's. `types` maps a stored event back to your kind (to reopen the picker
+on it, and for its icon and sentence). Registry: `util/screenactions.py` (Kivy-free; tests in
 `components/ActionPicker/tests/test_actionmodel.py`). Manifests are read once, providers are
 imported on first use, and a provider that raises just offers nothing. Disabled manifests
 are skipped. Keep `choices()` cheap: it runs on the main thread when the kind is opened.
+
+Two things the picker does for any action, driven by data (`actionmodel.py`):
+
+- **Follow-ups, from your event's definition.** When an action is picked, the picker reads its
+  event's `to_definition()` (off the main thread, cached). Every *optional* field of type
+  `event` becomes a row under the choices ("When it ends: Nothing >"), picked with the same
+  picker on a page of its own (one level deep); an optional `boolean` with a `label` becomes a
+  switch ("Ring too"). So an event with `on_complete`/`on_error`/`on_yes` gets this for free:
+  give those fields a `label` (`self.type_def("event", False, label="When it ends")`), and
+  leave internal flags unlabelled. The sentence reads "Start a 25 min timer; when it ends, run
+  the Vinyl scene" (`describe_action` names any `on_*` follow-up, `FOLLOWUP_WORDS`).
+- **Custom values, declared on a choice.** `"ask": {"field": "duration", "title": "Timer
+  length", "unit": "min", "scale": 60, "min": 1, "max": 1440, "label": "{n} min",
+  "description": "Start a {n} min timer", "set": {"label": "{n} min timer"}}` makes a tile that
+  opens a number keypad; the typed number x `scale` goes in `field`, `set` fills other keys.
+  The Timer kind's "Custom" tile is the reference (`TIMER_ASK`). Hosts pass `ask=` to the
+  picker (`components/ActionPicker/keypad.py` `ask_number` for one with no editor of its own);
+  without it those tiles are left out.
+
+**One directory is the whole integration.** A screen that ships `events/` (discovered by
+type), a `RuleStore` (its *When* triggers, in a `services` module, or anywhere imported at
+startup when the trigger arrives as an event), an `actions` provider (its *Then* choices) and
+`widgets` (Home) is usable from Automations, Bluetooth bindings, Home and every event entry
+point with no change outside its directory. `screens/Speakers/` (private) does all of these.
 
 **Event naming convention** — follow the existing trio so the API stays predictable:
 
@@ -1065,7 +1089,7 @@ Reusable widgets in the `components/` directory:
 | `Msgbox` | `from components.Msgbox.msgbox import MSGBOX_FACTORY, MSGBOX_TYPES, MSGBOX_BUTTONS` | Modal dialog / confirm: `MSGBOX_FACTORY.show(title=..., message=..., type=MSGBOX_TYPES["WARNING"], buttons=MSGBOX_BUTTONS["YES_NO"], on_yes=cb)`. Themes itself on each show |
 | `Slider` | `from components.Slider.haslider import HASlider` / `from components.Slider.slidecontrol import SlideControl` | Custom slider controls |
 | Sheet kit | `from components.Sheet.sheetkit import KitButton, KitSheet, sheet_colors, ...` | The design language's pieces: pill buttons, circle buttons, glyph tiles, choice tiles, and a sheet that rises from the bottom. `sheet_colors(screen)` gives the palette; hide the NavButton while a sheet is open (see `screens/Automations/automations.py` `_show_sheet`) |
-| `ActionPicker` | `from components.ActionPicker.actionpicker import ActionPicker` | The "Then" half of any automation (HA toggle, open app, timer, screen, sound, message). Choices from `actioncatalog.build(kind)`; used by the Bluetooth bind sheet and the Automations create flow |
+| `ActionPicker` | `from components.ActionPicker.actionpicker import ActionPicker` | The "Then" half of any automation (HA toggle, open app, timer, screen, sound, message, plus screen actions). Choices from `actioncatalog.build(kind)`; follow-up rows and custom values (see "Screen actions"); used by the Bluetooth bind sheet and the Automations create flow |
 
 Verify an import before relying on this table — `components/VideoPlayer/` is currently empty
 despite the directory existing.

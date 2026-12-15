@@ -71,6 +71,6 @@ class ShellEvent(PihomeEvent):
             "type": self.type,
             "command": self.type_def("string"),
             "args": self.type_def("string", False),
-            "on_complete": self.type_def("event", False),
-            "on_error": self.type_def("event", False),
+            "on_complete": self.type_def("event", False, label="When it ends"),
+            "on_error": self.type_def("event", False, label="If it fails"),
         }

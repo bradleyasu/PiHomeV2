@@ -567,9 +567,16 @@ class CreateSheet(KitSheet):
     def _then_view(self):
         self._picker = ActionPicker(
             self.colors, lambda kind: self._catalogue(kind, self.source_key, self._values),
-            select_event=self._event, title="THEN")
+            select_event=self._event, title="THEN", ask=self._ask_number)
         self._picker.on_pick = self._picked
         return self._picker
+
+    def _ask_number(self, spec, current, done):
+        """The picker's custom value (a timer's length) on the field keypad."""
+        low, high = am.format_number(spec["min"]), am.format_number(spec["max"])
+        field = {"kind": am.FIELD_NUMBER, "label": spec["title"], "unit": spec["unit"],
+                 "help": "From %s to %s" % (low, high), "options": None}
+        self._ask(field, current, done)
 
     def _picked(self, choice):
         if choice is not None:
@@ -649,6 +656,8 @@ class CreateSheet(KitSheet):
         self._save()
 
     def _back(self):
+        if self.step == STEP_THEN and self._picker is not None and self._picker.back():
+            return
         if self.step > STEP_WHEN:
             self.step -= 1
             self._show_step()

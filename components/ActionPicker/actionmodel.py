@@ -61,9 +61,13 @@ def ascii_text(text):
     return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(text or ""))
 
 
-def choice(label, verb, glyph, event, description=None):
-    return {"label": ascii_text(label), "verb": ascii_text(verb), "glyph": glyph,
-            "event": event, "description": ascii_text(description or label)}
+def choice(label, verb, glyph, event, description=None, ask=None):
+    out = {"label": ascii_text(label), "verb": ascii_text(verb), "glyph": glyph,
+           "event": event, "description": ascii_text(description or label)}
+    ask = clean_ask(ask, event)
+    if ask:
+        out["ask"] = ask
+    return out
 
 
 def all_kinds():
@@ -123,6 +127,11 @@ def app_choices(apps):
             for sid, label, glyph in apps]
 
 
+TIMER_ASK = {"field": "duration", "title": "Timer length", "unit": "min", "scale": 60,
+             "min": 1, "max": 1440, "label": "{n} min", "description": "Start a {n} min timer",
+             "set": {"label": "{n} min timer"}}
+
+
 def timer_choices():
     out = []
     for minutes in TIMER_MINUTES:
@@ -130,6 +139,9 @@ def timer_choices():
         out.append(choice(label, "Start", "timer",
                           {"type": "timer", "label": label, "duration": minutes * 60},
                           f"Start a {label}"))
+    out.append(choice("Custom", "Pick a length", "edit",
+                      {"type": "timer", "label": "", "duration": 0}, "Start a timer",
+                      ask=TIMER_ASK))
     return out
 
 
@@ -174,6 +186,152 @@ def empty_hint(kind):
     return "Nothing to choose here yet."
 
 
+# ── Custom values ────────────────────────────────────────────────────────────
+# A choice may carry ``ask``: one number the user types on a keypad (a timer's
+# length). ``field`` is the event key it sets, stored as the typed number x
+# ``scale``; ``set`` fills other keys from "{n}" templates; ``label`` and
+# ``description`` word the tile and the sentence once a number is chosen.
+
+def clean_ask(ask, event=None):
+    if not isinstance(ask, dict) or not isinstance(ask.get("field"), str):
+        return None
+    try:
+        scale = float(ask.get("scale", 1)) or 1
+        low = float(ask.get("min", 0))
+        high = float(ask.get("max", 1e9))
+    except (TypeError, ValueError):
+        return None
+    out = {"field": ask["field"], "scale": scale, "min": low, "max": high,
+           "title": ascii_text(ask.get("title") or "Value"), "unit": ascii_text(ask.get("unit") or ""),
+           "label": ascii_text(ask.get("label") or "{n}"),
+           "description": ascii_text(ask.get("description") or ""),
+           "set": {k: str(v) for k, v in (ask.get("set") or {}).items() if isinstance(k, str)}}
+    return out
+
+
+def format_number(n):
+    return str(int(n)) if float(n) == int(n) else ("%.2f" % n).rstrip("0").rstrip(".")
+
+
+def ask_ok(ask, n):
+    return isinstance(n, (int, float)) and ask["min"] <= n <= ask["max"]
+
+
+def ask_value(ask, event):
+    """The typed number an event holds for this ask, or None."""
+    try:
+        n = float(event.get(ask["field"])) / ask["scale"]
+    except (TypeError, ValueError, AttributeError):
+        return None
+    n = int(n) if n == int(n) else n
+    return n if ask_ok(ask, n) else None
+
+
+def apply_ask(item, n):
+    """The choice with ``n`` filled in: its event, tile label and sentence."""
+    ask = item["ask"]
+    text = format_number(n)
+    event = dict(item["event"])
+    value = n * ask["scale"]
+    event[ask["field"]] = int(value) if float(value) == int(value) else value
+    for key, template in ask["set"].items():
+        event[key] = template.replace("{n}", text)
+    out = dict(item, event=event, label=ascii_text(ask["label"].replace("{n}", text)),
+               verb="Custom", value=n)
+    out["description"] = ascii_text(ask["description"].replace("{n}", text)) or describe_action(event)
+    return out
+
+
+# ── Follow-ups ───────────────────────────────────────────────────────────────
+# An event whose definition has optional ``event`` fields (a timer's
+# on_complete, an alert's on_yes) gets a row per field under the choices, each
+# picked with the same picker. Optional yes/no fields show as a switch when the
+# definition gives them a ``label`` (a timer's "Ring too").
+
+FOLLOWUP_WORDS = {
+    "on_complete": "When it ends", "on_error": "If it fails", "on_yes": "If yes",
+    "on_no": "If no", "on_cancel": "If cancelled", "on_confirm": "When confirmed",
+    "on_run": "When it runs", "on_trigger": "When it triggers",
+}
+MAX_EXTRAS = 3
+
+
+def humanize(name):
+    words = str(name or "").replace("_", " ").strip()
+    return words[:1].upper() + words[1:]
+
+
+def extras_of(definition):
+    """[{"field", "label", "kind": "event" | "bool"}] from an event's definition."""
+    out = []
+    for name, spec in (definition or {}).items():
+        if name in ("type", "id") or not isinstance(spec, dict):
+            continue
+        if spec.get("required") or spec.get("hidden"):
+            continue
+        kind = spec.get("type")
+        if kind == "event":
+            out.append({"field": name, "kind": "event",
+                        "label": ascii_text(spec.get("label") or FOLLOWUP_WORDS.get(name)
+                                            or humanize(name))})
+        elif kind in ("boolean", "bool") and spec.get("label"):
+            out.append({"field": name, "kind": "bool", "label": ascii_text(spec["label"])})
+    return out[:MAX_EXTRAS]
+
+
+def is_event(value):
+    return isinstance(value, dict) and isinstance(value.get("type"), str)
+
+
+def compose(item, values):
+    """The picked choice with its follow-ups and switches set (``values``:
+    field -> event dict, True/False, or None to leave it out)."""
+    event = dict(item["event"])
+    for field, value in (values or {}).items():
+        if value is None or value is False:
+            event.pop(field, None)
+        else:
+            event[field] = value
+    if event == item["event"]:
+        return item
+    return dict(item, event=event, description=describe_action(event))
+
+
+def match_event(choices, event):
+    """(index, values, n) for a stored event: the choice it came from, the
+    follow-ups / switches it adds, and the custom number (or None). (-1, {}, None)
+    when no choice matches."""
+    if not is_event(event):
+        return -1, {}, None
+    exact = index_of_event(choices, event)
+    if exact >= 0:
+        return exact, {}, None
+    best = (-1, -1, None)
+    for i, item in enumerate(choices):
+        base, ask = item["event"], item.get("ask")
+        if base.get("type") != event.get("type"):
+            continue
+        keys = [k for k in base if not (ask and (k == ask["field"] or k in ask["set"]))]
+        if any(event.get(k) != base[k] for k in keys):
+            continue
+        n = None
+        if ask:
+            n = ask_value(ask, event)
+            if n is None:
+                continue
+        score = len(keys) * 2 + (0 if ask else 1)
+        if score > best[1]:
+            best = (i, score, n)
+    i, _score, n = best
+    if i < 0:
+        return -1, {}, None
+    base = choices[i]["event"]
+    ask = choices[i].get("ask")
+    skip = set(base) | ({ask["field"]} | set(ask["set"]) if ask else set())
+    values = {k: v for k, v in event.items() if k not in skip}
+    return i, values, n
+
+
 def index_of_event(choices, event):
     """Which choice matches a stored event, or -1."""
     if not isinstance(event, dict):
@@ -214,6 +372,14 @@ def describe_action(event, names=None):
     names = names or {}
     if not isinstance(event, dict):
         return "Nothing"
+    follow = [(k, v) for k, v in event.items() if k.startswith("on_") and is_event(v)]
+    if follow:
+        text = describe_action({k: v for k, v in event.items() if k not in dict(follow)}, names)
+        for key, sub in follow:
+            word = (FOLLOWUP_WORDS.get(key) or humanize(key)).lower()
+            step = describe_action(sub, names)
+            text += "; %s, %s%s" % (word, step[:1].lower(), step[1:])
+        return ascii_text(text)
     etype = event.get("type")
     if etype == "toast":
         return ascii_text(f"Show \"{event.get('message', '')}\"")

@@ -445,12 +445,16 @@ class BluetoothConnectScreen(PiHomeScreen):
         bindings = BINDINGS.list()["body"]["rules"]
         existing = bm.find_binding(bindings, row["command"], row.get("address"))
         sheet = BtBindSheet(self._colors, _glyph, self._hue, row, existing,
-                            lambda kind, r=row: self._catalogue(kind, r))
+                            lambda kind, r=row: self._catalogue(kind, r), ask=self._ask_number)
         sheet.on_save = lambda event, desc, device, r=row: self._save_binding(r, event, desc, device, existing)
         sheet.on_test = lambda event, r=row: self._test_event(event, r)
         sheet.on_remove = lambda e=existing, r=row: self._remove_binding(r, e)
         sheet.on_close = self._close_sheet
         self._show_sheet(sheet)
+
+    def _ask_number(self, spec, current, done):
+        from components.ActionPicker.keypad import ask_number
+        ask_number(self.ids.root_layer, self._colors, spec, current, done, kicker="Bluetooth")
 
     def _catalogue(self, kind, row):
         try:

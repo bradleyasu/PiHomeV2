@@ -41,3 +41,40 @@ def build(kind, exclude_app=None, messages=None, with_value=True):
     except Exception as e:
         PIHOME_LOGGER.error(f"ActionPicker: could not list {kind} actions: {e}")
     return []
+
+
+# ── Event definitions (for follow-up rows) ──────────────────────────────────
+
+_DEFINITIONS = {}
+
+
+def definition(event_type):
+    """That event's to_definition(), cached; {} when unknown. May be slow the
+    first time (some definitions read live data): call it off the main thread."""
+    if event_type in _DEFINITIONS:
+        return _DEFINITIONS[event_type]
+    out = {}
+    try:
+        from events.pihomeevent import PihomeEventFactory
+        cls = PihomeEventFactory._load_event_objects().get(event_type)
+        if cls is not None:
+            out = PihomeEventFactory._dumb_init(cls).to_definition() or {}
+    except Exception as e:
+        PIHOME_LOGGER.error(f"ActionPicker: no definition for {event_type}: {e}")
+    _DEFINITIONS[event_type] = out
+    return out
+
+
+def extras_for(event_type, done):
+    """Call done(extras) on the main thread with the follow-up rows and switches
+    for that event type (actionmodel.extras_of)."""
+    if event_type in _DEFINITIONS:
+        done(am.extras_of(_DEFINITIONS[event_type]))
+        return
+    import threading
+    from kivy.clock import Clock
+
+    def work():
+        extras = am.extras_of(definition(event_type))
+        Clock.schedule_once(lambda dt: done(extras), 0)
+    threading.Thread(target=work, daemon=True, name="actionpicker-def").start()

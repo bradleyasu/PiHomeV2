@@ -36,6 +36,7 @@ class TimerEvent(PihomeEvent):
             "type": self.type,
             "label": self.type_def("string"),
             "duration": self.type_def("integer"),
-            "on_complete": self.type_def("event", False),
-            "alert": self.type_def("boolean", False, "With on_complete: also ring and show the Done screen (default: just run the event)")
+            "on_complete": self.type_def("event", False, label="When it ends"),
+            "alert": self.type_def("boolean", False, "With on_complete: also ring and show the Done screen (default: just run the event)",
+                                   label="Ring too")
         }
