@@ -203,6 +203,18 @@
             size_hint_x: None
             width: dp(22) if root.editing else 0
 
+    # ── Map: a small map above the title (payload "map") ──
+    PanelMap:
+        size_hint_y: None
+        height: dp(140) if (root.map and not root.empty_slot) else 0
+        opacity: 1 if (root.map and not root.empty_slot) else 0
+        map: root.map if not root.empty_slot else None
+        color: root.lead_color if root.lead_text else root.key_color
+        accent: root.accent_color
+    Widget:
+        size_hint_y: None
+        height: dp(4) if (root.map and not root.empty_slot) else 0
+
     # ── Hero: big number, then the lead tag, title and subtitle ──
     BoxLayout:
         size_hint_y: None
@@ -224,7 +236,7 @@
         Label:
             text: root.hero
             font_name: "NunitoExtraBold"
-            font_size: sp(48)
+            font_size: sp(40) if len(root.hero) > 4 else sp(48)
             color: root.text_color
             size_hint_x: None
             width: self.texture_size[0] if root.hero else 0

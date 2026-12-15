@@ -45,7 +45,7 @@ _MANIFEST_GLOB = "./screens/*/manifest.json"
 
 # Templates the Home strip can draw today. "media" (Now Playing) and "custom"
 # (screen-drawn widgets) are reserved names for later milestones.
-TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments", "panel")
+TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments", "pair", "panel")
 RESERVED_TEMPLATES = ("media", "custom")
 
 # How much of the strip a widget takes: a chip is one of the four slots, a wide
@@ -559,6 +559,74 @@ def parse_segments(payload):
             "active": bool(payload.get("active")) and done < total}
 
 
+def parse_pair(payload):
+    """``pair`` payload -> {"kind": "pair", "halves": [{key, lead, value, sub}] x2}
+    or None. Two things side by side (a bus each way), each with its own key."""
+    raw = payload.get("halves")
+    if not isinstance(raw, (list, tuple)) or len(raw) != 2 or not all(isinstance(h, dict) for h in raw):
+        return None
+    halves = [{"key": ascii_text(h.get("key", "")).upper()[:24], "lead": parse_lead(h.get("lead")),
+               "value": ascii_text(h.get("value", ""))[:16] or "--", "sub": ascii_text(h.get("sub", ""))[:12]}
+              for h in raw]
+    return {"kind": "pair", "halves": halves}
+
+
+MAP_KINDS = ("stop", "place", "vehicle")
+MAX_MAP_POINTS = 240
+MAX_MAP_MARKS = 30
+
+
+def parse_map(value):
+    """Panel ``map``: a small map drawn above the title.
+
+    ``{"lines": [{"points": [[x, y], ...], "color"?}], "marks": [{"at": [x, y],
+    "kind": "stop"|"place"|"vehicle", "color"?, "label"?, "dim"?}]}``, in any flat
+    units with y up (e.g. longitude scaled by cos(latitude), latitude): Home fits
+    it to the card, keeping its shape. -> {"lines": [(points, rgba|None)],
+    "marks": [(x, y, kind, rgba|None, label, dim)]} or None."""
+    if not isinstance(value, dict):
+        return None
+
+    def pt(v):
+        if isinstance(v, (list, tuple)) and len(v) == 2:
+            x, y = _num(v[0]), _num(v[1])
+            if x is not None and y is not None:
+                return (x, y)
+        return None
+    lines = []
+    for ln in value.get("lines") or []:
+        if not isinstance(ln, dict) or len(lines) >= 4:
+            continue
+        pts = [p for p in (pt(v) for v in (ln.get("points") or [])[:MAX_MAP_POINTS]) if p]
+        if len(pts) >= 2:
+            lines.append((pts, parse_color(ln.get("color"))))
+    if not lines:
+        return None
+    marks = []
+    for m in value.get("marks") or []:
+        if not isinstance(m, dict) or len(marks) >= MAX_MAP_MARKS:
+            continue
+        at = pt(m.get("at"))
+        kind = m.get("kind") if m.get("kind") in MAP_KINDS else "stop"
+        if at:
+            marks.append((at[0], at[1], kind, parse_color(m.get("color")), ascii_text(m.get("label", ""))[:5],
+                          m.get("dim") is True))
+    return {"lines": lines, "marks": marks}
+
+
+def fit_map(m, width, height, pad):
+    """A function mapping a parsed map's (x, y) into a width x height box, keeping
+    its shape and centring it. Pure, unit-tested."""
+    xs = [p[0] for pts, _c in m["lines"] for p in pts] + [mk[0] for mk in m["marks"]]
+    ys = [p[1] for pts, _c in m["lines"] for p in pts] + [mk[1] for mk in m["marks"]]
+    minx, maxx, miny, maxy = min(xs), max(xs), min(ys), max(ys)
+    spanx, spany = max(maxx - minx, 1e-9), max(maxy - miny, 1e-9)
+    k = min((width - 2 * pad) / spanx, (height - 2 * pad) / spany)
+    ox = (width - spanx * k) / 2.0
+    oy = (height - spany * k) / 2.0
+    return lambda x, y: (ox + (x - minx) * k, oy + (y - miny) * k)
+
+
 def parse_track(value):
     """Panel ``track``: stops leading to yours, and where the vehicle is.
 
@@ -616,13 +684,14 @@ def panel_content(status, payload, label=""):
     :func:`parse_track`), ``art`` (a local cover image path, or ""), ``progress``
     (0..1 or None: a thin bar under the title), ``rows`` (up to 3: lead, label,
     value, sub), ``actions`` (buttons along the bottom, see :func:`parse_actions`) and
+    ``map`` (see :func:`parse_map`, or None) and
     ``hidden``: the payload sent ``"hide": true`` (nothing worth showing now, e.g.
     the printer is off), so Home leaves the wallpaper bare outside edit mode.
     Needs-setup and offline come back as a title so the card still reads. Pure.
     """
     out = {"key": ascii_text(label).upper(), "tone": "default", "badge": None, "hero": "",
            "hero_unit": "", "lead": None, "title": "", "subtitle": "", "track": None, "rows": [],
-           "hidden": False, "art": "", "progress": None, "actions": []}
+           "hidden": False, "art": "", "progress": None, "actions": [], "map": None}
     if status == STATUS_NEEDS_SETUP:
         return dict(out, title="Set up in Settings", tone="warn")
     if status != STATUS_OK:
@@ -636,7 +705,7 @@ def panel_content(status, payload, label=""):
     if isinstance(badge, dict) and ascii_text(badge.get("text", "")):
         bt = badge.get("tone", "good")
         out["badge"] = (ascii_text(badge["text"])[:12], bt if bt in TONES else "good")
-    out["hero"] = ascii_text(payload.get("hero", ""))[:4]
+    out["hero"] = ascii_text(payload.get("hero", ""))[:5]
     out["hero_unit"] = ascii_text(payload.get("hero_unit", ""))[:6] if out["hero"] else ""
     out["lead"] = parse_lead(payload.get("lead"))
     out["title"] = ascii_text(payload.get("title", "")) or ascii_text(payload.get("empty", "")) or "--"
@@ -645,6 +714,7 @@ def panel_content(status, payload, label=""):
     out["art"] = parse_art(payload.get("art"))
     out["progress"] = _frac(payload.get("progress"))
     out["actions"] = parse_actions(payload.get("actions"))
+    out["map"] = parse_map(payload.get("map"))
     rows = payload.get("rows")
     for row in rows if isinstance(rows, (list, tuple)) else []:
         if len(out["rows"]) >= MAX_PANEL_ROWS:
@@ -696,7 +766,7 @@ def chip_content(template, status, payload, label=""):
     elif template == "list":
         rows = payload.get("rows") or []
         text = _row_text(rows[0]) if rows else ascii_text(payload.get("empty", "")) or "--"
-    elif template in ("timeline", "bars", "segments"):
+    elif template in ("timeline", "bars", "segments", "pair"):
         value = ascii_text(payload.get("value", ""))
         unit = ascii_text(payload.get("unit", ""))
         text = f"{value} {unit}".strip() or ascii_text(payload.get("empty", "")) or "--"
@@ -718,6 +788,8 @@ def chip_content(template, status, payload, label=""):
             out["aside_strong"] = True
     elif template == "segments":
         out["graphic"] = parse_segments(payload)
+    elif template == "pair":
+        out["graphic"] = parse_pair(payload)
     out["lead"] = parse_lead(payload.get("lead"))
     out["ring"] = parse_ring(payload.get("ring"))
     if template == "progress" and payload.get("style") == "ring" and progress is not None:

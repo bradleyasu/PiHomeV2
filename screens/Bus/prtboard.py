@@ -90,24 +90,34 @@ def minutes_until(t, now):
 
 # ── Board rows ─────────────────────────────────────────────────────────────────
 
-def leave_rows(prds, stops, home_lat, home_lon, now, alerts=None):
+def leave_rows(prds, stops, home_lat, home_lon, now, alerts=None, directions=None,
+               tagger=None, skip=None):
     """One row per (route, direction), at the configured stop you can catch a
     bus from soonest, sorted by when to leave.
 
     ``stops`` maps stop id -> (lat, lon) (from the route patterns); ``alerts``
-    maps route -> list (see ``bulletins_by_route``). Each row: rt, dir, name,
-    headsign, stop, stop_id, stop_lat, stop_lon, walk, deps, catch, leave, alerts.
-    ``deps`` are ``{"t", "delayed", "load", "vid", "des"}`` sorted by time.
+    maps route -> list (see ``bulletins_by_route``). ``directions`` keeps only
+    those directions (``directions_for()``; None = both); ``tagger(rt, dir,
+    stop, vid)`` names a trip's branch, e.g. "87S" (``make_tagger()``); ``skip``
+    is a set of (route, time) the user passed on, never caught.
+    Each row: rt, dir, name, headsign, stop, stop_id, stop_lat, stop_lon, walk,
+    deps, catch, leave, alerts. ``deps`` are ``{"t", "delayed", "load", "vid",
+    "des", "tag"}`` sorted by time; ``name`` is the caught bus's tag or the route.
     """
     groups = {}
     for p in prds or []:
         t = parse_prdtm(p.get("prdtm"))
         if t is None or t < now - 60:
             continue
-        key = (str(p.get("rt", "")), str(p.get("rtdir", "")), str(p.get("stpid", "")))
+        rdir = str(p.get("rtdir", ""))
+        if directions and rdir.upper() not in directions:
+            continue
+        key = (str(p.get("rt", "")), rdir, str(p.get("stpid", "")))
         g = groups.setdefault(key, {"stpnm": p.get("stpnm"), "deps": {}})
+        vid = str(p.get("vid", ""))
         dep = {"t": t, "delayed": bool(p.get("dly")), "load": LOADS.get(p.get("psgld"), ""),
-               "vid": str(p.get("vid", "")), "des": p.get("des", "")}
+               "vid": vid, "des": p.get("des", ""),
+               "tag": (tagger(key[0], rdir, key[2], vid) if tagger else "") or ""}
         g["deps"].setdefault((t, dep["vid"]), dep)
 
     best = {}
@@ -118,11 +128,13 @@ def leave_rows(prds, stops, home_lat, home_lon, now, alerts=None):
         catch, leave = None, None
         for d in deps:
             mins = minutes_until(d["t"], now)
+            if skip and (rt, int(d["t"])) in skip:
+                continue
             if walk is None or mins >= walk:
                 catch, leave = d, mins - (walk or 0)
                 break
         lead = catch or deps[0]
-        row = {"rt": rt, "dir": rdir.title(), "name": ascii_text(rt) or "?",
+        row = {"rt": rt, "dir": rdir.title(), "name": lead["tag"] or ascii_text(rt) or "?",
                "headsign": nice_name(lead["des"]) or rdir.title(),
                "stop": nice_name(g["stpnm"]), "stop_id": stpid,
                "stop_lat": lat, "stop_lon": lon, "walk": walk,
@@ -328,3 +340,89 @@ def vehicles_for(vehicles, direction):
         except (KeyError, TypeError, ValueError):
             continue
     return out
+
+
+# ── Preferred direction ─────────────────────────────────────────────────────────
+
+DIRECTION_CHOICES = ("Both", "Inbound", "Outbound", "By time of day")
+SWITCH_HOUR = 12             # "By time of day": inbound before noon, outbound after
+
+
+def directions_for(setting, hour):
+    """The directions Home shows for the ``[prt] direction`` setting, as a set of
+    PRT's ``rtdir`` values, or None for both. Pure, unit-tested."""
+    s = str(setting or "").strip().lower()
+    if s.startswith("in"):
+        return {"INBOUND"}
+    if s.startswith("out"):
+        return {"OUTBOUND"}
+    if s.startswith("by") or "time" in s:
+        return {"INBOUND"} if hour < SWITCH_HOUR else {"OUTBOUND"}
+    return None
+
+
+# ── Branches of one route (87S / 87M) ───────────────────────────────────────────
+# PRT sends "87" for both branches of the 87. Each branch is its own shape
+# (pattern), and every live bus reports the shape it is driving, so a branch is
+# named by a street only it uses ("87S=Stanton, 87M=Jancey").
+
+def parse_variants(text, routes):
+    """``[prt] variants`` -> [{"tag", "rt", "street"}]. The route is the longest
+    configured route the tag starts with ("87S" -> "87"). Pure, unit-tested."""
+    out = []
+    for part in re.split(r"[,;]", str(text or "")):
+        if "=" not in part:
+            continue
+        tag, street = (ascii_text(x).strip() for x in part.split("=", 1))
+        tag = tag.upper().replace(" ", "")[:5]
+        if not tag or not street:
+            continue
+        rts = [r for r in routes if tag.startswith(str(r).upper()) and tag != str(r).upper()]
+        if rts:
+            out.append({"tag": tag, "rt": max(rts, key=len), "street": street.upper()})
+    return out
+
+
+def variant_pids(variants, patterns_by_rt):
+    """{pattern id: tag}. In each direction, a branch is the shape with the most
+    stops on its street (at least 3, and 3 more than any other shape there)."""
+    out = {}
+    for v in variants:
+        pats = patterns_by_rt.get(v["rt"]) or []
+        for d in {p["dir"] for p in pats}:
+            counts = sorted(((sum(1 for s in p["stops"] if v["street"] in str(s[3] if len(s) > 3 else "").upper()),
+                              p["pid"]) for p in pats if p["dir"] == d), key=lambda c: -c[0])
+            if counts and counts[0][0] >= 3 and (len(counts) == 1 or counts[0][0] - counts[1][0] >= 3):
+                out[counts[0][1]] = v["tag"]
+    return out
+
+
+def make_tagger(variants, patterns_by_rt, vehicles):
+    """A ``tagger(rt, dir, stop_id, vid)`` for ``leave_rows``, or None when no
+    branches are named. A trip's branch comes from its bus's live shape; failing
+    that, from the stop when only one branch stops there; else "" (just the route)."""
+    pid_tags = variant_pids(variants, patterns_by_rt)
+    if not pid_tags:
+        return None
+    tagged_rts = {v["rt"] for v in variants}
+    vid_pid = {}
+    for v in vehicles or []:
+        try:
+            vid_pid[str(v.get("vid", ""))] = int(v.get("pid"))
+        except (TypeError, ValueError):
+            pass
+    by_stop = {}
+    for rt in tagged_rts:
+        for p in patterns_by_rt.get(rt) or []:
+            for s in p["stops"]:
+                by_stop.setdefault((rt, p["dir"].upper(), s[2]), set()).add(pid_tags.get(p["pid"], ""))
+
+    def tagger(rt, rdir, stop_id, vid):
+        if rt not in tagged_rts:
+            return ""
+        pid = vid_pid.get(str(vid))
+        if pid is not None:
+            return pid_tags.get(pid, "")
+        tags = by_stop.get((rt, str(rdir).upper(), str(stop_id)), set())
+        return next(iter(tags)) if len(tags) == 1 else ""
+    return tagger

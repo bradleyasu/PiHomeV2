@@ -632,7 +632,7 @@ its own templates, so the screen never sends colours, fonts or sizes:
         "id": "myscreen.status",          // globally unique, prefixed with the screen
         "label": "My status",             // picker name + "Set up in Settings" chip label
         "description": "What it shows",
-        "template": "stat",               // stat | progress | list | timeline | bars | segments | panel
+        "template": "stat",               // stat | progress | list | timeline | bars | segments | pair | panel
         "size": "chip",                   // optional: chip (1 of 4 slots, default) | wide (2 slots) | panel
         "provider": "widgets.status_widget",   // module under screens/MyScreen/
         "priority": 50                    // default-layout order, lower first
@@ -668,7 +668,9 @@ class StatusWidget(HomeWidgetProvider):
   to this value), `ticks`? (divisions, default 4), `note`? (dim, right of the key; hidden on
   narrow chips) · `bars` = `key`, `bars` (values oldest first, newest highlighted, zero
   baseline, up to 48), `value`/`unit` shown bold right of the key · `segments` = `key`,
-  `value`, `total` (≤12), `done`, `active`? (the next segment half lit).
+  `value`, `total` (≤12), `done`, `active`? (the next segment half lit) · `pair` (use with
+  `"size": "wide"`) = `halves`: exactly two `{"key", "lead"?, "value", "sub"?}` drawn side by
+  side, each with its own key (PRT: the next bus each way), plus `value` as the fallback text.
 - **Size:** `"size": "wide"` takes two of the four slots, for templates that need room
   (a timeline or bars). The layout counts slots, so a wide widget that doesn't fit is
   skipped on Home, refused by `home_widget_add` (409), and shown as "Needs 2 slots" in the
@@ -703,12 +705,17 @@ class StatusWidget(HomeWidgetProvider):
 - **Panel:** `"size": "panel"` + `"template": "panel"` (always together) is a larger card on
   the wallpaper under the weather pill, one per layout mode, outside the strip's slots.
   There is no default panel; adding one replaces the mode's current panel. Payload:
-  `key`, `badge`? (`{"text", "tone"}`, e.g. Live), `hero`? (≤4 chars, big) + `hero_unit`?,
+  `key`, `badge`? (`{"text", "tone"}`, e.g. Live), `hero`? (≤5 chars, big: "12", "8:12") + `hero_unit`?,
   `lead`?, `title`, `subtitle`?, `track`? (`{"stops": 2..8, "at": position, "left", "right"}`:
   dots leading to yours, the last; `at` places the vehicle between them), `rows`? (up to 3:
   `{"lead"?, "label", "value", "sub"?}`), `art`? (a **local** `.jpg`/`.png` path, a cover drawn
   64dp square left of the title; never a URL, so download it in your service and cache it under
   `cache/`), `progress`? (0..1, a thin bar under the title: a song, a print),
+  `map`? (a small map above the title: `{"lines": [{"points": [[x, y], ...], "color"?}],
+  "marks": [{"at": [x, y], "kind": "stop"|"place"|"vehicle", "color"?, "label"?, "dim"?}]}` in
+  any flat units with y up, e.g. longitude x cos(latitude) and latitude; Home fits it to the
+  card keeping its shape. Crop it to what matters: PRT's map panel sends only the stretch from
+  the bus to your stop),
   `actions`? (up to 3 buttons in a row along the bottom, the same shape as a chip's peek
   `actions` plus an optional `label` (≤14 chars): labelled ones share the width, icon-only
   ones are round, `primary` fills with the key colour; a press calls `on_action(id)`, never
@@ -719,7 +726,8 @@ class StatusWidget(HomeWidgetProvider):
   `composites/ContextStrip/homepanel.py`, driven by the ContextStrip like a chip (visibility,
   ticks, taps, edit mode). Reference: `screens/Bus/widgets/panel_widget.py` (it also
   fetches live positions for one route, once a minute, only while visible);
-  `screens/Spotify/widgets/panel_widget.py` (art + progress).
+  `screens/Spotify/widgets/panel_widget.py` (art + progress);
+  `screens/Bus/widgets/map_widget.py` (map) and `leaveby_widget.py` (labelled actions).
 - Keep the mapping from service state to payload a **pure function** and unit-test it
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in

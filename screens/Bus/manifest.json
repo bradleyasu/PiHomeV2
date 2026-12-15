@@ -39,6 +39,26 @@
             "key": "stops"
         },
         {
+            "type": "options",
+            "title": "Direction on Home",
+            "section": "prt",
+            "key": "direction",
+            "desc": "Which way Home's PRT widgets show. By time of day: inbound until noon, outbound after. The PRT screen always shows both",
+            "options": [
+                "Both",
+                "Inbound",
+                "Outbound",
+                "By time of day"
+            ]
+        },
+        {
+            "type": "string",
+            "title": "Route branches",
+            "section": "prt",
+            "key": "variants",
+            "desc": "Name a route's branches by a street only that branch uses, e.g. 87S=Stanton, 87M=Jancey"
+        },
+        {
             "type": "string",
             "title": "Home Latitude",
             "desc": "Used to count the walk to each stop. Leave blank to use the Weather location",
@@ -81,6 +101,65 @@
             "size": "panel",
             "provider": "widgets.panel_widget",
             "priority": 47
+        },
+        {
+            "id": "prt.stops",
+            "label": "Stops away",
+            "description": "How many stops away the bus you'd catch is",
+            "template": "segments",
+            "provider": "widgets.stops_widget",
+            "priority": 48
+        },
+        {
+            "id": "prt.notices",
+            "label": "PRT notices",
+            "description": "Detours and service notices on your routes",
+            "template": "stat",
+            "provider": "widgets.notice_widget",
+            "priority": 49
+        },
+        {
+            "id": "prt.next3",
+            "label": "Next three buses",
+            "description": "When to leave for the next three buses on your route",
+            "template": "stat",
+            "provider": "widgets.nextroute_widget",
+            "priority": 50
+        },
+        {
+            "id": "prt.seats",
+            "label": "Seats on your bus",
+            "description": "How full the bus you'd catch is",
+            "template": "progress",
+            "provider": "widgets.seats_widget",
+            "priority": 51
+        },
+        {
+            "id": "prt.pair",
+            "label": "Both directions",
+            "description": "The next bus you can make each way, side by side",
+            "template": "pair",
+            "size": "wide",
+            "provider": "widgets.pair_widget",
+            "priority": 52
+        },
+        {
+            "id": "prt.leaveby",
+            "label": "Leave-by panel",
+            "description": "The clock time to leave, backups, and a reminder button. Made for mornings",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.leaveby_widget",
+            "priority": 53
+        },
+        {
+            "id": "prt.map",
+            "label": "Live route panel",
+            "description": "Your bus on a map of its route, and when to leave",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.map_widget",
+            "priority": 54
         }
     ]
 }

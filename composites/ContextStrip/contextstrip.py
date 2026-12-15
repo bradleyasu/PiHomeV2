@@ -21,7 +21,7 @@ All changes go through ``HOME_LAYOUT`` for the mode being edited.
 from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.lang import Builder
-from kivy.metrics import dp
+from kivy.metrics import dp, sp
 from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.properties import (BooleanProperty, ColorProperty, ListProperty, NumericProperty,
                              ObjectProperty, StringProperty)
@@ -102,16 +102,17 @@ def apply_content(chip, content, key_color, tones=None):
     chip.graphic_kind = graphic["kind"] if graphic else ""
 
 
-def _label_texture(text, size, bold=True):
+def _label_texture(text, size, bold=True, max_width=None):
     from kivy.core.text import Label as CoreLabel
+    extra = {"text_size": (max_width, None), "shorten": True, "shorten_from": "right"} if max_width else {}
     lbl = CoreLabel(text=text, font_name="NunitoExtraBold" if bold else "NunitoSemiBold",
-                    font_size=size)
+                    font_size=size, **extra)
     lbl.refresh()
     return lbl.texture
 
 
 class ChipGraphic(Widget):
-    """The body of a graphic template: a timeline, bars or segments.
+    """The body of a graphic template: a timeline, bars, segments or a pair.
 
     *graphic* is the dict ``chip_content()`` made (timeline mark colours already
     resolved by :func:`apply_content`); *color* is the chip's tone colour.
@@ -170,6 +171,55 @@ class ChipGraphic(Widget):
             placed.append((lx, lx + tex.width))
             Color(1, 1, 1, 0.92)
             Rectangle(texture=tex, pos=(lx, ty + dp(7)), size=tex.size)
+
+    def _ptex(self, text, size, bold, width=None):
+        """A label texture for the pair: its natural width, cut to *width* when wider."""
+        key = (text, size, bold)
+        tex = self._textures.get(key)
+        if tex is None:
+            if len(self._textures) > 40:
+                self._textures.clear()
+            tex = self._textures[key] = _label_texture(text, size, bold)
+        if width is not None and tex.width > width:
+            ck = (text, size, bold, int(width))
+            cut = self._textures.get(ck)
+            if cut is None:
+                cut = self._textures[ck] = _label_texture(text, size, bold, max_width=max(dp(10), width))
+            return cut
+        return tex
+
+    def _draw_pair(self, g):
+        """Two halves, each a key over a lead tag, a value and a dim note."""
+        gap = dp(14)
+        hw = (self.width - gap) / 2.0
+        for i, h in enumerate(g["halves"]):
+            x = self.x + i * (hw + gap)
+            key = self._ptex(h["key"], sp(11), True, hw)
+            Color(*self.color)
+            Rectangle(texture=key, pos=(x, self.top - key.height), size=key.size)
+            vy = self.y + dp(1)
+            cx = x
+            if h["lead"]:
+                text, rgba = h["lead"]
+                bg = list(rgba) if rgba else list(self.color[:3]) + [1]
+                tag = self._ptex(text, sp(11.5), True)
+                tw = tag.width + dp(10)
+                Color(*bg)
+                RoundedRectangle(pos=(cx, vy), size=(tw, dp(20)), radius=[dp(6)])
+                Color(*text_on(bg))
+                Rectangle(texture=tag, pos=(cx + dp(5), vy + (dp(20) - tag.height) / 2.0), size=tag.size)
+                cx += tw + dp(6)
+            val = self._ptex(h["value"], sp(15), True, max(dp(10), x + hw - cx))
+            Color(1, 1, 1, 1)
+            Rectangle(texture=val, pos=(cx, vy + (dp(20) - val.height) / 2.0), size=val.size)
+            cx += val.width + dp(6)
+            if h["sub"] and x + hw - cx > dp(24):
+                sub_t = self._ptex(h["sub"], sp(10.5), False, x + hw - cx)
+                Color(1, 1, 1, 0.6)
+                Rectangle(texture=sub_t, pos=(cx, vy + (dp(20) - sub_t.height) / 2.0), size=sub_t.size)
+            if i == 0:
+                Color(1, 1, 1, 0.10)
+                Rectangle(pos=(x + hw + gap / 2.0 - dp(0.5), self.y), size=(dp(1), self.height))
 
     def _draw_bars(self, g):
         bars = g["bars"]

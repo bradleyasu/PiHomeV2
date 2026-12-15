@@ -8,6 +8,7 @@ Cache files (under ``cache/``, gitignored):
   * prt_predictions.json - the last getpredictions answer, refreshed each minute
   * prt_static.json      - route names/colours and route shapes, kept a week
   * prt_bulletins.json   - service bulletins, kept ten minutes
+  * prt_vehicles.json    - live bus positions for every route, kept by its readers
 """
 
 import json
@@ -22,6 +23,8 @@ FEED = "Port Authority Bus"
 PREDICTIONS_CACHE = "cache/prt_predictions.json"
 STATIC_CACHE = "cache/prt_static.json"
 BULLETINS_CACHE = "cache/prt_bulletins.json"
+VEHICLES_CACHE = "cache/prt_vehicles.json"
+SHAPE_KEEP = 30 * 24 * 3600  # a branch's shape not seen running for a month is dropped
 STATIC_TTL = 7 * 24 * 3600
 PARTIAL_TTL = 3600           # a route missing a direction's shape is retried hourly
 DIRECTIONS = ("INBOUND", "OUTBOUND")
@@ -152,20 +155,24 @@ class PrtClient:
                     pass
             have = static["patterns"].get(rt, [])
             complete = {p["dir"] for p in have} >= set(DIRECTIONS)
+            named = all(len(p["stops"][0]) > 3 for p in have if p.get("stops"))
             ttl = STATIC_TTL if complete else PARTIAL_TTL
-            if not force and have and now - static["ts"].get("pt:" + rt, 0) < ttl:
+            if not force and have and named and now - static["ts"].get("pt:" + rt, 0) < ttl:
                 continue
             try:
                 pats = prtboard.parse_patterns(self._get(key, "getpatterns", rt=rt).get("ptr"))
             except PrtError:
                 continue
-            fresh = [{"pid": p["pid"], "dir": p["dir"],
+            fresh = [{"pid": p["pid"], "dir": p["dir"], "seen": now,
                       "points": [[round(a, 6), round(b, 6)] for a, b in p["points"]],
-                      "stops": [[round(x[0], 6), round(x[1], 6), x[2]] for x in p["stops"]]}
+                      "stops": [[round(x[0], 6), round(x[1], 6), x[2], prtboard.ascii_text(x[3])]
+                                for x in p["stops"]]}
                      for p in pats]
-            # keep shapes from earlier fetches for the directions not running now
-            fresh_dirs = {p["dir"] for p in fresh}
-            static["patterns"][rt] = fresh + [p for p in have if p["dir"] not in fresh_dirs]
+            # getpatterns only returns the shapes running now: keep the others
+            # (a direction, or a branch like the 87's, not running) for a month
+            fresh_pids = {p["pid"] for p in fresh}
+            static["patterns"][rt] = fresh + [p for p in have if p["pid"] not in fresh_pids
+                                              and now - p.get("seen", now) < SHAPE_KEEP]
             static["ts"]["pt:" + rt] = now
             changed = True
         if changed:
@@ -187,12 +194,40 @@ class PrtClient:
     def vehicles(self, key, rt):
         return self._get(key, "getvehicles", rt=rt).get("vehicle") or []
 
+    def fetch_vehicles(self, key, routes):
+        """Every bus on *routes* (one call, up to 10 routes), cached for the Home
+        widgets and the screen. Returns the cache entry {ts, routes, vehicle}."""
+        veh = self._get(key, "getvehicles", rt=",".join(routes[:10])).get("vehicle") or [] if routes else []
+        entry = {"ts": time.time(), "routes": routes, "vehicle": veh}
+        with self._lock:
+            write_json(VEHICLES_CACHE, entry)
+        return entry
+
+    @staticmethod
+    def cached_vehicles(routes, max_age):
+        """Cached buses no older than *max_age* seconds, or None."""
+        entry = read_json(VEHICLES_CACHE)
+        if not entry or entry.get("routes") != routes or time.time() - entry.get("ts", 0) > max_age:
+            return None
+        return entry.get("vehicle") or []
+
+    @staticmethod
+    def vehicles_age(routes):
+        entry = read_json(VEHICLES_CACHE)
+        if not entry or entry.get("routes") != routes:
+            return float("inf")
+        return time.time() - entry.get("ts", 0)
+
 
 def patterns_for(static, rt):
     """Cached shapes for a route in prtboard.parse_patterns form."""
     return [{"pid": p["pid"], "dir": p["dir"], "points": [tuple(x) for x in p["points"]],
-             "stops": [(s[0], s[1], s[2], "") for s in p["stops"]]}
+             "stops": [(s[0], s[1], s[2], s[3] if len(s) > 3 else "") for s in p["stops"]]}
             for p in static.get("patterns", {}).get(rt, [])]
+
+
+def patterns_by_route(static):
+    return {rt: patterns_for(static, rt) for rt in static.get("patterns", {})}
 
 
 def stop_index(static):

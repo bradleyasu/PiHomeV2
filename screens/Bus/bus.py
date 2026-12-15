@@ -34,7 +34,7 @@ from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 
 from screens.Bus import prtboard as board
-from screens.Bus.prtapi import CLIENT, PrtError, patterns_for, settings, stop_index
+from screens.Bus.prtapi import CLIENT, PrtError, patterns_by_route, patterns_for, settings, stop_index
 
 Builder.load_file("./screens/Bus/bus.kv")
 
@@ -413,6 +413,11 @@ class BusScreen(PiHomeScreen):
         except PrtError as exc:
             PIHOME_LOGGER.warn("PRT: bulletins failed: {}".format(exc))
         try:
+            if board.parse_variants(CONFIG.get("prt", "variants", ""), args[1]):
+                CLIENT.fetch_vehicles(args[0], args[1])     # they name each 87's branch
+        except PrtError as exc:
+            PIHOME_LOGGER.warn("PRT: bus positions failed: {}".format(exc))
+        try:
             entry = CLIENT.fetch_predictions(*args)
         except PrtError as exc:
             PIHOME_LOGGER.error("PRT: predictions failed: {}".format(exc))
@@ -439,7 +444,11 @@ class BusScreen(PiHomeScreen):
         now = time.time()
         alerts = board.bulletins_by_route(self._sb, self._routes) if self._routes else {}
         prd = (self._prd_entry or {}).get("prd", [])
-        self._rows = board.leave_rows(prd, self._stops_ll, self._home_lat, self._home_lon, now, alerts)
+        variants = board.parse_variants(CONFIG.get("prt", "variants", ""), self._routes)
+        tagger = board.make_tagger(variants, patterns_by_route(self._static),
+                                   CLIENT.cached_vehicles(self._routes, 150)) if variants else None
+        self._rows = board.leave_rows(prd, self._stops_ll, self._home_lat, self._home_lon, now, alerts,
+                                      tagger=tagger)
         keys = [self._key_of(r) for r in self._rows]
         if self._sel_key not in keys:
             self._sel_key = keys[0] if keys else None
@@ -648,7 +657,8 @@ class BusScreen(PiHomeScreen):
             sm.current = "route"
         self._render_route_deps(time.time())
         self.ids.route_map.clear()
-        pat = board.pick_pattern(patterns_for(self._static, row["rt"]), row["dir"], row["stop_id"])
+        from screens.Bus.widgets.departures_widget import bus_pattern
+        pat = bus_pattern(row, CLIENT.cached_vehicles(self._routes, 150), patterns_for(self._static, row["rt"]))
         if pat is None:
             self.map_text = "No route map yet"
         else:
@@ -670,7 +680,8 @@ class BusScreen(PiHomeScreen):
             mins = max(0, board.minutes_until(d["t"], now))
             text, color, _ = self._status(d)
             reachable = row["walk"] is None or mins >= row["walk"]
-            w = PrtDepRow(mins="%d [size=%d]min[/size]" % (mins, int(sp(12))), at=_clock(d["t"]),
+            at = _clock(d["t"]) + (" - " + d["tag"] if d.get("tag") else "")
+            w = PrtDepRow(mins="%d [size=%d]min[/size]" % (mins, int(sp(12))), at=at,
                           load=d.get("load", ""))
             w.text_c = self.text_color if reachable else self.muted_color
             w.muted_c = self.muted_color

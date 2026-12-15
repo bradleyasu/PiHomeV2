@@ -9,7 +9,9 @@ from screens.Bus.widgets.departures_widget import DeparturesWidget, timeline_chi
 
 
 class TimelineWidget(DeparturesWidget):
-    chip_fn = staticmethod(timeline_chip)
+    def payload(self, ctx):
+        return timeline_chip(ctx["prd"], ctx["stops"], ctx["lat"], ctx["lon"], ctx["now"], ctx["ts"],
+                             ctx["colors"], **ctx["opts"])
 
     def sample(self):
         return {"key": "NEXT HOUR AT YOUR STOPS", "note": "shaded: your walk", "shade": 6, "ticks": 4,

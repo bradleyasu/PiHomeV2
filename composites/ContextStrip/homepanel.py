@@ -9,7 +9,7 @@ places it. In edit mode, a layout with no panel shows a dashed "Add panel" box.
 
 from kivy.lang import Builder
 from kivy.metrics import dp
-from kivy.graphics import Color, Ellipse, Line
+from kivy.graphics import Color, Ellipse, Line, Rectangle, RoundedRectangle
 from kivy.properties import (BooleanProperty, ColorProperty, ListProperty, NumericProperty,
                              ObjectProperty, StringProperty)
 from kivy.uix.behaviors import ButtonBehavior
@@ -68,6 +68,88 @@ class PanelTrack(Widget):
             Color(*self.color)
             Line(circle=(bus_x, cy, dp(8)), width=dp(1.6))
             Ellipse(pos=(bus_x - dp(4.5), cy - dp(4.5)), size=(dp(9), dp(9)))
+
+
+class PanelMap(Widget):
+    """A small map above the title (payload ``map``, see
+    ``util.homewidgets.parse_map``): route lines, stops, your place and vehicles,
+    fitted to the box keeping their shape."""
+
+    map = ObjectProperty(None, allownone=True)
+    color = ColorProperty([1, 1, 1, 1])          # lines and vehicles without a colour
+    accent = ColorProperty([1, 1, 1, 1])         # your place
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._textures = {}
+        self.bind(pos=self._redraw, size=self._redraw, map=self._redraw,
+                  color=self._redraw, accent=self._redraw)
+
+    def _tex(self, text):
+        tex = self._textures.get(text)
+        if tex is None:
+            from kivy.core.text import Label as CoreLabel
+            from kivy.metrics import sp
+            lbl = CoreLabel(text=text, font_name="NunitoExtraBold", font_size=sp(10.5))
+            lbl.refresh()
+            if len(self._textures) > 20:
+                self._textures.clear()
+            tex = self._textures[text] = lbl.texture
+        return tex
+
+    def _redraw(self, *_):
+        from util.homewidgets import fit_map
+        self.canvas.clear()
+        m = self.map
+        if not m or self.width < dp(40) or self.height < dp(40):
+            return
+        f = fit_map(m, self.width, self.height, dp(18))
+
+        def at(x, y):
+            px, py = f(x, y)
+            return self.x + px, self.y + py
+        with self.canvas:
+            Color(1, 1, 1, 0.05)
+            RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(12)])
+            for pts, rgba in m["lines"]:
+                flat = [c for p in pts for c in at(*p)]
+                Color(*(rgba or self.color))
+                Line(points=flat, width=dp(2.2), joint="round", cap="round")
+            for x, y, kind, rgba, label, dim in sorted(m["marks"], key=lambda mk: ("stop", "place", "vehicle").index(mk[2])):
+                cx, cy = at(x, y)
+                col = list(rgba or self.color)
+                if kind == "stop":
+                    Color(0.12, 0.12, 0.13, 1)
+                    Ellipse(pos=(cx - dp(3.5), cy - dp(3.5)), size=(dp(7), dp(7)))
+                    Color(1, 1, 1, 0.55)
+                    Line(circle=(cx, cy, dp(3)), width=dp(1.1))
+                elif kind == "place":
+                    Color(*self.accent)
+                    Line(circle=(cx, cy, dp(8)), width=dp(1.5))
+                    Ellipse(pos=(cx - dp(4), cy - dp(4)), size=(dp(8), dp(8)))
+                else:                                            # vehicle
+                    a = 0.5 if dim else 1
+                    r = dp(5.5) if dim else dp(7.5)
+                    Color(1, 1, 1, a)
+                    Ellipse(pos=(cx - r, cy - r), size=(2 * r, 2 * r))
+                    Color(col[0], col[1], col[2], a)
+                    Line(circle=(cx, cy, r), width=dp(2))
+                if label:
+                    tex = self._tex(label)
+                    if kind == "vehicle":
+                        tw, th = tex.width + dp(10), dp(18)
+                        lx = min(max(self.x + dp(2), cx - tw / 2.0), self.right - tw - dp(2))
+                        ly = cy - dp(11) - th if cy - dp(11) - th > self.y + dp(2) else cy + dp(11)
+                        Color(*col)
+                        RoundedRectangle(pos=(lx, ly), size=(tw, th), radius=[dp(5)])
+                        Color(*_text_on(col))
+                        Rectangle(texture=tex, pos=(lx + dp(5), ly + (th - tex.height) / 2.0), size=tex.size)
+                    else:                                        # beside the place, clear of the line
+                        right = cx + dp(13) + tex.width <= self.right - dp(4)
+                        lx = cx + dp(13) if right else cx - dp(13) - tex.width
+                        ly = cy - tex.height / 2.0
+                        Color(*self.accent)
+                        Rectangle(texture=tex, pos=(lx, ly), size=tex.size)
 
 
 class PanelRow(BoxLayout):
@@ -133,6 +215,7 @@ class HomePanel(ButtonBehavior, BoxLayout):
     art_texture = ObjectProperty(None, allownone=True)   # a cover, left of the title
     progress = NumericProperty(-1)                       # 0..1, or -1 for no bar
     has_actions = BooleanProperty(False)                 # buttons along the bottom
+    map = ObjectProperty(None, allownone=True)           # a small map above the title
 
     fill_color = ColorProperty([0.08, 0.09, 0.10, 0.78])
     border_color = ColorProperty([1, 1, 1, 0.14])
@@ -235,6 +318,7 @@ def apply_panel(panel, content, tones):
     panel.set_actions(content.get("actions") or [], key_color)
     progress = content.get("progress")
     panel.progress = progress if progress is not None else -1
+    panel.map = content.get("map")
     art = content.get("art") or ""
     if art != getattr(panel, "_art_path", ""):
         panel._art_path = art

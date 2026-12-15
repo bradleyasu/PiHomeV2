@@ -453,3 +453,36 @@ class TestPeekActionsAndPanelArt(RegistryTestCase):
             self.assertEqual(panel_content(STATUS_OK, {"title": "S", "art": bad})["art"], "", bad)
         self.assertIsNone(panel_content(STATUS_OK, {"title": "S"})["progress"])
         self.assertEqual(panel_content(STATUS_OK, {"title": "S", "progress": 3})["progress"], 1.0)
+
+
+class PairAndMapTest(unittest.TestCase):
+    def test_pair_chip(self):
+        payload = {"key": "PRT", "value": "4 min / 11 min",
+                   "halves": [{"key": "to downtown", "lead": {"text": "71A", "color": "#D8123A"}, "value": "4 min",
+                               "sub": "then 19"}, {"key": "TO SOUTH SIDE", "value": "11 min"}]}
+        c = chip_content("pair", STATUS_OK, payload)
+        g = c["graphic"]
+        self.assertEqual((g["kind"], g["halves"][0]["key"], g["halves"][0]["lead"][0], g["halves"][1]["sub"]),
+                         ("pair", "TO DOWNTOWN", "71A", ""))
+        self.assertEqual(c["value"], "4 min / 11 min")
+        self.assertIsNone(chip_content("pair", STATUS_OK, {"value": "x", "halves": [{}]})["graphic"])
+
+    def test_panel_map_and_long_hero(self):
+        from util.homewidgets import fit_map, parse_map
+        m = {"lines": [{"points": [[0, 0], [10, 5]], "color": "#DC143C"}, {"points": [[1, 1]]}],
+             "marks": [{"at": [10, 5], "kind": "place", "label": "You"}, {"at": [3, 1], "kind": "bogus"},
+                       {"at": "x"}]}
+        c = panel_content(STATUS_OK, {"title": "T", "hero": "12:45", "map": m})
+        self.assertEqual(c["hero"], "12:45")
+        self.assertEqual(len(c["map"]["lines"]), 1)
+        self.assertEqual([mk[2] for mk in c["map"]["marks"]], ["place", "stop"])
+        f = fit_map(c["map"], 220, 120, 10)
+        self.assertEqual(f(0, 0), (10.0, 10.0))
+        x, y = f(10, 5)
+        self.assertAlmostEqual(x, 210.0)
+        self.assertIsNone(parse_map({"lines": []}))
+        self.assertIsNone(panel_content(STATUS_OK, {"title": "T"})["map"])
+
+
+if __name__ == "__main__":
+    unittest.main()
