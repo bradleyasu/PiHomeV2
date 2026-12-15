@@ -45,7 +45,7 @@ _MANIFEST_GLOB = "./screens/*/manifest.json"
 
 # Templates the Home strip can draw today. "media" (Now Playing) and "custom"
 # (screen-drawn widgets) are reserved names for later milestones.
-TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments", "pair", "panel")
+TEMPLATES = ("stat", "progress", "list", "timeline", "bars", "segments", "pair", "track", "panel")
 RESERVED_TEMPLATES = ("media", "custom")
 
 # How much of the strip a widget takes: a chip is one of the four slots, a wide
@@ -571,6 +571,18 @@ def parse_pair(payload):
     return {"kind": "pair", "halves": halves}
 
 
+def parse_chip_track(payload, key):
+    """``track`` payload -> {"kind": "track", "key", "lead", "note", "stops", "at"}
+    or None. Stops leading to yours (the last dot) and where the vehicle is, like a
+    panel's track, drawn across a wide chip under its key and note."""
+    t = parse_track(payload.get("track"))
+    if t is None:
+        return None
+    note = ascii_text(payload.get("note", ""))[:20]
+    return {"kind": "track", "key": key, "lead": parse_lead(payload.get("lead")), "note": note,
+            "stops": t["stops"], "at": t["at"]}
+
+
 MAP_KINDS = ("stop", "place", "vehicle")
 MAX_MAP_POINTS = 240
 MAX_MAP_MARKS = 30
@@ -766,7 +778,7 @@ def chip_content(template, status, payload, label=""):
     elif template == "list":
         rows = payload.get("rows") or []
         text = _row_text(rows[0]) if rows else ascii_text(payload.get("empty", "")) or "--"
-    elif template in ("timeline", "bars", "segments", "pair"):
+    elif template in ("timeline", "bars", "segments", "pair", "track"):
         value = ascii_text(payload.get("value", ""))
         unit = ascii_text(payload.get("unit", ""))
         text = f"{value} {unit}".strip() or ascii_text(payload.get("empty", "")) or "--"
@@ -790,6 +802,8 @@ def chip_content(template, status, payload, label=""):
         out["graphic"] = parse_segments(payload)
     elif template == "pair":
         out["graphic"] = parse_pair(payload)
+    elif template == "track":
+        out["graphic"] = parse_chip_track(payload, key)
     out["lead"] = parse_lead(payload.get("lead"))
     out["ring"] = parse_ring(payload.get("ring"))
     if template == "progress" and payload.get("style") == "ring" and progress is not None:

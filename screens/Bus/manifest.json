@@ -111,6 +111,15 @@
             "priority": 48
         },
         {
+            "id": "prt.track",
+            "label": "Stop by stop",
+            "description": "The last stops before yours, with your bus moving along them",
+            "template": "track",
+            "size": "wide",
+            "provider": "widgets.track_widget",
+            "priority": 55
+        },
+        {
             "id": "prt.notices",
             "label": "PRT notices",
             "description": "Detours and service notices on your routes",

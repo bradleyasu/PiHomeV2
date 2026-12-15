@@ -632,7 +632,7 @@ its own templates, so the screen never sends colours, fonts or sizes:
         "id": "myscreen.status",          // globally unique, prefixed with the screen
         "label": "My status",             // picker name + "Set up in Settings" chip label
         "description": "What it shows",
-        "template": "stat",               // stat | progress | list | timeline | bars | segments | pair | panel
+        "template": "stat",               // stat | progress | list | timeline | bars | segments | pair | track | panel
         "size": "chip",                   // optional: chip (1 of 4 slots, default) | wide (2 slots) | panel
         "provider": "widgets.status_widget",   // module under screens/MyScreen/
         "priority": 50                    // default-layout order, lower first
@@ -671,6 +671,10 @@ class StatusWidget(HomeWidgetProvider):
   `value`, `total` (≤12), `done`, `active`? (the next segment half lit) · `pair` (use with
   `"size": "wide"`) = `halves`: exactly two `{"key", "lead"?, "value", "sub"?}` drawn side by
   side, each with its own key (PRT: the next bus each way), plus `value` as the fallback text.
+  `track` (use with `"size": "wide"`) = `key`, `lead`?, `note`? (bold, right of the key),
+  `track` (`{"stops": 2..8, "at": position}`, as a panel's track: dots leading to yours, the
+  last, with the vehicle at `at`), plus `value` as the fallback text when there's no position
+  (PRT's Stop by stop chip, `screens/Bus/widgets/track_widget.py`).
 - **Size:** `"size": "wide"` takes two of the four slots, for templates that need room
   (a timeline or bars). The layout counts slots, so a wide widget that doesn't fit is
   skipped on Home, refused by `home_widget_add` (409), and shown as "Needs 2 slots" in the

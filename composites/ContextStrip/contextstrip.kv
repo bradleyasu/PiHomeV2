@@ -87,13 +87,13 @@
 
     BoxLayout:
         orientation: "vertical"
-        spacing: dp(5) if root.graphic_kind in ("timeline", "bars") else (0 if root.graphic_kind == "pair" else dp(1))
+        spacing: dp(5) if root.graphic_kind in ("timeline", "bars") else (0 if root.graphic_kind in ("pair", "track") else dp(1))
 
         BoxLayout:
             size_hint_y: None
-            # A pair draws its own two keys
-            height: 0 if root.graphic_kind == "pair" else dp(16)
-            opacity: 0 if root.graphic_kind == "pair" else 1
+            # A pair or a track draws its own key line
+            height: 0 if root.graphic_kind in ("pair", "track") else dp(16)
+            opacity: 0 if root.graphic_kind in ("pair", "track") else 1
             spacing: dp(8) if root.aside_text else 0
             Label:
                 text: root.key_text
@@ -130,8 +130,8 @@
             spacing: dp(6) if root.lead_text else 0
             # Hidden while a timeline or bars fills the body. (A size hint, not
             # height 0: a fixed height is set once and kept when the chip changes.)
-            size_hint_y: 0.0001 if root.graphic_kind in ("timeline", "bars", "pair") else 1
-            opacity: 0 if root.graphic_kind in ("timeline", "bars", "pair") else 1
+            size_hint_y: 0.0001 if root.graphic_kind in ("timeline", "bars", "pair", "track") else 1
+            opacity: 0 if root.graphic_kind in ("timeline", "bars", "pair", "track") else 1
             # Lead tag (payload "lead"), e.g. a bus route in its own colour
             Label:
                 text: root.lead_text
@@ -171,7 +171,7 @@
         ChipGraphic:
             graphic: root.graphic
             color: root.key_color
-            size_hint_y: 1 if root.graphic_kind in ("timeline", "bars", "pair") else None
+            size_hint_y: 1 if root.graphic_kind in ("timeline", "bars", "pair", "track") else None
             height: dp(6) if root.graphic_kind == "segments" else 0
 
 <MediaChip>:

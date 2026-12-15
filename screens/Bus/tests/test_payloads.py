@@ -92,6 +92,18 @@ class ChipPayloadTest(unittest.TestCase):
         self.assertEqual((c["value"], c["done"]), ("Not live yet", 0))
         self.assertEqual(p.stops_chip([], NOW, None, {}, None, {})["value"], "--")
 
+    def test_track_chip(self):
+        pat = {"pid": 1, "dir": "OUTBOUND", "points": [(40.0 - i * 0.0005, -80.0) for i in range(6)] + [(40.001, -80.0)],
+               "stops": [(39.999, -80.0, "x", ""), (39.998, -80.0, "1", "")]}
+        rows = _rows([prd("71A", 10, "1", vid="7")])
+        c = p.track_chip(rows, NOW, NOW - 30, {}, [{"vid": "7", "lat": "40.0", "lon": "-80.0"}], {"71A": [pat]})
+        self.assertEqual((c["key"], c["track"], c["lead"]["text"]), ("2 STOPS AWAY", {"stops": 7, "at": 4.5}, "71A"))
+        self.assertTrue(c["note"].startswith("Leave"))
+        c = p.track_chip(rows, NOW, NOW - 30, {}, None, {"71A": [pat]})
+        self.assertNotIn("track", c)                    # no position: the text fallback
+        self.assertTrue(c["value"].startswith("Not live yet - leave"))
+        self.assertEqual(p.track_chip([], NOW, None, {}, None, {})["value"], "--")
+
     def test_notice_chip(self):
         sb = [{"sbj": "Detour on Ellsworth", "efct": "Detour", "srvc": [{"rt": "75"}]},
               {"sbj": "Holiday service", "srvc": []}]

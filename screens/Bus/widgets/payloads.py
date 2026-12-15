@@ -73,6 +73,27 @@ def stops_chip(rows, now, ts, colors, vehicles, patterns):
     return dict(out, value=_away_text(away), done=max(0, SEGMENTS - away), active=0 < away <= SEGMENTS)
 
 
+def track_chip(rows, now, ts, colors, vehicles, patterns):
+    """``track`` (wide): the last 6 stops before yours as dots, the bus you'd catch
+    among them, and when to leave. Without a live position it falls back to the
+    route and the leave time as text."""
+    first = _first(rows) if ts is not None else None
+    if ts is None:
+        return {"key": "STOPS AWAY", "value": "--", "tone": "default"}
+    if first is None:
+        return {"key": "STOPS AWAY", "value": "No buses soon", "tone": "default", "rows": peek_rows(rows, now, colors)}
+    leave = _when(first, now)
+    note = leave if leave in ("Leave now", "too soon") else "Leave in " + leave
+    out = {"lead": _lead(first, colors), "note": note, "rows": peek_rows(rows, now, colors),
+           "tone": "good" if _fresh(now, ts) else "default"}
+    away = stops_away_for(first, vehicles, (patterns or {}).get(first["rt"]))
+    if away is None:
+        return dict(out, key="STOPS AWAY", value="Not live yet - " + note.lower())
+    at = SEGMENTS if away == 0 else (0.0 if away > SEGMENTS else SEGMENTS - away + 0.5)
+    key = "AT YOUR STOP" if away == 0 else _away_text(away).upper()
+    return dict(out, key=key, value=_away_text(away), track={"stops": SEGMENTS + 1, "at": at})
+
+
 def notice_chip(sb, routes, colors, fetched_at):
     """``stat``: PRT's service notices for your routes, detours first (amber).
     Hold it to read them all."""

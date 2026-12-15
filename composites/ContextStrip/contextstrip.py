@@ -221,6 +221,62 @@ class ChipGraphic(Widget):
                 Color(1, 1, 1, 0.10)
                 Rectangle(pos=(x + hw + gap / 2.0 - dp(0.5), self.y), size=(dp(1), self.height))
 
+    def _draw_track(self, g):
+        """A key line (lead tag, key, note on the right) over a row of stops: the
+        ones the vehicle passed in its colour, the vehicle, then your stop."""
+        top = self.top
+        cx = self.x
+        lead_rgba = None
+        if g["lead"]:
+            text, rgba = g["lead"]
+            lead_rgba = list(rgba) if rgba else list(self.color[:3]) + [1]
+            tag = self._ptex(text, sp(10.5), True)
+            tw = tag.width + dp(8)
+            Color(*lead_rgba)
+            RoundedRectangle(pos=(cx, top - dp(17)), size=(tw, dp(17)), radius=[dp(5)])
+            Color(*text_on(lead_rgba))
+            Rectangle(texture=tag, pos=(cx + dp(4), top - dp(17) + (dp(17) - tag.height) / 2.0), size=tag.size)
+            cx += tw + dp(7)
+        note_w = 0
+        if g["note"]:
+            note = self._ptex(g["note"], sp(13), True)
+            note_w = note.width + dp(8)
+            Color(1, 1, 1, 1)
+            Rectangle(texture=note, pos=(self.right - note.width, top - dp(17) + (dp(17) - note.height) / 2.0),
+                      size=note.size)
+        key = self._ptex(g["key"], sp(11), True, max(dp(10), self.right - note_w - cx))
+        Color(*self.color)
+        Rectangle(texture=key, pos=(cx, top - dp(17) + (dp(17) - key.height) / 2.0), size=key.size)
+
+        line = lead_rgba or list(self.color[:3]) + [1]
+        n, at = g["stops"], g["at"]
+        ty = self.y + dp(9)
+        x0, x1 = self.x + dp(6), self.right - dp(10)
+        step = (x1 - x0) / float(n - 1)
+        bx = x0 + step * at
+        Color(0.35, 0.35, 0.36, 1)
+        Rectangle(pos=(x0, ty - dp(1)), size=(x1 - x0, dp(2)))
+        if bx > x0:
+            Color(*line)
+            Rectangle(pos=(x0, ty - dp(1.2)), size=(bx - x0, dp(2.4)))
+        def ring(x, r, w, rgba):                           # filled discs, no wide Lines
+            Color(*rgba)
+            Ellipse(pos=(x - r, ty - r), size=(2 * r, 2 * r))
+            Color(0.11, 0.11, 0.12, 1)
+            Ellipse(pos=(x - r + w, ty - r + w), size=(2 * (r - w), 2 * (r - w)))
+        for i in range(n - 1):
+            sx = x0 + step * i
+            ring(sx, dp(4.5), dp(1.4), line if sx <= bx else (0.55, 0.55, 0.56, 1))
+        ring(x1, dp(8), dp(1.6), list(self.color[:3]) + [1])  # your stop
+        Color(*self.color[:3], 1)
+        Ellipse(pos=(x1 - dp(3.5), ty - dp(3.5)), size=(dp(7), dp(7)))
+        Color(0.11, 0.11, 0.12, 1)                          # the vehicle
+        Ellipse(pos=(bx - dp(9.5), ty - dp(9.5)), size=(dp(19), dp(19)))
+        Color(*line)
+        Ellipse(pos=(bx - dp(8), ty - dp(8)), size=(dp(16), dp(16)))
+        Color(1, 1, 1, 1)
+        Ellipse(pos=(bx - dp(5.8), ty - dp(5.8)), size=(dp(11.6), dp(11.6)))
+
     def _draw_bars(self, g):
         bars = g["bars"]
         gap = dp(3) if len(bars) <= 24 else dp(1.5)

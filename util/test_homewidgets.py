@@ -297,6 +297,17 @@ class GraphicTemplatesTest(unittest.TestCase):
         self.assertEqual(len(chip_content("bars", STATUS_OK, {"bars": list(range(100))})["graphic"]["bars"]), 48)
         self.assertIsNone(chip_content("bars", STATUS_OK, {"value": "1", "bars": [3]})["graphic"])
 
+    def test_track_chip(self):
+        c = chip_content("track", STATUS_OK, {"key": "3 stops away", "note": "Leave in 4 min",
+                                              "lead": {"text": "71A", "color": "#DC143C"},
+                                              "track": {"stops": 7, "at": 3.5}, "value": "3 stops away"})
+        g = c["graphic"]
+        self.assertEqual((g["kind"], g["key"], g["note"], g["stops"], g["at"], g["lead"][0]),
+                         ("track", "3 STOPS AWAY", "Leave in 4 min", 7, 3.5, "71A"))
+        c = chip_content("track", STATUS_OK, {"key": "Stops away", "value": "Not live yet"})
+        self.assertIsNone(c["graphic"])                 # falls back to the value line
+        self.assertEqual(c["value"], "Not live yet")
+
     def test_segments(self):
         g = chip_content("segments", STATUS_OK, {"value": "1h left", "total": 5, "done": 3, "active": True})["graphic"]
         self.assertEqual(g, {"kind": "segments", "total": 5, "done": 3, "active": True})
