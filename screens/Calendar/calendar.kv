@@ -11,119 +11,62 @@
             pos: self.pos
 
     FloatLayout:
-        id: root_float
+        id: root_layer
 
         BoxLayout:
             orientation: "vertical"
             size_hint: 1, 1
+            pos_hint: {"x": 0, "y": 0}
 
-            # ── Header / toolbar ──────────────────────────────────────────
+            # Header: tile, title, the date or period arrows, tabs, calendars.
+            # Left padding clears the corner Back button.
             BoxLayout:
                 orientation: "horizontal"
                 size_hint_y: None
-                height: dp(44)
-                padding: dp(54), 0, dp(10), 0
-                spacing: dp(6)
-                canvas.before:
-                    Color:
-                        rgba: root.header_color
-                    Rectangle:
-                        size: self.size
-                        pos: self.pos
-                    Color:
-                        rgba: 1, 1, 1, 0.06
-                    Rectangle:
-                        size: self.width, dp(1)
-                        pos: self.x, self.y
+                height: dp(60)
+                padding: dp(62), 0, dp(16), 0
+                spacing: dp(10)
+
+                KitGlyphTile:
+                    size_hint: None, None
+                    size: dp(30), dp(30)
+                    pos_hint: {"center_y": 0.5}
+                    glyph: root.header_glyph
+                    fill_color: root.tile_color
+                    glyph_color: root.hue_color
 
                 Label:
-                    text: ""
-                    font_name: "MaterialIcons"
-                    font_size: sp(20)
-                    color: root.accent_color
-                    size_hint_x: None
-                    width: dp(26)
-                    halign: "center"
-                    valign: "middle"
-
-                Label:
-                    text: root.period_label
-                    font_name: "Nunito"
-                    font_size: sp(13)
-                    bold: True
+                    text: "Calendar"
+                    font_name: "NunitoExtraBold"
+                    font_size: sp(19)
                     color: root.text_color
                     size_hint_x: None
-                    width: dp(150)
-                    halign: "left"
-                    valign: "middle"
-                    text_size: self.size
+                    width: self.texture_size[0]
 
-                Widget:
-
-                # Prev / Today / Next
-                SimpleButton:
-                    text: "<"
-                    type: "secondary"
-                    height: dp(30)
-                    width: dp(30)
-                    pos_hint: {"center_y": 0.5}
-                    on_release: root.shift(-1)
-                SimpleButton:
-                    text: "Today"
-                    type: "secondary"
-                    height: dp(30)
-                    width: dp(52)
-                    pos_hint: {"center_y": 0.5}
-                    on_release: root.go_today()
-                SimpleButton:
-                    text: ">"
-                    type: "secondary"
-                    height: dp(30)
-                    width: dp(30)
-                    pos_hint: {"center_y": 0.5}
-                    on_release: root.shift(1)
-
-                Widget:
+                BoxLayout:
+                    id: period
                     size_hint_x: None
-                    width: dp(6)
-
-                # View toggle
-                SimpleButton:
-                    text: "Day"
-                    type: "primary" if root.current_view == "day" else "secondary"
-                    height: dp(30)
-                    width: dp(44)
-                    pos_hint: {"center_y": 0.5}
-                    on_release: root.set_view("day")
-                SimpleButton:
-                    text: "Week"
-                    type: "primary" if root.current_view == "week" else "secondary"
-                    height: dp(30)
-                    width: dp(48)
-                    pos_hint: {"center_y": 0.5}
-                    on_release: root.set_view("week")
-                SimpleButton:
-                    text: "Month"
-                    type: "primary" if root.current_view == "month" else "secondary"
-                    height: dp(30)
-                    width: dp(52)
-                    pos_hint: {"center_y": 0.5}
-                    on_release: root.set_view("month")
+                    width: self.minimum_width
+                    spacing: dp(4)
+                    padding: dp(4), 0, 0, 0
 
                 Widget:
-                    size_hint_x: None
-                    width: dp(6)
 
-                SimpleButton:
-                    text: "Manage"
-                    type: "secondary"
-                    height: dp(30)
-                    width: dp(64)
+                BoxLayout:
+                    id: tabs_holder
+                    size_hint: None, None
+                    size: dp(262), dp(40)
                     pos_hint: {"center_y": 0.5}
-                    on_release: root.open_manage()
 
-            # ── Content (filled by Python per current_view) ───────────────
+                KitCircleButton:
+                    id: cal_btn
+                    size_hint: None, None
+                    size: dp(40), dp(40)
+                    pos_hint: {"center_y": 0.5}
+                    glyph: root.cal_glyph
+                    fill_color: root.button_fill
+                    label_color: root.text_color
+
             BoxLayout:
-                id: content
-                orientation: "vertical"
-                size_hint: 1, 1
+                id: body
+                padding: dp(16), 0, dp(16), dp(16)

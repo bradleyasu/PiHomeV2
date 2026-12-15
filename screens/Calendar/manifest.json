@@ -12,13 +12,18 @@
     "requires_pin": false,
     "index": 40,
     "icon": "screens/Calendar/icon.png",
-    "dependencies": ["icalendar", "recurring-ical-events"],
-    "services": ["calendar_service"],
+    "dependencies": [
+        "icalendar",
+        "recurring-ical-events"
+    ],
+    "services": [
+        "calendar_service"
+    ],
     "widgets": [
         {
             "id": "calendar.next",
             "label": "Next event",
-            "description": "Your next calendar event, or the one happening now",
+            "description": "Your next event and how soon it starts; hold to see the rest of the week",
             "template": "list",
             "provider": "widgets.next_event",
             "priority": 10
@@ -26,10 +31,19 @@
         {
             "id": "calendar.today",
             "label": "Today",
-            "description": "The rest of today's events on a timeline",
+            "description": "The rest of today's events on a timeline, in calendar colours",
             "template": "timeline",
             "provider": "widgets.today_widget",
             "priority": 11
+        },
+        {
+            "id": "calendar.panel",
+            "label": "Up next",
+            "description": "A card under the weather: how soon your next event is, where, and the three after it",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.panel_widget",
+            "priority": 12
         }
     ],
     "settings": [

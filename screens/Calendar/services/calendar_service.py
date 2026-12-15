@@ -2,9 +2,10 @@
 
 Polls every configured calendar's Secret iCal feed on a timer (independent of
 which screen is open), keeps a rolling window of expanded occurrences cached for
-the screen to render, and fires reminder ``AlertEvent`` modals as events approach
-(default 30 and 10 minutes before, configurable), each auto-dismissing after a
-configurable timeout.
+the screen to render, and shows the reminder card (the hidden
+``_calendar_reminder`` screen) as events approach: by default 30 and 10 minutes
+before, configurable, or the lead an event was given on its sheet. Each card
+closes on its own after a configurable timeout.
 
 This is a module-level singleton that self-starts a daemon thread in __init__ and
 is loaded at boot via util/screen_services.py (manifest "services": ["calendar_service"]).
@@ -114,13 +115,28 @@ class CalendarService:
 
     # ── Reminders ──
 
+    def leads(self):
+        """The usual reminder lead times, minutes, largest first."""
+        return self._cfg()[2]
+
+    def set_reminder(self, key, minutes):
+        """The event sheet's choice for one occurrence: minutes, 0 for none, or
+        None to go back to the usual lead times."""
+        calstore.set_override(key, minutes)
+
+    def reminders(self):
+        return calstore.load_overrides()
+
     def _check_reminders(self, leads, timeout_min):
-        if not leads:
-            return
+        overrides = calstore.load_overrides()
         events = calstore.read_events_cache().get("events", [])
         now_dt = datetime.now().astimezone()
+        if calstore.prune_overrides(overrides, now_dt):
+            calstore._save_json(calstore.OVERRIDES_FILE, overrides)
+        if not leads and not overrides:
+            return
         changed = False
-        for ev, lead, key in calstore.compute_due(events, now_dt, leads):
+        for ev, lead, key in calstore.compute_due(events, now_dt, leads, overrides):
             if key in self._state:
                 continue
             self._fire(ev, lead, timeout_min)
@@ -150,6 +166,13 @@ class CalendarService:
         PIHOME_LOGGER.info(f"Calendar: reminder '{title}' ({lead} min before)")
 
         def _do(dt):
+            try:
+                from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
+                card = PIHOME_SCREEN_MANAGER.get_screen("_calendar_reminder")
+                card.announce(ev, lead, timeout_min * 60)
+                return
+            except Exception as e:
+                PIHOME_LOGGER.warning(f"Calendar: reminder card unavailable ({e}), using a message box")
             try:
                 from events.alertevent import AlertEvent
                 from components.Msgbox.msgbox import MSGBOX_TYPES, MSGBOX_BUTTONS

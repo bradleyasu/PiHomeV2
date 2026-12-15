@@ -1,121 +1,78 @@
-"""Home widget: the next calendar event, as a context-strip chip.
+"""Home widgets for the calendar: the next event, today's timeline, the panel.
 
 Declared in ``screens/Calendar/manifest.json`` (``"widgets"``) and loaded by
-``util/homewidgets.py``. Reads the events cache the always-on calendar service
-writes, so it never touches the network itself.
+``util/homewidgets.py``. They read the events cache the always-on calendar
+service writes, so they never touch the network. The payloads come from the
+Kivy-free ``calview`` (``next_chip``, ``panel``) and ``today_chip`` below, all
+unit-tested; each provider module subclasses ``NextEventWidget`` and picks one.
 """
 
 import os
 from datetime import datetime, timedelta
 
 from screens.Calendar import calstore
+from screens.Calendar import calview as cv
 from util.configuration import CONFIG
 from util.homewidgets import HomeWidgetProvider, STATUS_NEEDS_SETUP, STATUS_OK
-
-LOOKAHEAD_DAYS = 7
-EMPTY_TEXT = "No events this week"
-
-
-def _parse(value, tz):
-    dt = calstore.parse_iso(value or "")
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=tz)
-    return dt
-
-
-def _clock(dt):
-    return dt.strftime("%I:%M %p").lstrip("0")
-
-
-def next_event(events, now):
-    """Return ``(key, text)`` for the chip, or ``(None, None)`` when nothing is due.
-
-    Picks the first timed event that hasn't ended within the look-ahead window,
-    falling back to the first all-day event. Pure, so it is unit-tested.
-    """
-    tz = now.tzinfo
-    horizon = now + timedelta(days=LOOKAHEAD_DAYS)
-    timed, all_day = [], []
-    for ev in events:
-        start = _parse(ev.get("start"), tz)
-        end = _parse(ev.get("end"), tz) or start
-        if start is None or start > horizon:
-            continue
-        if ev.get("all_day"):
-            # An all-day DTEND is exclusive (the next day at 00:00).
-            if end <= start:
-                end = start + timedelta(days=1)
-            if end > now:
-                all_day.append((start, ev))
-        elif end > now:
-            timed.append((start, end, ev))
-
-    if timed:
-        start, _end, ev = min(timed, key=lambda t: t[0])
-        title = (ev.get("title") or "Event").strip()
-        if start <= now:
-            return "NOW", title
-        return "NEXT", f"{_day_prefix(start, now)}{_clock(start)} {title}"
-    if all_day:
-        start, ev = min(all_day, key=lambda t: t[0])
-        title = (ev.get("title") or "Event").strip()
-        day = "Today" if start.date() <= now.date() else _day_prefix(start, now).strip()
-        return "NEXT", f"{day}: {title}"
-    return None, None
-
-
-def _day_prefix(start, now):
-    days = (start.date() - now.date()).days
-    if days <= 0:
-        return ""
-    if days == 1:
-        return "Tomorrow "
-    return start.strftime("%a ")
-
 
 TODAY_MIN_HOURS = 4          # the timeline shows at least this far ahead
 
 
-def _short(dt):
-    return dt.strftime("%I:%M").lstrip("0")
-
-
-def today_chip(events, now):
-    """Map cached events to a ``timeline`` payload: the rest of today's timed
-    events, from now until the last of them (at least a few hours, never past
-    midnight). Positions are minutes since midnight. Pure, unit-tested."""
-    tz = now.tzinfo
+def today_chip(occs, now):
+    """``timeline`` payload: the rest of today's timed events from now until the
+    last of them (at least a few hours, never past midnight), each mark in its
+    calendar's colour. Positions are minutes since midnight."""
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
     day_end = midnight + timedelta(days=1)
-    todays = []
-    for ev in events:
-        if ev.get("all_day"):
-            continue
-        start = _parse(ev.get("start"), tz)
-        end = _parse(ev.get("end"), tz) or start
-        if start is None or start >= day_end or end <= now or start < midnight:
-            continue
-        todays.append((start, ev))
-    todays.sort(key=lambda t: t[0])
+    todays = sorted((o for o in occs if not o["all_day"] and midnight <= o["start"] < day_end
+                     and o["end"] > now), key=lambda o: o["start"])
     lo = (now - midnight).total_seconds() / 60.0
-    last = max([(s - midnight).total_seconds() / 60.0 for s, _ in todays] + [lo])
+    last = max([(o["start"] - midnight).total_seconds() / 60.0 for o in todays] + [lo])
     hi = min(24 * 60.0, max(lo + TODAY_MIN_HOURS * 60, last + 30))
     marks, rows = [], []
-    for start, ev in todays:
-        at = max(lo, (start - midnight).total_seconds() / 60.0)
+    for o in todays:
+        at = max(lo, (o["start"] - midnight).total_seconds() / 60.0)
+        live = o["start"] <= now
         if at <= hi:
-            marks.append({"at": round(at, 1), "label": "Now" if start <= now else _short(start),
-                          "tone": "good" if start <= now else "accent"})
-        rows.append({"label": (ev.get("title") or "Event").strip(), "value": _clock(start)})
+            marks.append({"at": round(at, 1), "label": "Now" if live else cv.clock(o["start"], meridiem=False),
+                          "color": "#" + o["color"]})
+        rows.append({"lead": {"text": cv.soon(o, now), "color": "#" + o["color"]},
+                     "label": o["title"], "value": cv.span_text(o)})
     return {"key": "TODAY", "range": [lo, hi], "ticks": max(1, min(12, int((hi - lo) // 60))),
             "marks": marks, "rows": rows, "empty": "Nothing else today"}
 
 
+def payload(kind, occs, now):
+    if kind == "today":
+        return today_chip(occs, now)
+    if kind == "panel":
+        return cv.panel(occs, now)
+    return cv.next_chip(occs, now)
+
+
+SAMPLES = {
+    "next": {"key": "NEXT", "lead": {"text": "45m", "color": "#7FB5F0"},
+             "rows": [{"label": "Soccer practice", "value": "in 45 min"},
+                      {"lead": {"text": "3h", "color": "#F0A57F"}, "label": "Team sync", "value": "6:30 PM"},
+                      {"lead": {"text": "Tmrw", "color": "#E9A5C9"}, "label": "Dentist", "value": "Tomorrow 9:00 AM"}],
+             "tone": "accent"},
+    "today": {"key": "TODAY", "range": [1050, 1290], "ticks": 4,
+              "marks": [{"at": 1110, "label": "6:30", "color": "#7FB5F0"},
+                        {"at": 1200, "label": "8:00", "color": "#F0A57F"},
+                        {"at": 1260, "label": "9:00", "color": "#E9A5C9"}]},
+    "panel": {"key": "UP NEXT", "hero": "45", "hero_unit": "min", "title": "Soccer practice",
+              "subtitle": "5:30 to 6:30 PM, Riverside Park", "badge": {"text": "In 45 min", "tone": "good"},
+              "rows": [{"lead": {"text": "3h", "color": "#F0A57F"}, "label": "Team sync", "value": "6:30 PM"},
+                       {"lead": {"text": "Tmrw", "color": "#E9A5C9"}, "label": "Dentist", "value": "9:00 AM"},
+                       {"lead": {"text": "Fri", "color": "#C9B6F2"}, "label": "Book club", "value": "7:00 PM"}]},
+}
+
+
 class NextEventWidget(HomeWidgetProvider):
+    kind = "next"
+
     def __init__(self):
-        self._events = []
+        self._occs = []
         self._mtime = None
         self._listening = False
 
@@ -125,34 +82,24 @@ class NextEventWidget(HomeWidgetProvider):
             return STATUS_NEEDS_SETUP
         return STATUS_OK
 
-    def _events_now(self):
-        """Cached events, reloaded only when the cache file changes."""
+    def _occs_now(self, tz):
+        """Occurrences from the cache, re-read only when the file changes."""
         try:
             mtime = os.path.getmtime(calstore.EVENTS_FILE)
         except OSError:
-            self._events, self._mtime = [], None
-            return self._events
+            self._occs, self._mtime = [], None
+            return self._occs
         if mtime != self._mtime:
-            self._events = calstore.read_events_cache().get("events", [])
+            self._occs = cv.occurrences(calstore.read_events_cache().get("events", []), tz)
             self._mtime = mtime
-        return self._events
+        return self._occs
 
     def snapshot(self):
-        if self.today:
-            return today_chip(self._events_now(), datetime.now().astimezone())
-        key, text = next_event(self._events_now(), datetime.now().astimezone())
-        if key is None:
-            return {"key": "NEXT", "rows": [], "empty": EMPTY_TEXT}
-        return {"key": key, "rows": [text], "tone": "accent"}
-
-    today = False
+        now = datetime.now().astimezone()
+        return payload(self.kind, self._occs_now(now.tzinfo), now)
 
     def sample(self):
-        if self.today:
-            return {"key": "TODAY", "range": [1050, 1290], "ticks": 4,
-                    "marks": [{"at": 1110, "label": "6:30"}, {"at": 1200, "label": "8:00"},
-                              {"at": 1260, "label": "9:00"}]}
-        return {"key": "NEXT", "rows": ["9:00 AM Standup"]}
+        return SAMPLES[self.kind]
 
     def on_visible(self):
         from screens.Calendar.services.calendar_service import CALENDAR_SERVICE

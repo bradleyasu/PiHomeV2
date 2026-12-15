@@ -1,0 +1,133 @@
+#:kivy 2.0.0
+#:import dp kivy.metrics.dp
+#:import sp kivy.metrics.sp
+
+<CalendarReminderScreen>:
+    # No background of its own: the wallpaper the screen manager draws shows
+    # through, dimmed, so the card reads as over whatever was on screen.
+    canvas.before:
+        Color:
+            rgba: 0.04, 0.03, 0.02, 0.62
+        Rectangle:
+            pos: self.pos
+            size: self.size
+
+    FloatLayout:
+        BoxLayout:
+            id: card
+            orientation: "vertical"
+            size_hint: None, None
+            width: dp(470)
+            height: self.minimum_height
+            pos_hint: {"center_x": 0.5, "center_y": 0.53}
+            padding: dp(24), dp(22), dp(24), dp(18)
+            spacing: dp(4)
+            canvas.before:
+                Color:
+                    rgba: root.card_color
+                RoundedRectangle:
+                    pos: self.pos
+                    size: self.size
+                    radius: [dp(26)]
+                Color:
+                    rgba: root.line_color
+                Line:
+                    rounded_rectangle: (self.x, self.y, self.width, self.height, dp(26))
+                    width: 1
+            canvas.after:
+                Color:
+                    rgba: root.close_color
+                Rectangle:
+                    pos: self.x + dp(26), self.y
+                    size: (self.width - dp(52)) * root.close_frac, dp(3)
+
+            Widget:
+                id: ring
+                size_hint: None, None
+                size: dp(96), dp(96)
+                pos_hint: {"center_x": 0.5}
+                canvas:
+                    Color:
+                        rgba: root.track_color
+                    Line:
+                        circle: (self.center_x, self.center_y, dp(42))
+                        width: dp(3.5)
+                    Color:
+                        rgba: root.ring_color
+                    Line:
+                        circle: (self.center_x, self.center_y, dp(42), 0, max(1, 360 * root.ring_frac))
+                        width: dp(3.5)
+                        cap: "round"
+                Label:
+                    text: root.minutes_text
+                    font_name: "NunitoExtraBold"
+                    font_size: sp(32)
+                    color: root.text_color
+                    center_x: self.parent.center_x
+                    center_y: self.parent.center_y + dp(7)
+                    size: self.texture_size
+                Label:
+                    text: root.minutes_unit
+                    font_name: "NunitoExtraBold"
+                    font_size: sp(12)
+                    color: root.muted_color
+                    center_x: self.parent.center_x
+                    center_y: self.parent.center_y - dp(17)
+                    size: self.texture_size
+
+            Widget:
+                size_hint_y: None
+                height: dp(8)
+            Label:
+                text: root.kicker
+                font_name: "NunitoExtraBold"
+                font_size: sp(12)
+                color: root.ring_color
+                size_hint_y: None
+                height: dp(18)
+                halign: "center"
+                valign: "middle"
+                text_size: self.size
+                shorten: True
+            Label:
+                text: root.title
+                font_name: "NunitoExtraBold"
+                font_size: sp(28)
+                color: root.text_color
+                size_hint_y: None
+                height: self.texture_size[1]
+                halign: "center"
+                text_size: self.width, None
+                max_lines: 2
+                shorten: True
+            Label:
+                text: root.line
+                font_name: "Nunito"
+                bold: True
+                font_size: sp(15)
+                color: root.muted_color
+                size_hint_y: None
+                height: dp(24)
+                halign: "center"
+                valign: "middle"
+                text_size: self.size
+                shorten: True
+            Widget:
+                size_hint_y: None
+                height: dp(14)
+            BoxLayout:
+                id: buttons
+                size_hint_y: None
+                height: dp(50)
+                spacing: dp(10)
+            Label:
+                text: root.hint
+                font_name: "Nunito"
+                bold: True
+                font_size: sp(12.5)
+                color: root.muted_color
+                size_hint_y: None
+                height: dp(28)
+                halign: "center"
+                valign: "bottom"
+                text_size: self.size

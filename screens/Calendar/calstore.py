@@ -28,6 +28,7 @@ from util.phlog import PIHOME_LOGGER
 # ── Persistent files (cache/ is gitignored; secrets live here, never in the repo) ──
 CALENDARS_FILE = "cache/calendar_sources.json"   # [{id,name,url,color,enabled}]
 EVENTS_FILE    = "cache/calendar_events.json"       # {fetched_at, window_start, window_end, events:[...]}
+OVERRIDES_FILE = "cache/calendar_reminders.json"    # {"uid|start": minutes, 0 = none}: the event sheet's choice
 
 _HTTP_TIMEOUT = 20  # seconds
 
@@ -102,6 +103,57 @@ def remove_calendar(cid):
     save_calendars(cals)
 
 
+def update_calendar(cid, **fields):
+    """Change a calendar's ``enabled``, ``color`` or ``name``. Returns True if found."""
+    cals = load_calendars()
+    found = False
+    for c in cals:
+        if c.get("id") == cid:
+            for k in ("enabled", "color", "name"):
+                if k in fields:
+                    c[k] = fields[k]
+            found = True
+    if found:
+        save_calendars(cals)
+    return found
+
+
+# ── Per-event reminder choices ──────────────────────────────────────────────
+
+def occurrence_key(ev):
+    """``uid|start``: names one occurrence of an event, for its reminder choice."""
+    return "{}|{}".format(ev.get("uid", ""), ev.get("start", ""))
+
+
+def load_overrides():
+    data = _load_json(OVERRIDES_FILE, {})
+    return data if isinstance(data, dict) else {}
+
+
+def set_override(key, minutes):
+    """Remember the event sheet's reminder choice for one occurrence (minutes,
+    0 for none), or forget it (None) so the usual lead times apply again."""
+    data = load_overrides()
+    if minutes is None:
+        data.pop(key, None)
+    else:
+        data[key] = int(minutes)
+    _save_json(OVERRIDES_FILE, data)
+    return data
+
+
+def prune_overrides(data, now_dt):
+    """Drop choices for occurrences that have already started. Returns True if any went."""
+    stale = []
+    for key in data:
+        start = parse_iso(key.split("|", 1)[1] if "|" in key else "")
+        if start is not None and start.tzinfo is not None and start <= now_dt:
+            stale.append(key)
+    for key in stale:
+        data.pop(key, None)
+    return bool(stale)
+
+
 # ── ICS fetch + parse + recurrence expansion ─────────────────────────────────
 
 def fetch_ics(url):
@@ -169,6 +221,7 @@ def parse_ics(text, window_start, window_end, calendar_id="", calendar_name="", 
                 "color": color,
                 "title": str(comp.get("SUMMARY", "(no title)")),
                 "location": str(comp.get("LOCATION", "")),
+                "description": str(comp.get("DESCRIPTION", ""))[:600],
                 "start": start_iso,
                 "end": end_iso,
                 "all_day": all_day,
@@ -234,15 +287,18 @@ def reminder_key(uid, start_iso, lead_min):
     return f"{uid}|{start_iso}|{lead_min}"
 
 
-def compute_due(events, now_dt, leads_min):
+def compute_due(events, now_dt, leads_min, overrides=None):
     """Yield (event, lead_min, key) for reminders currently due.
 
     A reminder for lead L is due when ``start - L <= now < start``. All-day
     events have no meaningful clock time, so they get no time-based reminder.
-    ``now_dt`` must be timezone-aware (local). Dedup is the caller's job (via
-    ``key`` against a persisted fired-set).
+    ``overrides`` maps an occurrence key (``uid|start``) to that event's own lead
+    (0 = no reminder), chosen on the event sheet. An event that two calendars
+    both list reminds once. ``now_dt`` must be timezone-aware (local). Dedup
+    across polls is the caller's job (via ``key`` against a persisted fired-set).
     """
     due = []
+    seen = set()
     for ev in events:
         if ev.get("all_day"):
             continue
@@ -251,7 +307,18 @@ def compute_due(events, now_dt, leads_min):
             continue
         if start <= now_dt:
             continue  # already started / past
-        for lead in leads_min:
+        same = (" ".join(str(ev.get("title") or "").split()).casefold(), start)
+        if same in seen:
+            continue
+        seen.add(same)
+        leads = leads_min
+        okey = occurrence_key(ev)
+        if overrides and okey in overrides:
+            try:
+                leads = [int(overrides[okey])]
+            except (TypeError, ValueError):
+                leads = []
+        for lead in leads:
             if lead <= 0:
                 continue
             if now_dt >= start - timedelta(minutes=lead):

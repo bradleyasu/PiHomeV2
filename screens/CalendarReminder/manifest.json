@@ -1,0 +1,14 @@
+{
+    "module": "CalendarReminder.calreminder",
+    "name": "CalendarReminderScreen",
+    "id": "_calendar_reminder",
+    "label": "Calendar reminder",
+    "description": "Shown before a calendar event: a countdown card with Got it and Remind me in 5",
+    "hidden": true,
+    "requires_pin": false,
+    "index": 9001,
+    "icon": "screens/Calendar/icon.png",
+    "glyph": "event",
+    "category": "plan",
+    "settings": []
+}

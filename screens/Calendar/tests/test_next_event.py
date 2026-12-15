@@ -1,4 +1,4 @@
-"""Headless tests for the Calendar home widget's next-event logic.
+"""Headless tests for the calendar's Home widget payloads.
 
 Run:  venv/bin/python -m unittest screens.Calendar.tests.test_next_event
 """
@@ -6,77 +6,71 @@ Run:  venv/bin/python -m unittest screens.Calendar.tests.test_next_event
 import unittest
 from datetime import datetime, timedelta, timezone
 
-from screens.Calendar.widgets.next_event import next_event, today_chip
+from screens.Calendar import calview as cv
+from screens.Calendar.widgets.next_event import SAMPLES, payload, today_chip
 
 TZ = timezone(timedelta(hours=-5))
-NOW = datetime(2026, 12, 11, 7, 42, tzinfo=TZ)
+NOW = datetime(2026, 12, 14, 17, 0, tzinfo=TZ)        # Monday 5:00 PM
 
 
-def ev(title, start, end=None, all_day=False):
-    return {"title": title, "start": start, "end": end or start, "all_day": all_day}
+def ev(title, start, end=None, color="7FB5F0", all_day=False, uid=None, cal="Family"):
+    return {"uid": uid or title, "title": title, "start": start.isoformat(),
+            "end": (end or start + timedelta(hours=1)).isoformat(), "all_day": all_day,
+            "color": color, "calendar_name": cal}
 
 
-class TestNextEvent(unittest.TestCase):
-    def test_upcoming_today(self):
-        events = [ev("Standup", "2026-12-11T09:00:00-05:00", "2026-12-11T09:15:00-05:00")]
-        self.assertEqual(next_event(events, NOW), ("NEXT", "9:00 AM Standup"))
-
-    def test_happening_now_wins(self):
-        events = [
-            ev("Coffee", "2026-12-11T07:30:00-05:00", "2026-12-11T08:00:00-05:00"),
-            ev("Standup", "2026-12-11T09:00:00-05:00", "2026-12-11T09:15:00-05:00"),
-        ]
-        self.assertEqual(next_event(events, NOW), ("NOW", "Coffee"))
-
-    def test_ended_events_skipped(self):
-        events = [
-            ev("Gym", "2026-12-11T06:00:00-05:00", "2026-12-11T07:00:00-05:00"),
-            ev("Lunch", "2026-12-11T12:00:00-05:00", "2026-12-11T13:00:00-05:00"),
-        ]
-        self.assertEqual(next_event(events, NOW), ("NEXT", "12:00 PM Lunch"))
-
-    def test_tomorrow_and_weekday_prefixes(self):
-        tomorrow = [ev("Dentist", "2026-12-12T10:30:00-05:00", "2026-12-12T11:00:00-05:00")]
-        self.assertEqual(next_event(tomorrow, NOW), ("NEXT", "Tomorrow 10:30 AM Dentist"))
-        later = [ev("Trip", "2026-12-15T08:00:00-05:00", "2026-12-15T09:00:00-05:00")]
-        self.assertEqual(next_event(later, NOW), ("NEXT", "Tue 8:00 AM Trip"))
-
-    def test_beyond_window_is_empty(self):
-        events = [ev("Far", "2026-12-25T08:00:00-05:00", "2026-12-25T09:00:00-05:00")]
-        self.assertEqual(next_event(events, NOW), (None, None))
-
-    def test_all_day_only_when_no_timed(self):
-        events = [ev("Holiday", "2026-12-11", "2026-12-12", all_day=True)]
-        self.assertEqual(next_event(events, NOW), ("NEXT", "Today: Holiday"))
-        events.append(ev("Standup", "2026-12-11T09:00:00-05:00", "2026-12-11T09:15:00-05:00"))
-        self.assertEqual(next_event(events, NOW), ("NEXT", "9:00 AM Standup"))
-
-    def test_bad_rows_ignored(self):
-        events = [{"title": "x"}, ev("Standup", "2026-12-11T09:00:00-05:00", "2026-12-11T09:15:00-05:00")]
-        self.assertEqual(next_event(events, NOW)[0], "NEXT")
-
+def occs(*events):
+    return cv.occurrences(list(events), TZ)
 
 
 class TestTodayChip(unittest.TestCase):
-    def test_rest_of_today(self):
-        events = [
-            ev("Gym", "2026-12-11T06:00:00-05:00", "2026-12-11T07:00:00-05:00"),
-            ev("Coffee", "2026-12-11T07:30:00-05:00", "2026-12-11T08:00:00-05:00"),
-            ev("Standup", "2026-12-11T09:00:00-05:00", "2026-12-11T09:15:00-05:00"),
-            ev("Lunch", "2026-12-11T12:00:00-05:00", "2026-12-11T13:00:00-05:00"),
-            ev("Holiday", "2026-12-11", "2026-12-12", all_day=True),
-            ev("Dentist", "2026-12-12T10:30:00-05:00", "2026-12-12T11:00:00-05:00"),
-        ]
-        c = today_chip(events, NOW)
-        self.assertEqual(c["range"], [462.0, 750.0])
-        self.assertEqual(c["ticks"], 4)
-        self.assertEqual([(m["at"], m["label"], m["tone"]) for m in c["marks"]],
-                         [(462.0, "Now", "good"), (540.0, "9:00", "accent"), (720.0, "12:00", "accent")])
-        self.assertEqual(c["rows"][1], {"label": "Standup", "value": "9:00 AM"})
+    def test_rest_of_today_in_calendar_colours(self):
+        o = occs(ev("Done", NOW - timedelta(hours=3)),
+                 ev("Coffee", NOW - timedelta(minutes=10), NOW + timedelta(minutes=20), color="F0A57F"),
+                 ev("Dinner", NOW + timedelta(hours=2)),
+                 ev("Tomorrow", NOW + timedelta(days=1)))
+        c = today_chip(o, NOW)
+        self.assertEqual(c["key"], "TODAY")
+        self.assertEqual([m["label"] for m in c["marks"]], ["Now", "7:00"])
+        self.assertEqual([m["color"] for m in c["marks"]], ["#F0A57F", "#7FB5F0"])
+        self.assertEqual([r["label"] for r in c["rows"]], ["Coffee", "Dinner"])
+        self.assertEqual(c["rows"][1]["lead"]["text"], "2h")
+        lo, hi = c["range"]
+        self.assertEqual(lo, 17 * 60)
+        self.assertEqual(hi, 21 * 60)       # at least four hours ahead
+
+    def test_never_past_midnight(self):
+        c = today_chip(occs(ev("Late", NOW.replace(hour=23, minute=30))), NOW)
+        self.assertEqual(c["range"][1], 24 * 60)
 
     def test_quiet_day(self):
         c = today_chip([], NOW)
-        self.assertEqual((c["marks"], c["empty"], c["range"]), ([], "Nothing else today", [462.0, 702.0]))
+        self.assertEqual(c["marks"], [])
+        self.assertEqual(c["empty"], "Nothing else today")
+
+
+class TestPayloads(unittest.TestCase):
+    def test_kinds(self):
+        o = occs(ev("Soccer", NOW + timedelta(minutes=45)))
+        nxt = payload("next", o, NOW)
+        self.assertEqual(nxt["key"], "NEXT")
+        self.assertEqual(nxt["lead"]["text"], "45m")
+        self.assertEqual(nxt["rows"][0]["label"], "Soccer")
+        pan = payload("panel", o, NOW)
+        self.assertEqual((pan["hero"], pan["hero_unit"]), ("45", "min"))
+        self.assertFalse(pan.get("hide"))
+        self.assertTrue(payload("panel", [], NOW)["hide"])
+        self.assertEqual(payload("today", o, NOW)["key"], "TODAY")
+
+    def test_samples_fit_the_templates(self):
+        for kind, s in SAMPLES.items():
+            for row in s.get("rows", []):
+                lead = row.get("lead") if isinstance(row, dict) else None
+                if lead:
+                    self.assertLessEqual(len(lead["text"]), 4, kind)
+            if kind == "panel":
+                self.assertLessEqual(len(s["hero"]), 4)
+                self.assertLessEqual(len(s["rows"]), 3)
 
 
 if __name__ == "__main__":

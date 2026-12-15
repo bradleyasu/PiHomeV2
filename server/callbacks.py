@@ -30,6 +30,11 @@ Handler contract
   query string; values are lists, e.g. ``params["code"][0]``.
 * Return a plain HTML string to display in the browser, or ``None`` /
   empty string for a generic "OK" response.
+* An HTML form posted (``application/x-www-form-urlencoded``) to a registered
+  path reaches the same handler: its fields are added to ``params`` and
+  ``params["_method"] == ["POST"]``. Only the server sets ``_method``, so take
+  anything secret (a password, a private URL) only when it is POST: a form body
+  never shows in a URL or the request log.
 """
 
 from typing import Callable
