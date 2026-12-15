@@ -459,6 +459,36 @@ class PiHomeTCPServer(socketserver.ThreadingTCPServer):
         )
 
 
+class PiHomeTLSServer(PiHomeTCPServer):
+    """HTTPS on top of the threading server. The TLS handshake runs on each
+    connection's own thread with a timeout, not in the accept loop: a client
+    that connects and stalls (browsers preconnect) can't block everyone, and a
+    refused handshake is logged with its reason instead of vanishing."""
+
+    ssl_context = None
+    HANDSHAKE_TIMEOUT = 10
+
+    def finish_request(self, request, client_address):
+        if self.ssl_context is None:
+            return super().finish_request(request, client_address)
+        import ssl
+        request.settimeout(self.HANDSHAKE_TIMEOUT)
+        try:
+            tls = self.ssl_context.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError) as e:
+            PIHOME_LOGGER.warning(f"Server: TLS handshake with {client_address[0]} failed: {e!r}")
+            return
+        try:
+            tls.settimeout(30)
+            PIHOME_LOGGER.info(f"Server: TLS from {client_address[0]} ({tls.version()})")
+            self.RequestHandlerClass(tls, client_address, self)
+        finally:
+            try:
+                tls.close()
+            except OSError:
+                pass
+
+
 class CallbackRequestHandler(http.server.BaseHTTPRequestHandler):
     """Minimal HTTPS-only request handler that routes GET requests to the
     registered callback registry.  No static file serving, no POST — this
@@ -592,9 +622,9 @@ class PiHomeServer():
             try:
                 from server.ssl_cert import make_ssl_context
                 ssl_ctx = make_ssl_context()
-                with PiHomeTCPServer(("", HTTPS_CALLBACK_PORT), CallbackRequestHandler) as h:
+                with PiHomeTLSServer(("", HTTPS_CALLBACK_PORT), CallbackRequestHandler) as h:
                     if ssl_ctx:
-                        h.socket = ssl_ctx.wrap_socket(h.socket, server_side=True)
+                        h.ssl_context = ssl_ctx
                         PIHOME_LOGGER.info(
                             f"Server: Callback Server Listening on port: {HTTPS_CALLBACK_PORT} (HTTPS)"
                         )
