@@ -29,8 +29,17 @@ class RebootEvent(PihomeEvent):
             }
         elif self.action == "restart_pihome":
             PIHOME_LOGGER.info("RebootEvent: restarting PiHome app")
-            from util.helpers import get_app
-            get_app().quit()
+            # Under systemd (the Pi) ask systemd: the unit restarts only on failure,
+            # and quitting from this (server) thread exits cleanly, so the app
+            # would stay down. Same as the Shutdown screen. Elsewhere, just quit.
+            import os
+            import sys
+            if sys.platform.startswith("linux") and os.path.exists("/etc/systemd/system/pihome.service"):
+                Thread(target=lambda: subprocess.Popen(["sudo", "systemctl", "restart", "pihome"]),
+                       daemon=True).start()
+            else:
+                from util.helpers import get_app
+                get_app().quit()
             return {
                 "code": 200,
                 "body": {"status": "success", "message": "PiHome app restarting"}
