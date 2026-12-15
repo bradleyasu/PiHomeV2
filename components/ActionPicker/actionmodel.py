@@ -165,15 +165,29 @@ def sound_choices(names):
             for name in sorted(names or []) if "." not in name]
 
 
+QUESTION_ASK = {"kind": "text", "field": "message", "title": "The question", "max": 80,
+                "label": "{n}", "verb": "Yes or no", "description": 'Ask "{n}"'}
+
+
 def message_choices(messages):
-    """Toasts. ``messages``: (text, verb) pairs; the text is what the toast says."""
+    """Toasts. ``messages``: (text, verb) pairs; the text is what the toast says.
+    Then "Ask a question": a Yes / No alert, whose answers are follow-ups."""
     out = []
     for text, verb in messages or []:
         text = ascii_text(text)
         out.append(choice(text, verb, "chat_bubble",
                           {"type": "toast", "message": text, "level": "info", "timeout": 5},
                           f"Show '{text}'"))
+    out.append(question_choice())
     return out
+
+
+def question_choice():
+    """A Yes / No alert; its on_yes / on_no become the picker's follow-up rows."""
+    return choice("Ask a question", "Yes or no", "help",
+                  {"type": "alert", "title": "Question", "message": "", "timeout": 0,
+                   "level": 2, "buttons": 1},
+                  "Ask a question", ask=QUESTION_ASK)
 
 
 def empty_hint(kind):
@@ -187,24 +201,31 @@ def empty_hint(kind):
 
 
 # ── Custom values ────────────────────────────────────────────────────────────
-# A choice may carry ``ask``: one number the user types on a keypad (a timer's
-# length). ``field`` is the event key it sets, stored as the typed number x
-# ``scale``; ``set`` fills other keys from "{n}" templates; ``label`` and
-# ``description`` word the tile and the sentence once a number is chosen.
+# A choice may carry ``ask``: one value the user types, a number on a keypad (a
+# timer's length) or, with ``"kind": "text"``, words on the keyboard (an alert's
+# question). ``field`` is the event key it sets (a number is stored x
+# ``scale``); ``set`` fills other keys from "{n}" templates ("{n}" is the
+# value); ``label`` and ``description`` word the tile and the sentence once a
+# value is chosen. Text is at most ``max`` characters (default 80).
+
+ASK_NUMBER, ASK_TEXT = "number", "text"
+
 
 def clean_ask(ask, event=None):
     if not isinstance(ask, dict) or not isinstance(ask.get("field"), str):
         return None
+    kind = ASK_TEXT if ask.get("kind") == ASK_TEXT else ASK_NUMBER
     try:
         scale = float(ask.get("scale", 1)) or 1
-        low = float(ask.get("min", 0))
-        high = float(ask.get("max", 1e9))
+        low = float(ask.get("min", 1 if kind == ASK_TEXT else 0))
+        high = float(ask.get("max", 80 if kind == ASK_TEXT else 1e9))
     except (TypeError, ValueError):
         return None
-    out = {"field": ask["field"], "scale": scale, "min": low, "max": high,
+    out = {"field": ask["field"], "kind": kind, "scale": scale, "min": low, "max": high,
            "title": ascii_text(ask.get("title") or "Value"), "unit": ascii_text(ask.get("unit") or ""),
            "label": ascii_text(ask.get("label") or "{n}"),
            "description": ascii_text(ask.get("description") or ""),
+           "verb": ascii_text(ask.get("verb") or "Custom"),
            "set": {k: str(v) for k, v in (ask.get("set") or {}).items() if isinstance(k, str)}}
     return out
 
@@ -213,12 +234,27 @@ def format_number(n):
     return str(int(n)) if float(n) == int(n) else ("%.2f" % n).rstrip("0").rstrip(".")
 
 
+def format_value(ask, n):
+    return ascii_text(n) if ask.get("kind") == ASK_TEXT else format_number(n)
+
+
 def ask_ok(ask, n):
-    return isinstance(n, (int, float)) and ask["min"] <= n <= ask["max"]
+    if ask.get("kind") == ASK_TEXT:
+        return isinstance(n, str) and ask["min"] <= len(n.strip()) <= ask["max"]
+    return isinstance(n, (int, float)) and not isinstance(n, bool) and ask["min"] <= n <= ask["max"]
+
+
+def ask_hint(ask):
+    if ask.get("kind") == ASK_TEXT:
+        return "Up to %s characters" % format_number(ask["max"])
+    return "From %s to %s" % (format_number(ask["min"]), format_number(ask["max"]))
 
 
 def ask_value(ask, event):
-    """The typed number an event holds for this ask, or None."""
+    """The value an event holds for this ask, or None."""
+    if ask.get("kind") == ASK_TEXT:
+        v = event.get(ask["field"]) if isinstance(event, dict) else None
+        return v if isinstance(v, str) and ask_ok(ask, v) else None
     try:
         n = float(event.get(ask["field"])) / ask["scale"]
     except (TypeError, ValueError, AttributeError):
@@ -230,14 +266,20 @@ def ask_value(ask, event):
 def apply_ask(item, n):
     """The choice with ``n`` filled in: its event, tile label and sentence."""
     ask = item["ask"]
-    text = format_number(n)
     event = dict(item["event"])
-    value = n * ask["scale"]
-    event[ask["field"]] = int(value) if float(value) == int(value) else value
+    if ask.get("kind") == ASK_TEXT:
+        n = ascii_text(n).strip()
+        text = n if len(n) <= 24 else n[:23].rstrip() + "..."
+        event[ask["field"]] = n
+    else:
+        text = format_number(n)
+        value = n * ask["scale"]
+        event[ask["field"]] = int(value) if float(value) == int(value) else value
+    full = event[ask["field"]] if ask.get("kind") == ASK_TEXT else text
     for key, template in ask["set"].items():
-        event[key] = template.replace("{n}", text)
+        event[key] = template.replace("{n}", str(full))
     out = dict(item, event=event, label=ascii_text(ask["label"].replace("{n}", text)),
-               verb="Custom", value=n)
+               verb=ask.get("verb") or "Custom", value=n)
     out["description"] = ascii_text(ask["description"].replace("{n}", text)) or describe_action(event)
     return out
 
@@ -347,6 +389,7 @@ def kind_of_event(event):
     builtin = {
         "homeassistant": KIND_HA, "app": KIND_APP, "timer": KIND_TIMER,
         "brightness": KIND_SCREEN, "sfx": KIND_SOUND, "toast": KIND_MESSAGE,
+        "alert": KIND_MESSAGE,
     }.get(etype)
     if builtin:
         return builtin
@@ -415,6 +458,8 @@ def describe_action(event, names=None):
         command = str(event.get("command") or "").strip().split("/")[-1]
         return ascii_text(f"Run {command}" if command else "Run a command")
     if etype == "alert":
+        if str(event.get("buttons")) == "1":
+            return ascii_text(f"Ask \"{event.get('message') or event.get('title') or ''}\"")
         return ascii_text(f"Show an alert: {event.get('title') or event.get('message', '')}")
     try:
         from util import screenactions

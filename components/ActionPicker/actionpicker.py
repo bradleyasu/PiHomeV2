@@ -191,9 +191,7 @@ class ActionPicker(BoxLayout):
             def done(n, i=index, item=base):
                 if n is None or not am.ask_ok(item["ask"], n):
                     from util.helpers import toast
-                    toast("Pick a number from %s to %s" % (
-                        am.format_number(item["ask"]["min"]),
-                        am.format_number(item["ask"]["max"])), "warning", 3)
+                    toast(am.ask_hint(item["ask"]), "warning", 3)
                     return
                 filled = am.apply_ask(item, n)
                 self._choices[i] = filled

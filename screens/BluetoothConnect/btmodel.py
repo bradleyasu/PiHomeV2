@@ -188,7 +188,7 @@ def feed_rows(recent, bindings, now=None, limit=25):
 from components.ActionPicker.actionmodel import (  # noqa: E402,F401
     BRIGHTNESS_LEVELS, KIND_APP, KIND_HA, KIND_MESSAGE, KIND_SCREEN, KIND_SOUND,
     KIND_TIMER, KINDS, TIMER_MINUTES, app_choices, choice as _choice, empty_hint,
-    ha_choices, index_of_event, kind_of_event, screen_choices, sound_choices,
+    ha_choices, index_of_event, kind_of_event, question_choice, screen_choices, sound_choices,
     timer_choices,
 )
 

@@ -200,5 +200,43 @@ class FollowUpTest(unittest.TestCase):
         finally:
             screenactions.reset()
 
+class QuestionTest(unittest.TestCase):
+
+    def test_question_choice(self):
+        out = m.message_choices([("Print done", "Says what happened")])
+        q = out[-1]
+        self.assertEqual(q["label"], "Ask a question")
+        self.assertEqual(q["ask"]["kind"], m.ASK_TEXT)
+        filled = m.apply_ask(q, "  Turn the amp off?  ")
+        self.assertEqual(filled["event"]["message"], "Turn the amp off?")
+        self.assertEqual(filled["event"]["buttons"], 1)
+        self.assertEqual(filled["label"], "Turn the amp off?")
+        self.assertEqual(filled["description"], 'Ask "Turn the amp off?"')
+        long = m.apply_ask(q, "Should I turn the amp off now that the record has ended")
+        self.assertTrue(long["label"].endswith("..."))
+        self.assertTrue(long["event"]["message"].endswith("ended"))
+
+    def test_text_ask_limits(self):
+        ask = m.question_choice()["ask"]
+        self.assertTrue(m.ask_ok(ask, "Hi?"))
+        self.assertFalse(m.ask_ok(ask, "   "))
+        self.assertFalse(m.ask_ok(ask, "x" * 81))
+        self.assertFalse(m.ask_ok(ask, 5))
+        self.assertEqual(m.ask_hint(ask), "Up to 80 characters")
+        self.assertEqual(m.ask_hint(m.TIMER_ASK and m.timer_choices()[-1]["ask"]), "From 1 to 1440")
+
+    def test_answers_and_reopen(self):
+        choices = m.message_choices([])
+        stored = dict(m.apply_ask(choices[-1], "Amp off?")["event"],
+                      on_yes={"type": "sfx", "name": "pop"})
+        self.assertEqual(m.kind_of_event(stored), m.KIND_MESSAGE)
+        index, values, n = m.match_event(choices, stored)
+        self.assertEqual((index, n), (len(choices) - 1, "Amp off?"))
+        self.assertEqual(values, {"on_yes": {"type": "sfx", "name": "pop"}})
+        self.assertEqual(m.describe_action(stored), 'Ask "Amp off?"; if yes, play the pop sound')
+        self.assertEqual(m.extras_of({"on_yes": {"type": "event", "required": False, "label": "If yes"},
+                                      "on_no": {"type": "event", "required": False, "label": "If no"}})[1]["label"],
+                         "If no")
+
 if __name__ == "__main__":
     unittest.main()

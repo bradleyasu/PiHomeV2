@@ -1,5 +1,5 @@
-"""A number keypad for the picker's custom values (``ask``), for hosts that
-have no field editor of their own (the Bluetooth bind sheet).
+"""A keypad (or keyboard, for a text ``ask``) for the picker's custom values,
+for hosts that have no field editor of their own (the Bluetooth bind sheet).
 
     picker = ActionPicker(..., ask=lambda spec, current, done:
                           ask_number(layer, colors, spec, current, done))
@@ -32,21 +32,21 @@ def ask_number(layer, colors, spec, current, done, kicker="Action"):
         if entry is not None and entry.parent is not None:
             entry.parent.remove_widget(entry)
 
+    text_kind = spec.get("kind") == am.ASK_TEXT
+
     def save(text):
         close()
-        n = parse_number(text)
+        n = text.strip() if text_kind else parse_number(text)
         if n is None or not am.ask_ok(spec, n):
-            toast("Pick a number from %s to %s" % (am.format_number(spec["min"]),
-                                                  am.format_number(spec["max"])), "warning", 3)
+            toast(am.ask_hint(spec), "warning", 3)
             return
         done(n)
 
     title = spec["title"] + (" (%s)" % spec["unit"] if spec["unit"] else "")
-    setting = SimpleNamespace(title=title, secret=False, keypad="number",
-                              desc="From %s to %s" % (am.format_number(spec["min"]),
-                                                      am.format_number(spec["max"])))
+    setting = SimpleNamespace(title=title, secret=False, desc=am.ask_hint(spec),
+                              keypad="" if text_kind else "number")
     entry = SettingsSheet(SimpleNamespace(label=kicker), setting,
-                          "" if current is None else am.format_number(current),
+                          "" if current is None else am.format_value(spec, current),
                           colors, save, close)
     holder["entry"] = entry
     layer.add_widget(entry)

@@ -643,7 +643,10 @@ Two things the picker does for any action, driven by data (`actionmodel.py`):
   length", "unit": "min", "scale": 60, "min": 1, "max": 1440, "label": "{n} min",
   "description": "Start a {n} min timer", "set": {"label": "{n} min timer"}}` makes a tile that
   opens a number keypad; the typed number x `scale` goes in `field`, `set` fills other keys.
-  The Timer kind's "Custom" tile is the reference (`TIMER_ASK`). Hosts pass `ask=` to the
+  `"kind": "text"` asks for words on the keyboard instead (`max` characters, default 80), and
+  `verb` replaces the tile's "Custom". The Timer kind's "Custom" tile (`TIMER_ASK`) and Show a
+  message's "Ask a question" (`QUESTION_ASK`: a Yes / No alert whose `on_yes`/`on_no` become
+  follow-up rows) are the references. Hosts pass `ask=` to the
   picker (`components/ActionPicker/keypad.py` `ask_number` for one with no editor of its own);
   without it those tiles are left out.
 

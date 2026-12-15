@@ -477,7 +477,7 @@ class BluetoothConnectScreen(PiHomeScreen):
                 from services.audio.sfx import SFX
                 return bm.sound_choices(list(SFX.SOURCES.keys()))
             if kind == bm.KIND_MESSAGE:
-                return bm.message_choices(row["command"], row.get("device"))
+                return bm.message_choices(row["command"], row.get("device")) + [bm.question_choice()]
             from util import screenactions
             if screenactions.has(kind):
                 return screenactions.choices(kind)

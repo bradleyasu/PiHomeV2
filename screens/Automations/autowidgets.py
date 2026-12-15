@@ -572,11 +572,21 @@ class CreateSheet(KitSheet):
         return self._picker
 
     def _ask_number(self, spec, current, done):
-        """The picker's custom value (a timer's length) on the field keypad."""
-        low, high = am.format_number(spec["min"]), am.format_number(spec["max"])
-        field = {"kind": am.FIELD_NUMBER, "label": spec["title"], "unit": spec["unit"],
-                 "help": "From %s to %s" % (low, high), "options": None}
-        self._ask(field, current, done)
+        """The picker's custom value (a timer's length, a question) on the
+        field keypad or keyboard."""
+        from components.ActionPicker import actionmodel as acts
+        text = spec.get("kind") == acts.ASK_TEXT
+        field = {"kind": am.FIELD_TEXT if text else am.FIELD_NUMBER, "label": spec["title"],
+                 "unit": spec["unit"], "help": acts.ask_hint(spec), "options": None}
+
+        def checked(value):
+            value = value.strip() if text and isinstance(value, str) else value
+            if value is None or not acts.ask_ok(spec, value):
+                from util.helpers import toast
+                toast(acts.ask_hint(spec), "warning", 3)
+                return
+            done(value)
+        self._ask(field, current, checked)
 
     def _picked(self, choice):
         if choice is not None:
