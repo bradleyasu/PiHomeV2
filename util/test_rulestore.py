@@ -190,6 +190,34 @@ class TestFiring(StoreTestCase):
         self.assertFalse(self.store.fire({"id": "x", "enabled": True}))
 
 
+class TestRuleTimers(StoreTestCase):
+
+    def test_a_rules_timer_gets_the_rules_id(self):
+        self.store.upsert({"id": "a", "state": "X",
+                           "event": {"type": "timer", "label": "Fan", "duration": 3600}})
+        self.store.fire("a")
+        self.store.fire("a")
+        self.assertEqual([d["id"] for d in self.dispatched], ["rule:test:a", "rule:test:a"])
+        self.assertNotIn("id", self.store.get("a")["event"])     # stored rule unchanged
+
+    def test_an_explicit_id_wins_and_others_are_left_alone(self):
+        self.store.upsert({"id": "a", "state": "X",
+                           "event": {"type": "timer", "id": "mine", "duration": 60}})
+        self.store.upsert({"id": "b", "state": "X", "event": _event()})
+        self.store.fire("a")
+        self.store.fire("b")
+        self.assertEqual(self.dispatched[0]["id"], "mine")
+        self.assertNotIn("id", self.dispatched[1])
+
+    def test_inside_a_multi(self):
+        self.store.upsert({"id": "m", "state": "X", "event": {"type": "multi", "events": [
+            _event(), {"type": "timer", "duration": 60}]}})
+        self.store.fire("m")
+        steps = self.dispatched[0]["events"]
+        self.assertNotIn("id", steps[0])
+        self.assertEqual(steps[1]["id"], "rule:test:m")
+
+
 class TestFireAndWait(StoreTestCase):
     """The synchronous path, used where the caller reports what the action did."""
 

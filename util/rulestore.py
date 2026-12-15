@@ -121,6 +121,11 @@ def describe_event(event):
     return str(etype)
 
 
+def timer_id(store_key, rule_key):
+    """The id a rule's timers run under (see RuleStore._own_timer)."""
+    return "rule:%s:%s" % (store_key, rule_key)
+
+
 def format_age(ts, now=None):
     """Relative 'when did this last fire' label. Mirrors the notification centre."""
     if not ts:
@@ -389,7 +394,7 @@ class RuleStore:
             return False
 
         self._touch(rule)
-        payload = substitute(event, values)
+        payload = self._own_timer(substitute(event, values), rule)
         PIHOME_LOGGER.info(f"{self.label} rule '{rid}' fired -> {payload.get('type')}")
         self._dispatch(payload, rid)
         return True
@@ -421,7 +426,7 @@ class RuleStore:
             return False, None
 
         self._touch(rule)
-        payload = substitute(event, values)
+        payload = self._own_timer(substitute(event, values), rule)
         PIHOME_LOGGER.info(
             f"{self.label} rule '{rule.get('id')}' fired -> {payload.get('type')}")
         try:
@@ -431,6 +436,20 @@ class RuleStore:
         except Exception as e:
             PIHOME_LOGGER.error(f"{self.label} rule '{rule.get('id')}': action failed: {e}")
             return True, None
+
+    def _own_timer(self, payload, rule):
+        """A timer a rule starts gets the rule's own id ("rule:<store>:<rule>")
+        unless it names one, so firing again restarts that timer instead of
+        stacking a second. Also inside a "multi" event's list."""
+        def own(event):
+            if not isinstance(event, dict):
+                return event
+            if event.get("type") == "timer" and not event.get("id"):
+                return dict(event, id=timer_id(self.key, self._key_fn(rule)))
+            if event.get("type") == "multi" and isinstance(event.get("events"), list):
+                return dict(event, events=[own(e) for e in event["events"]])
+            return event
+        return own(payload)
 
     def _may_fire(self, rule, force):
         """Enabled + cooldown gate, shared by fire() and fire_and_wait()."""

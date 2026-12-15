@@ -560,6 +560,9 @@ hook; the store already rejects a missing/malformed nested `event`.
 - **`fire()` is fire-and-forget** and safe from any thread. Use **`fire_and_wait()`** only
   when you must return the action's own response to the caller (e.g. a manual "run this now"
   over HTTP).
+- **A timer a rule starts runs under the rule's id** (`rule:<store>:<rule>`, added at fire
+  time unless the timer names its own `id`), so firing again restarts it instead of stacking
+  a second (`RuleStore._own_timer`; the timer event updates a running timer with the same id).
 - **Placeholders:** `substitute()` accepts named keys (`$job`, `$progress`) *and* positional
   `$1` (the older ShellEvent/Bluetooth convention). Pass `{"1": value}` for the latter.
 - **Keying:** rules are keyed by `id` (auto-generated when omitted). Pass `key_fn` if your
