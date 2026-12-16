@@ -766,8 +766,10 @@ class StatusWidget(HomeWidgetProvider):
 - **Peek:** send `rows` (`[{"label", "value", "lead"?}]` or strings, up to 6 shown) and a
   long-press opens the chip in place with those rows and an "Open <screen>" button; without
   `rows`, long-press runs the declared `tap` as before. `list` widgets get it for free.
-  `actions` (`[{"id", "icon", "primary"?}]`, up to 3, `icon` a MaterialIcons name) adds round
-  buttons left of Open (the button then reads just "Open"); a press calls the provider's `on_action(action_id)` on the main thread
+  `actions` (`[{"id", "icon", "label"?, "primary"?}]`, up to 3, `icon` a MaterialIcons name) adds
+  round buttons left of Open (the button then reads just "Open"), or, with a `label`, labelled
+  buttons on a row of their own above Open (Pi-hole: Pause 5 min / Turn off / Turn on); a press
+  calls the provider's `on_action(action_id)` on the main thread
   (return True if handled) and the peek stays open, redrawn from your next `publish()`. An
   unknown icon drops that button. Use them for the one or two things worth doing without
   opening the screen (Spotify: previous, play/pause, next).

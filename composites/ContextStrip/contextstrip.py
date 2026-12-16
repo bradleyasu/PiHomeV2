@@ -346,6 +346,15 @@ class PeekAction(ButtonBehavior, Label):
     primary = BooleanProperty(False)
 
 
+class PeekPill(ButtonBehavior, BoxLayout):
+    """A labelled button in a peek (an action with a ``label``): icon + words,
+    on a row of its own so Open and Close keep their room."""
+
+    glyph = StringProperty("")
+    text = StringProperty("")
+    primary = BooleanProperty(False)
+
+
 class ChipPeek(FloatLayout):
     """A chip opened in place (long-press): its rows, and a button to its screen.
     Mounted in the current Screen (never the app root: that blacks out the Pi)."""
@@ -377,10 +386,17 @@ class ChipPeek(FloatLayout):
         """The provider's buttons (previous, pause, next...), left of Open."""
         box = self.ids.actions
         box.clear_widgets()
+        pills = self.ids.pills
+        pills.clear_widgets()
         for a in actions:
-            btn = PeekAction(text=a["glyph"], primary=a["primary"])
+            if a.get("label"):
+                btn = PeekPill(glyph=a["glyph"], text=a["label"], primary=a["primary"])
+                pills.add_widget(btn)
+            else:
+                btn = PeekAction(text=a["glyph"], primary=a["primary"])
+                box.add_widget(btn)
             btn.bind(on_release=lambda _b, aid=a["id"]: on_action(aid))
-            box.add_widget(btn)
+        pills.height = dp(48) if pills.children else 0
 
     def do_open(self):
         if self._on_open:
@@ -1107,7 +1123,9 @@ class ContextStrip(Widget):
         peek.key_color = chip.key_color
         if "screen" in tap:
             # With buttons beside it there is room for "Open" only; the title names the screen.
-            peek.open_text = "Open" if chip.peek_actions else "Open " + (entry.screen_label or label)
+            # Icon buttons share Open's row, so it shortens; labelled ones have their own.
+            icons = any(not a.get("label") for a in chip.peek_actions)
+            peek.open_text = "Open" if icons else "Open " + (entry.screen_label or label)
         elif tap.get("event"):
             peek.open_text = label or "Run"
         else:
