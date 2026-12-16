@@ -95,7 +95,7 @@ screens/
 | `description` | string | Brief description |
 | `hidden` | bool | If `true`, hidden from the app menu |
 | `requires_pin` | bool | If `true`, PIN entry required to access |
-| `index` | int | Menu sort order (lower = first, Settings uses 1000) |
+| `index` | int | Sort order where a list still uses it (the app menu is alphabetical within each group) |
 | `icon` | string | Relative path from project root to icon PNG |
 | `settings` | array | Settings definitions (see below) |
 
@@ -120,7 +120,7 @@ draws every app from its manifest, so a screen never supplies its own artwork fo
   `settingsIcon`, else the `icon` image, else a generic icon. With `"iconStyle": "brand"` the
   `icon` image is used instead (white or full-colour logo on a transparent or filled square).
 - **Group and tint:** `category`. Developers pick a category, never a colour, so the menu
-  stays one palette. Within a group, apps sort by `index`, then label.
+  stays one palette. Within a group, apps sort alphabetically by label (`index` doesn't change the menu).
 - **Status line:** the Recent row and the switcher show each app's first Home widget value
   (`chip_content()`), so declaring a widget also gives the app a live status in the menu.
 - **Navigation:** the corner button is *Apps* on Home and *Back* elsewhere (tap: back through

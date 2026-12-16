@@ -131,9 +131,11 @@ def load_entries(pattern_dir="./screens"):
 
 
 def menu_entries(entries):
-    """The apps the menu lists, grouped by category, then by index and label."""
+    """The apps the menu lists, grouped by category, then alphabetically, so
+    an app is always in the same place in its group. A manifest's ``index``
+    doesn't move it: those were picked one screen at a time and read as random."""
     shown = [e for e in entries if not e.hidden and e.id != HOME_ID]
-    return sorted(shown, key=lambda e: (_ORDER.get(e.category, 99), e.index, e.label.lower()))
+    return sorted(shown, key=lambda e: (_ORDER.get(e.category, 99), e.label.lower(), e.id))
 
 
 def resolve_icon(entry, glyph_for, image_ok):

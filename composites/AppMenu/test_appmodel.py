@@ -63,6 +63,13 @@ class OrderTest(unittest.TestCase):
               am.AppEntry("_p", "Prompt", hidden=True)]
         self.assertEqual([e.id for e in am.menu_entries(es)], ["_h", "_l", "_s", "_z"])
 
+    def test_menu_alphabetical_within_a_group(self):
+        es = [am.AppEntry("_v", "Vestaboard", category="devices", index=1),
+              am.AppEntry("_a", "automations", category="devices", index=60),
+              am.AppEntry("_p", "Pi Hole", category="devices", index=8),
+              am.AppEntry("_t", "Timers", category="plan", index=2)]
+        self.assertEqual([e.id for e in am.menu_entries(es)], ["_a", "_p", "_v", "_t"])
+
     def test_columns(self):
         self.assertEqual(am.grid_columns(23), 8)
         self.assertEqual(am.grid_columns(30), 10)
