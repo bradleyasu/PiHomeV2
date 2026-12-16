@@ -19,7 +19,7 @@ class NotificationEvent(PihomeEvent):
     type = "notification"
 
     def __init__(self, title, description="", icon=None, event=None,
-                 level="info", id=None, action=None, **kwargs):
+                 level="info", id=None, action=None, source=None, **kwargs):
         super().__init__()
         self.title = title
         self.description = description or ""
@@ -28,6 +28,7 @@ class NotificationEvent(PihomeEvent):
         self.level = level if level in _LEVELS else "info"
         self.id = id                    # optional; same id replaces an existing notification
         self.action = action            # optional button label for `event` ("Lock it")
+        self.source = source            # optional: who sent it ("Bambu Lab"), shown above the title
 
     def execute(self):
         if not self.title:
@@ -47,6 +48,7 @@ class NotificationEvent(PihomeEvent):
                 "event": self.event,
                 "level": self.level,
                 "action": self.action,
+                "source": self.source,
             })
         except Exception as e:
             PIHOME_LOGGER.error("NotificationEvent: failed to add notification: {}".format(e))
@@ -69,6 +71,7 @@ class NotificationEvent(PihomeEvent):
             "level": self.level,
             "id": self.id,
             "action": self.action,
+            "source": self.source,
         })
 
     def to_definition(self):
@@ -81,4 +84,5 @@ class NotificationEvent(PihomeEvent):
             "event": self.type_def("event", required=False, description="PiHome event to fire when the notification is tapped"),
             "id": self.type_def("string", required=False, description="Optional id; sending the same id again updates the existing notification"),
             "action": self.type_def("string", required=False, description="Label for the button that fires the event (default \"Open\")"),
+            "source": self.type_def("string", required=False, description="Who sent it, shown small above the title", hidden=True),
         }

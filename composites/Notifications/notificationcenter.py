@@ -13,6 +13,11 @@ from kivy.uix.behaviors import ButtonBehavior
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.button import Button
 from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.label import Label
+from kivy.uix.scrollview import ScrollView
+from kivy.uix.widget import Widget
+from kivy.graphics import Color, RoundedRectangle
+from kivy.metrics import dp, sp
 
 # Imported so <NetworkImage> registers in the Factory for the kv icon tile.
 from components.Image.networkimage import NetworkImage  # noqa: F401
@@ -43,19 +48,161 @@ class PopButton(Button):
     ink = ColorProperty([1, 1, 1, 1])
 
 
-class PopRow(ButtonBehavior, BoxLayout):
-    """One-line row under the popover's front card. Tap brings it to the front."""
-    title = StringProperty("")
-    age = StringProperty("")
-    tone = ColorProperty([1, 1, 1, 1])
-    bg = ColorProperty([0, 0, 0, 1])
-    ink = ColorProperty([1, 1, 1, 1])
-    muted = ColorProperty([1, 1, 1, 0.6])
-    select_cb = None
+def _fill(widget, rgba, radius, edge=None):
+    """A rounded fill (and optional 1dp edge) that follows the widget."""
+    with widget.canvas.before:
+        if edge is not None:
+            Color(*edge)
+            outer = RoundedRectangle(radius=[radius])
+        else:
+            outer = None
+        color = Color(*rgba)
+        inner = RoundedRectangle(radius=[radius - (dp(1) if edge is not None else 0)])
+
+    def follow(*_):
+        if outer is not None:
+            outer.pos, outer.size = widget.pos, widget.size
+            inner.pos = (widget.x + dp(1), widget.y + dp(1))
+            inner.size = (widget.width - dp(2), widget.height - dp(2))
+        else:
+            inner.pos, inner.size = widget.pos, widget.size
+    widget.bind(pos=follow, size=follow)
+    follow()
+    return color
+
+
+def _text(text, color, size, extra=False, **kw):
+    kw.setdefault("halign", "left")
+    kw.setdefault("valign", "middle")
+    return Label(text=text, color=color, font_size=sp(size),
+                 font_name="NunitoExtraBold" if extra else "Nunito", bold=not extra, **kw)
+
+
+def _one_line(lbl):
+    lbl.shorten = True
+    lbl.shorten_from = "right"
+    lbl.bind(size=lambda w, sz: setattr(w, "text_size", sz))
+    return lbl
+
+
+def _tile(n, size=40):
+    """The level's glyph on its tint, or the notification's own icon image."""
+    tone = level_color(n)
+    box = FloatLayout(size_hint=(None, None), size=(dp(size), dp(size)))
+    with box.canvas.before:
+        Color(tone[0], tone[1], tone[2], 0.18)
+        bg = RoundedRectangle(radius=[dp(12)])
+    def follow(*_):
+        bg.pos, bg.size = box.pos, box.size
+    box.bind(pos=follow, size=follow)
+    follow()
+    icon = n.get("icon") or ""
+    if icon:
+        box.add_widget(NetworkImage(url=icon, size_hint=(None, None), size=(dp(size - 12), dp(size - 12)),
+                                    pos_hint={"center_x": 0.5, "center_y": 0.5}))
+    else:
+        box.add_widget(Label(text=nv.glyph_of(n), font_name="MaterialIcons", font_size=sp(21),
+                             color=tone, size_hint=(1, 1), pos_hint={"x": 0, "y": 0}))
+    return box
+
+
+class _Tap(ButtonBehavior):
+    tap_cb = None
 
     def on_release(self):
-        if self.select_cb:
-            self.select_cb()
+        if self.tap_cb:
+            self.tap_cb()
+
+
+class NotifRow(_Tap, BoxLayout):
+    """A closed notification: tile, title, one line, age. Tap opens it."""
+
+    def __init__(self, n, colors, **kw):
+        super().__init__(size_hint_y=None, height=dp(62), padding=(dp(11), 0, dp(12), 0),
+                         spacing=dp(12), **kw)
+        self._bg = _fill(self, colors["surface"], dp(16))
+        tile = _tile(n)
+        tile.pos_hint = {"center_y": 0.5}
+        self.add_widget(tile)
+        col = BoxLayout(orientation="vertical", padding=(0, dp(11)))
+        col.add_widget(_one_line(_text(n.get("title", "") or "", colors["text"], 15, extra=True)))
+        desc = n.get("description", "") or ""
+        if desc:
+            col.add_widget(_one_line(_text(desc.replace("\n", " "), colors["muted"], 13)))
+        self.add_widget(col)
+        age = _text(nv.rel_time(n.get("ts")), colors["muted"], 12, size_hint_x=None)
+        age.texture_update()
+        age.width = age.texture_size[0]
+        self.add_widget(age)
+
+    def on_state(self, inst, value):
+        self._bg.a = 0.7 if value == "down" else 1
+
+
+class NotifCard(BoxLayout):
+    """The open notification: who sent it, title, the whole message, buttons."""
+
+    def __init__(self, n, colors, on_action, on_dismiss, **kw):
+        super().__init__(orientation="vertical", size_hint_y=None, padding=dp(12), spacing=dp(12),
+                         **kw)
+        self.bind(minimum_height=self.setter("height"))
+        _fill(self, colors["surface"], dp(18))
+        top = BoxLayout(size_hint_y=None, spacing=dp(12))
+        tile = _tile(n)
+        tile.pos_hint = {"top": 1}
+        top.add_widget(tile)
+        col = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(2))
+        col.bind(minimum_height=col.setter("height"))
+        kick = nv.kicker_of(n)
+        age = _text(nv.rel_time(n.get("ts")), colors["muted"], 12, size_hint_x=None)
+        age.texture_update()
+        age.width = age.texture_size[0]
+        title = _text(n.get("title", "") or "", colors["text"], 16, extra=True, size_hint_y=None,
+                      max_lines=2, valign="top")
+        desc = _text(n.get("description", "") or "", colors["muted"], 13, size_hint_y=None,
+                     max_lines=3, valign="top")
+        for lbl in (title, desc):
+            lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
+                     texture_size=lambda w, ts: setattr(w, "height", ts[1] if w.text else 0))
+        if kick:
+            # Who sent it, with the age, above the title.
+            head = BoxLayout(size_hint_y=None, height=dp(16), spacing=dp(8))
+            head.add_widget(_one_line(_text(kick, colors["muted"], 11, extra=True)))
+            head.add_widget(age)
+            col.add_widget(head)
+            col.add_widget(title)
+        else:
+            # No sender: the age sits on the title's line.
+            row = BoxLayout(size_hint_y=None, spacing=dp(8))
+            row.add_widget(title)
+            age.size_hint_y = None
+            age.height = dp(22)
+            age.pos_hint = {"top": 1}
+            row.add_widget(age)
+            title.bind(height=row.setter("height"))
+            col.add_widget(row)
+        if desc.text:
+            col.add_widget(desc)
+        top.add_widget(col)
+        col.bind(height=lambda w, h: setattr(top, "height", max(dp(40), h)))
+        top.height = dp(40)
+        self.add_widget(top)
+
+        buttons = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
+        buttons.add_widget(Widget())
+        dismiss = PopButton(text="Dismiss", fill=colors["soft"], ink=colors["text"],
+                            size_hint_x=None, width=dp(100), font_name="NunitoExtraBold")
+        dismiss.bind(on_release=lambda *_: on_dismiss())
+        buttons.add_widget(dismiss)
+        label = nv.action_label(n)
+        if label:
+            act = PopButton(text=label, fill=colors["accent"], ink=colors["on_accent"],
+                            size_hint_x=None, font_name="NunitoExtraBold")
+            act.texture_update()
+            act.width = max(dp(84), act.texture_size[0] + dp(36))
+            act.bind(on_release=lambda *_: on_action())
+            buttons.add_widget(act)
+        self.add_widget(buttons)
 
 
 Builder.load_file("./composites/Notifications/notificationcenter.kv")
@@ -79,16 +226,6 @@ class NotificationCenter(FloatLayout):
     # Animated layout drivers (KV binds to these).
     pop_t       = NumericProperty(0)     # popover reveal 0..1
     dim_opacity = NumericProperty(0)
-    # Popover front card (the selected notification)
-    front_title  = StringProperty("")
-    front_desc   = StringProperty("")
-    front_time   = StringProperty("")
-    front_glyph  = StringProperty(nv.DEFAULT_GLYPH)
-    front_icon   = StringProperty("")
-    front_action = StringProperty("")
-    front_tone   = ColorProperty([1, 1, 1, 1])
-    layers       = NumericProperty(0)    # peeking layers behind the card (0-2)
-    more_text    = StringProperty("")
     badge_scale = NumericProperty(1.0)   # drives the badge "pop" on reveal
     # 0..1 while the bell is shown; Home slides the weather pill left by it.
     bell_t      = NumericProperty(0)
@@ -118,7 +255,9 @@ class NotificationCenter(FloatLayout):
         self.size_hint = (1, 1)
         self.pos = (0, 0)
         self._notifications = []          # list of notification dicts
-        self._front_id = None             # popover's selected notification
+        self._front_id = None             # the open (selected) notification
+        self._show_all = False            # "Show N earlier" tapped
+        self._fit_pop = None
         # Periodic relative-timestamp refresh; runs only while the popover is open.
         self._ts_refresh_ev = None
         # The badge stays hidden until the Home startup animation finishes
@@ -272,39 +411,114 @@ class NotificationCenter(FloatLayout):
         self._render_pop()
         self._update_badge()
 
+    def _colors(self):
+        th = Theme()
+        accent = th.get_color(th.ACCENT_PRIMARY)
+        lum = 0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]
+        text = th.get_color(th.TEXT_PRIMARY)
+        sheet = th.get_color(th.BACKGROUND_SECONDARY)
+        surface = th.get_color(th.BACKGROUND_SURFACE)
+        line = th.get_color(th.BACKGROUND_BORDER)
+        return {
+            "panel": [sheet[0], sheet[1], sheet[2], 0.98],
+            "line": [line[0], line[1], line[2], 1],
+            "surface": [surface[0], surface[1], surface[2], 1],
+            "text": text, "muted": th.get_color(th.TEXT_SECONDARY),
+            "accent": accent,
+            "on_accent": [0.12, 0.10, 0.09, 1] if lum > 0.5 else [1, 1, 1, 1],
+            "soft": [text[0], text[1], text[2], 0.10],
+        }
+
     def _render_pop(self):
-        """Fill the popover's front card and rows from the model (cheap: at most
-        one card and three rows)."""
-        if "rows_box" not in self.ids:
+        """Fill the panel from the model: header, the open notification, rows,
+        and "Show N earlier" while some are folded away."""
+        if "popover" not in self.ids:
             return
-        front, rows, more = nv.stack_view(self._notifications, self._front_id)
-        box = self.ids.rows_box
-        box.clear_widgets()
-        if front is None:
+        pop = self.ids.popover
+        if self._fit_pop is not None:
+            pop.unbind(pos=self._fit_pop, width=self._fit_pop)
+            self._fit_pop = None
+        pop.clear_widgets()
+        pop.canvas.before.clear()
+        items, hidden = nv.list_view(self._notifications, self._front_id, self._show_all)
+        if not items:
             self._front_id = None
-            self.layers = 0
-            self.more_text = ""
             return
-        self._front_id = front.get("id")
-        self.front_title = front.get("title", "") or ""
-        self.front_desc = front.get("description", "") or ""
-        self.front_time = nv.rel_time(front.get("ts"))
-        self.front_glyph = nv.glyph_of(front)
-        self.front_icon = front.get("icon") or ""
-        self.front_action = nv.action_label(front)
-        self.front_tone = level_color(front)
-        self.layers = min(2, len(rows))
-        self.more_text = nv.more_label(more)
-        for n in rows:
-            row = PopRow(title=n.get("title", "") or "", age=nv.rel_time(n.get("ts")),
-                         tone=level_color(n), bg=self.card_color,
-                         ink=self.text_color, muted=self.muted_color)
-            # Assign callbacks AFTER construction (CLAUDE.md gotcha #11).
-            row.select_cb = (lambda nid=n.get("id"): self.bring_to_front(nid))
-            box.add_widget(row)
+        self._front_id = next(n.get("id") for n, opened in items if opened)
+        c = self._colors()
+        _fill(pop, c["panel"], dp(24), edge=c["line"])
+
+        box = BoxLayout(orientation="vertical", padding=dp(14), spacing=dp(8),
+                        size_hint=(None, None))
+        head = BoxLayout(size_hint_y=None, height=dp(36), spacing=dp(8), padding=(dp(6), 0, 0, 0))
+        title = _text("Notifications", c["text"], 19, extra=True, size_hint_x=None)
+        title.texture_update()
+        title.width = title.texture_size[0]
+        head.add_widget(title)
+        chip = FloatLayout(size_hint=(None, None), height=dp(22), pos_hint={"center_y": 0.5})
+        _fill(chip, c["accent"], dp(11))
+        n_lbl = _text(str(self.count), c["on_accent"], 12, extra=True, halign="center",
+                      pos_hint={"x": 0, "y": 0})
+        n_lbl.texture_update()
+        chip.width = max(dp(22), n_lbl.texture_size[0] + dp(14))
+        chip.add_widget(n_lbl)
+        n_lbl.bind(size=lambda w, sz: setattr(w, "text_size", sz))
+        head.add_widget(chip)
+        head.add_widget(Widget())
+        clear = PopButton(text="Clear all", fill=c["soft"], ink=c["text"], font_name="NunitoExtraBold",
+                          font_size=sp(13), size_hint=(None, None), size=(dp(92), dp(36)))
+        clear.bind(on_release=lambda *_: self.clear_all())
+        head.add_widget(clear)
+        box.add_widget(head)
+
+        rows = BoxLayout(orientation="vertical", spacing=dp(8), size_hint_y=None)
+        rows.bind(minimum_height=rows.setter("height"))
+        for n, opened in items:
+            nid = n.get("id")
+            if opened:
+                rows.add_widget(NotifCard(n, c, on_action=lambda n=n: self.run_action(n),
+                                          on_dismiss=lambda nid=nid: self.dismiss(nid)))
+            else:
+                row = NotifRow(n, c)
+                row.tap_cb = (lambda nid=nid: self.bring_to_front(nid))
+                rows.add_widget(row)
+        scroll = ScrollView(do_scroll_x=False, bar_width=dp(3), bar_color=c["muted"],
+                            size_hint_y=None, effect_cls="ScrollEffect")
+        scroll.add_widget(rows)
+        box.add_widget(scroll)
+        more = nv.earlier_label(hidden)
+        if more:
+            earlier = PopButton(text=more, fill=[0, 0, 0, 0], ink=c["muted"], font_name="NunitoExtraBold",
+                                size_hint_y=None, height=dp(40))
+            earlier.bind(on_release=lambda *_: self.show_earlier())
+            box.add_widget(earlier)
+        pop.add_widget(box)
+
+        def fit(*_):
+            room = self.height - dp(62) - dp(16) - dp(14) * 2 - dp(36) - dp(8) - \
+                (dp(48) if more else 0)
+            scroll.height = min(rows.height, max(dp(62), room))
+            total = dp(14) * 2 + dp(36) + dp(8) + scroll.height + (dp(48) if more else 0)
+            if pop.height != total:
+                pop.height = total
+            box.size = (pop.width, total)
+            box.pos = pop.pos
+            # Keep the open one in view (a knob turn can move it down the list).
+            for child in rows.children:
+                if isinstance(child, NotifCard) and rows.height > scroll.height:
+                    Clock.schedule_once(lambda dt, w=child: scroll.scroll_to(w, padding=dp(8),
+                                                                              animate=False), 0)
+        rows.bind(height=fit)
+        pop.bind(pos=fit, width=fit)
+        self._fit_pop = fit
+        fit()
+
+    def show_earlier(self):
+        self._show_all = True
+        self._render_pop()
 
     def _refresh_timestamps(self, *_):
-        """Keep relative ages ticking while the popover is open."""
+        """Keep relative ages ticking while the panel is open."""
         self._render_pop()
 
     def bring_to_front(self, nid):
@@ -425,8 +639,8 @@ class NotificationCenter(FloatLayout):
     def open_panel(self, front_id=None):
         if self.count <= 0:
             return
-        if front_id is not None:
-            self._front_id = front_id
+        self._front_id = front_id         # None: the newest is open
+        self._show_all = False
         self.panel_open = True
         self._render_pop()
         if self._ts_refresh_ev is None:
@@ -441,6 +655,7 @@ class NotificationCenter(FloatLayout):
 
     def close_panel(self):
         self.panel_open = False
+        self._show_all = False
         if self._ts_refresh_ev is not None:
             self._ts_refresh_ev.cancel()
             self._ts_refresh_ev = None

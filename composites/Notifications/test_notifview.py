@@ -61,6 +61,37 @@ class TestNotifView(unittest.TestCase):
         self.assertEqual(nv.more_label(0), "")
         self.assertEqual(nv.more_label(2), "+2 more")
 
+    def test_list_view_newest_open(self):
+        notes = [note(i) for i in range(1, 6)]
+        items, hidden = nv.list_view(notes)
+        self.assertEqual([n["id"] for n, _ in items], ["n5", "n4", "n3"])
+        self.assertEqual([o for _, o in items], [True, False, False])
+        self.assertEqual(hidden, 2)
+
+    def test_list_view_selected_stays_in_place(self):
+        notes = [note(i) for i in range(1, 6)]
+        items, hidden = nv.list_view(notes, "n4")
+        self.assertEqual([n["id"] for n, o in items if o], ["n4"])
+        self.assertEqual(items[0][0]["id"], "n5")
+
+    def test_list_view_past_the_fold_shows_all(self):
+        notes = [note(i) for i in range(1, 6)]
+        items, hidden = nv.list_view(notes, "n1")
+        self.assertEqual(len(items), 5)
+        self.assertEqual(hidden, 0)
+        self.assertTrue(items[-1][1])
+
+    def test_list_view_show_all_and_empty(self):
+        notes = [note(i) for i in range(1, 6)]
+        self.assertEqual(nv.list_view(notes, show_all=True)[1], 0)
+        self.assertEqual(nv.list_view([]), ([], 0))
+
+    def test_earlier_and_kicker(self):
+        self.assertEqual(nv.earlier_label(0), "")
+        self.assertEqual(nv.earlier_label(5), "Show 5 earlier")
+        self.assertEqual(nv.kicker_of(note(1, source="Bambu Lab")), "BAMBU LAB")
+        self.assertEqual(nv.kicker_of(note(1)), "")
+
 
 if __name__ == "__main__":
     unittest.main()

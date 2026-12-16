@@ -295,6 +295,8 @@ class SettingsSheet(FloatLayout):
             ti.foreground_color = colors["text"]
             ti.cursor_color = colors["accent"]
             ti.bind(on_text_validate=lambda *_: self.save())
+            ti.kb_label = self.heading
+            ti.kb_action = "Save"
             box.add_widget(ti)
             self._input = ti
             self._inline_buttons()
@@ -768,7 +770,7 @@ class SettingsScreen(PiHomeScreen):
         box.add_widget(Label(text=icon_glyph("search"), font_name="MaterialIcons", font_size=sp(19),
                              color=colors["muted"], size_hint_x=None, width=dp(22)))
         ti = PiTextInput(multiline=False, font_size=sp(16), hint_text="Search settings",
-                         padding=[dp(4), dp(10)], write_tab=False)
+                         padding=[dp(4), dp(10)], write_tab=False, kb_action="Search")
         ti.background_normal = ""
         ti.background_active = ""
         ti.background_color = [0, 0, 0, 0]

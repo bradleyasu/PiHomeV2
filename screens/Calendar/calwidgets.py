@@ -825,7 +825,7 @@ class CalendarsSheet(KitSheet):
         fields = []
         for hint, secure in (("Name, like Family", False), ("Secret iCal address", True)):
             ti = PiTextInput(hint_text=hint, multiline=False, secure=secure, size_hint_y=None,
-                             height=dp(40))
+                             height=dp(40), kb_label="Address" if secure else "Name")
             ti.background_normal = ""
             ti.background_active = ""
             ti.background_color = with_alpha(c["text"], 0.10)

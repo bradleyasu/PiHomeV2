@@ -646,7 +646,7 @@ class LIFXScreen(PiHomeScreen):
                         size_hint_y=None, height=dp(38))
 
         self._scene_name = PiTextInput(
-            hint_text="Save current lights as...", multiline=False,
+            hint_text="Save current lights as...", multiline=False, kb_label="Scene",
             size_hint_y=None, height=dp(34), padding=(dp(10), dp(8)))
         # PiTextInput only themes its text colours; the app-wide rule strips the
         # 9-patch, so without this it renders white-on-white in dark mode.

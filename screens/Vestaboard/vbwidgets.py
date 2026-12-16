@@ -330,6 +330,10 @@ class WriteSheet(KitSheet):
         ti.background_color = with_alpha(c["text"], 0.08)
         ti.padding = [dp(12), dp(11), dp(12), 0]
         ti.bind(text=lambda w, t: self._set("text", t))
+        ti.kb_label = "Message"
+        if not quick:
+            ti.kb_action = "Send"
+            ti.bind(on_text_validate=lambda *_: self._send())
         self.input = ti
         body.add_widget(ti)
 

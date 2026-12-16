@@ -1,16 +1,20 @@
+"""The quick panel: a glass card from the right edge (hold the knob, or swipe in
+from the edge) with brightness, Screen off, Web control, Restart and Reboot.
+
+It sits above every screen on the app root, so it draws with RoundedRectangle,
+Rectangle and Labels only (the Pi's GL driver blacks out Lines there)."""
+
 from kivy.uix.widget import Widget
 from kivy.uix.image import Image
 from kivy.uix.label import Label
-from kivy.properties import (
-    NumericProperty, ColorProperty, BooleanProperty, StringProperty,
-)
-from kivy.graphics import Color, Rectangle, RoundedRectangle, Ellipse, Line
+from kivy.properties import NumericProperty, BooleanProperty
+from kivy.graphics import Color, Rectangle, RoundedRectangle
 from kivy.animation import Animation
 from kivy.clock import Clock
 from kivy.core.window import Window
 from kivy.metrics import dp, sp
 
-from components.Msgbox.msgbox import MSGBOX_FACTORY, MSGBOX_BUTTONS
+from components.Msgbox.msgbox import MSGBOX_FACTORY, MSGBOX_BUTTONS, MSGBOX_TYPES
 from services.qr.qr import QR
 from system.brightness import get_brightness, set_brightness
 from screens.DevTools.sysinfo import get_local_ip
@@ -18,577 +22,472 @@ from theme.theme import Theme
 from util.const import SERVER_PORT
 from util.phlog import PIHOME_LOGGER
 
+PANEL_W = 300
+MARGIN = 12
+PAD = 18
+MIN_BRIGHTNESS = 5
+
+
+def _icon(name):
+    try:
+        from components.Sheet.sheetkit import glyph
+        return glyph(name)
+    except Exception:
+        return ""
+
+
+def _alpha(rgba, a):
+    return [rgba[0], rgba[1], rgba[2], a]
+
+
+def quick_colors():
+    th = Theme()
+    get = th.get_color
+    bg = get(th.BACKGROUND_PRIMARY)
+    accent = get(th.ACCENT_PRIMARY)
+    lum = 0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]
+    sheet = get(th.BACKGROUND_SECONDARY)
+    surface = get(th.BACKGROUND_SURFACE)
+    dark = (0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]) < 0.5
+    return {
+        "panel": [sheet[0], sheet[1], sheet[2], 0.98],
+        "line": _alpha(get(th.BACKGROUND_BORDER), 1),
+        "surface": _alpha(surface, 1),
+        "text": get(th.TEXT_PRIMARY),
+        "muted": get(th.TEXT_SECONDARY),
+        "accent": accent,
+        "on_accent": [0.12, 0.10, 0.09, 1] if lum > 0.5 else [1, 1, 1, 1],
+        "track": _alpha(get(th.TEXT_PRIMARY), 0.08 if dark else 0.10),
+        "dev": [0.62, 0.82, 0.94, 1] if dark else [0.22, 0.46, 0.66, 1],
+        "warn": get(th.ALERT_WARNING),
+        "danger": get(th.ALERT_DANGER),
+    }
+
+
+def brightness_from_x(x, left, width):
+    """Brightness (5-100) for a touch at x on a track from left, width wide."""
+    if width <= 0:
+        return MIN_BRIGHTNESS
+    pct = (x - left) / float(width) * 100.0
+    return int(round(max(MIN_BRIGHTNESS, min(100, pct))))
+
+
+class _Text(Label):
+    def __init__(self, text, color, size, extra=True, **kw):
+        super().__init__(text=text, color=color, font_size=sp(size),
+                         font_name="NunitoExtraBold" if extra else "Nunito", bold=not extra,
+                         size_hint=(None, None), **kw)
+        self.bind(texture_size=self._fit)
+        self.texture_update()
+        self._fit()
+
+    def _fit(self, *_):
+        self.size = self.texture_size
+
+
+class _Tile(Widget):
+    """A tile: glyph square, a name and a line under it."""
+
+    def __init__(self, icon, tone, title, sub, colors, callback, **kw):
+        super().__init__(size_hint=(None, None), **kw)
+        self.callback = callback
+        with self.canvas:
+            self._bg_color = Color(*colors["surface"])
+            self._bg = RoundedRectangle(radius=[dp(18)])
+            self._press_color = Color(0, 0, 0, 0)
+            self._press = RoundedRectangle(radius=[dp(18)])
+            Color(*_alpha(tone, 0.18))
+            self._glyph_bg = RoundedRectangle(radius=[dp(11)])
+        self._glyph = Label(text=_icon(icon), font_name="MaterialIcons", font_size=sp(19),
+                            color=tone, size_hint=(None, None), size=(dp(36), dp(36)))
+        self._title = _Text(title, colors["text"], 15)
+        self._sub = _Text(sub, colors["muted"], 12, extra=False)
+        for w in (self._glyph, self._title, self._sub):
+            self.add_widget(w)
+        self.bind(pos=self._layout, size=self._layout)
+
+    def _layout(self, *_):
+        x, y = self.pos
+        self._bg.pos = self._press.pos = self.pos
+        self._bg.size = self._press.size = self.size
+        gp = (x + dp(14), self.top - dp(14) - dp(36))
+        self._glyph_bg.pos = self._glyph.pos = gp
+        self._glyph_bg.size = (dp(36), dp(36))
+        self._sub.pos = (x + dp(14), y + dp(12))
+        self._title.pos = (x + dp(14), self._sub.top)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            touch.grab(self)
+            self._press_color.rgba = (1, 1, 1, 0.06)
+            return True
+        return False
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is not self:
+            return False
+        touch.ungrab(self)
+        self._press_color.rgba = (0, 0, 0, 0)
+        if self.collide_point(*touch.pos) and self.callback:
+            self.callback()
+        return True
+
+
+class _Brightness(Widget):
+    """A wide pill: clay fill up to the level, a sun at the left."""
+
+    def __init__(self, colors, on_change, **kw):
+        super().__init__(size_hint=(None, None), **kw)
+        self.on_change = on_change
+        self.level = 50
+        with self.canvas:
+            Color(*colors["track"])
+            self._track = RoundedRectangle(radius=[dp(26)])
+            Color(*colors["accent"])
+            self._fill = RoundedRectangle(radius=[dp(26)])
+            Color(*_alpha(colors["on_accent"], 0.55))
+            self._thumb = RoundedRectangle(radius=[dp(3)])
+        self._sun = Label(text=_icon("brightness_high"), font_name="MaterialIcons", font_size=sp(22),
+                          color=colors["on_accent"], size_hint=(None, None), size=(dp(52), dp(52)))
+        self.add_widget(self._sun)
+        self.bind(pos=self._draw, size=self._draw)
+
+    def set_level(self, level):
+        self.level = level
+        self._draw()
+
+    def _draw(self, *_):
+        h = self.height
+        self._track.pos, self._track.size = self.pos, self.size
+        fill = max(h, self.width * self.level / 100.0)
+        self._fill.pos, self._fill.size = self.pos, (fill, h)
+        self._thumb.size = (dp(6), h - dp(20))
+        self._thumb.pos = (self.x + fill - dp(16), self.y + dp(10))
+        self._sun.pos = (self.x + dp(2), self.y + (h - self._sun.height) / 2.0)
+
+    def _set_from(self, touch):
+        level = brightness_from_x(touch.x, self.x, self.width)
+        self.set_level(level)
+        if self.on_change:
+            self.on_change(level)
+
+    def on_touch_down(self, touch):
+        if self.collide_point(*touch.pos):
+            touch.grab(self)
+            self._set_from(touch)
+            return True
+        return False
+
+    def on_touch_move(self, touch):
+        if touch.grab_current is self:
+            self._set_from(touch)
+            return True
+        return False
+
+    def on_touch_up(self, touch):
+        if touch.grab_current is self:
+            touch.ungrab(self)
+            return True
+        return False
+
+
+class _Panel(Widget):
+    """The card itself; children placed by hand (it never resizes)."""
+
+    def __init__(self, charm, colors, **kw):
+        super().__init__(size_hint=(None, None), **kw)
+        c = colors
+        with self.canvas.before:
+            Color(0, 0, 0, 0.30)
+            self._shadow = RoundedRectangle(radius=[dp(26)])
+            Color(*c["line"])
+            self._edge = RoundedRectangle(radius=[dp(24)])
+            Color(*c["panel"])
+            self._bg = RoundedRectangle(radius=[dp(24)])
+            Color(*c["surface"])
+            self._card = RoundedRectangle(radius=[dp(18)])
+        self.title = _Text("Quick", c["text"], 20)
+        self.where = _Text("", c["muted"], 13, extra=False)
+        self.kick = _Text("BRIGHTNESS", c["muted"], 11)
+        self.pct = _Text("50%", c["text"], 13)
+        self.hint = _Text("Turn the knob to change it, press to close", c["muted"], 12, extra=False)
+        self.slider = _Brightness(c, charm._set_level)
+        inner = PANEL_W - 2 * PAD
+        tile_w = (inner - 10) / 2.0
+        self.tiles = [
+            _Tile("dark_mode", c["dev"], "Screen off", "Tap to wake", c, charm._action_screen_off),
+            _Tile("qr_code", c["dev"], "Web control", "Scan with a phone", c, charm._action_show_qr),
+            _Tile("restart_alt", c["warn"], "Restart", "PiHome only", c, charm._action_restart_pihome),
+            _Tile("power_settings_new", c["danger"], "Reboot", "The whole Pi", c, charm._action_reboot),
+        ]
+        for t in self.tiles:
+            t.size = (dp(tile_w), dp(104))
+        self.slider.size = (dp(inner - 28), dp(52))
+        for w in [self.title, self.where, self.kick, self.pct, self.hint, self.slider] + self.tiles:
+            self.add_widget(w)
+        self.bind(pos=self._layout, size=self._layout)
+
+    def _layout(self, *_):
+        x, y, w, h = self.x, self.y, self.width, self.height
+        self._shadow.pos, self._shadow.size = (x - dp(2), y - dp(6)), (w + dp(4), h + dp(4))
+        self._edge.pos, self._edge.size = self.pos, self.size
+        self._bg.pos, self._bg.size = (x + dp(1), y + dp(1)), (w - dp(2), h - dp(2))
+        left = x + dp(PAD)
+        top = self.top - dp(PAD)
+        self.title.pos = (left, top - self.title.height)
+        self.where.pos = (self.right - dp(PAD) - self.where.width, self.title.y + dp(3))
+        top = self.title.y - dp(14)
+        card_h = dp(14 + 16 + 10 + 52 + 10 + 16 + 14)
+        self._card.pos, self._card.size = (left, top - card_h), (w - 2 * dp(PAD), card_h)
+        ix = left + dp(14)
+        self.kick.pos = (ix, top - dp(14) - self.kick.height)
+        self.pct.pos = (self._card.pos[0] + self._card.size[0] - dp(14) - self.pct.width,
+                        top - dp(14) - self.pct.height + dp(1))
+        self.slider.pos = (ix, self.kick.y - dp(10) - self.slider.height)
+        self.hint.pos = (ix, self.slider.y - dp(10) - self.hint.height)
+        top = top - card_h - dp(14)
+        for i, t in enumerate(self.tiles):
+            col, row = i % 2, i // 2
+            t.pos = (left + col * (t.width + dp(10)), top - (row + 1) * t.height - row * dp(10))
+
 
 class CharmWidget(Widget):
-    """Windows 8-style charms drawer that slides in from the right edge.
+    """The quick panel. Public: open(), close(), toggle(), is_open,
+    adjust_brightness(delta) (the knob), _qr_overlay / _dismiss_qr_overlay()
+    (whatever full-screen layer it is showing: the QR card or Screen off)."""
 
-    Contains a brightness slider and action icons.  Designed to be extended
-    with additional controls in the future.
-    """
-
-    # Animation state
-    _drawer_x = NumericProperty(0.0)
     _scrim_alpha = NumericProperty(0.0)
+    _slide = NumericProperty(0.0)       # 0 = hidden past the right edge, 1 = open
     is_open = BooleanProperty(False)
 
-    # Brightness
-    _brightness = NumericProperty(50)
-    _brightness_text = StringProperty("50%")
-
-    # Theme
-    _bg_color = ColorProperty([0.08, 0.08, 0.10, 0.95])
-    _accent_color = ColorProperty([0.3, 0.7, 1.0, 1])
-    _text_color = ColorProperty([1, 1, 1, 1])
-    _muted_color = ColorProperty([1, 1, 1, 0.4])
-    _icon_color = ColorProperty([1, 1, 1, 0.85])
-    _danger_color = ColorProperty([1.0, 0.35, 0.3, 1])
-
-    # Layout constants
-    DRAWER_WIDTH = dp(72)
-    ICON_SIZE = dp(36)
-    ICON_SPACING = dp(24)
-    SLIDER_WIDTH = dp(14)
-    SLIDER_HEIGHT = dp(160)
-    CORNER_RADIUS = dp(12)
-    EDGE_ZONE = dp(5)       # right-edge touch zone for swipe-to-open
-    SWIPE_THRESHOLD = dp(40) # minimum horizontal swipe distance to trigger open
+    EDGE_ZONE = dp(5)          # right-edge touch zone for swipe-to-open
+    SWIPE_THRESHOLD = dp(40)
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.size_hint = (None, None)
         self.size = Window.size
         self.pos = (0, 0)
-
         self._visible = False
-        self._anim = None
-        self._touch_active = False
-        self._edge_swipe_touch = None  # tracks an in-progress edge swipe
-
-        # Start with drawer off-screen
-        w = Window.size[0]
-        self._drawer_x = w + self.DRAWER_WIDTH
-
-        # Action items: (icon_codepoint, label, callback, color_property_name)
-        # New items can be appended to this list before the drawer opens.
-        self._actions = [
-            ("\ue00a", "Web", self._action_show_qr, "_accent_color"),
-            ("\ue86a", "Restart", self._action_restart_pihome, "_icon_color"),
-            ("\ue8ac", "Reboot", self._action_reboot, "_danger_color"),
-        ]
-
-        # QR overlay state
-        self._qr_overlay = None
-
+        self._edge_swipe_touch = None
+        self._overlay = None
+        self._overlay_kind = None
+        self._before_off = None
         self._brightness = get_brightness()
-        self._brightness_text = "{}%".format(int(self._brightness))
-
-        self._build_canvas()
-        self._build_labels()
-
-        self.bind(_drawer_x=self._update_positions)
-        self.bind(_scrim_alpha=self._update_scrim)
-        self.bind(_brightness=self._on_brightness)
+        with self.canvas.before:
+            self._scrim_color = Color(0, 0, 0, 0)
+            self._scrim = Rectangle(pos=(0, 0), size=Window.size)
+        self.panel = None
+        self._colors = None
+        self._build()
+        self.bind(_scrim_alpha=lambda *_: setattr(self._scrim_color, "a", self._scrim_alpha))
+        self.bind(_slide=self._place)
         Window.bind(size=self._on_window_resize)
 
-    # ── Canvas setup ────────────────────────────────────────────────────
+    # ── building ──
 
-    def _build_canvas(self):
+    def _build(self):
+        colors = quick_colors()
+        if self.panel is not None and colors == self._colors:
+            return
+        self._colors = colors
+        if self.panel is not None:
+            self.remove_widget(self.panel)
+        self.panel = _Panel(self, colors)
+        self.add_widget(self.panel)
+        self._size_panel()
+
+    def _size_panel(self):
         w, h = Window.size
-        dw = self.DRAWER_WIDTH
-        dx = w + dw  # start off-screen
+        self.panel.size = (dp(PANEL_W), h - 2 * dp(MARGIN))
+        self._place()
 
-        with self.canvas:
-            # Scrim (full-screen dim overlay)
-            self._scrim_color = Color(0, 0, 0, 0)
-            self._scrim_rect = Rectangle(pos=(0, 0), size=(w, h))
-
-            # Drawer background
-            self._drawer_bg_color = Color(*self._bg_color)
-            self._drawer_bg = RoundedRectangle(
-                pos=(dx, 0),
-                size=(dw, h),
-                radius=[self.CORNER_RADIUS, 0, 0, self.CORNER_RADIUS],
-            )
-
-            # Subtle left border accent
-            self._border_color = Color(*self._accent_color[:3], 0.15)
-            self._border_line = Line(
-                points=[dx, dp(12), dx, h - dp(12)],
-                width=1,
-            )
-
-        # Build slider track/fill on canvas.after
-        self._build_slider_canvas()
-        # Build action icon background circles on canvas.after
-        self._build_action_canvas()
-
-    def _build_slider_canvas(self):
-        w, h = Window.size
-        dw = self.DRAWER_WIDTH
-        dx = w + dw
-        sw = self.SLIDER_WIDTH
-        sh = self.SLIDER_HEIGHT
-
-        sx = dx + (dw - sw) / 2.0
-        sy = h / 2.0 + dp(10)
-
-        with self.canvas.after:
-            # Slider track
-            self._slider_track_color = Color(1, 1, 1, 0.08)
-            self._slider_track = RoundedRectangle(
-                pos=(sx, sy), size=(sw, sh),
-                radius=[dp(7)],
-            )
-            # Slider fill
-            self._slider_fill_color = Color(*self._accent_color)
-            fill_h = sh * self._brightness / 100.0
-            self._slider_fill = RoundedRectangle(
-                pos=(sx, sy), size=(sw, max(dp(7), fill_h)),
-                radius=[dp(7)],
-            )
-
-        self._slider_pos = (sx, sy)
-        self._slider_size = (sw, sh)
-
-    def _build_action_canvas(self):
-        """Build background circles for action icons."""
-        w, h = Window.size
-        dw = self.DRAWER_WIDTH
-        dx = w + dw
-        icon_s = self.ICON_SIZE
-        spacing = self.ICON_SPACING
-
-        center_x = dx + dw / 2.0
-        start_y = h / 2.0 + dp(10) - dp(50)
-
-        self._action_gfx = []
-
-        with self.canvas.after:
-            for i, (icon, label, callback, color_attr) in enumerate(self._actions):
-                y = start_y - i * (icon_s + spacing)
-
-                bg_color = Color(1, 1, 1, 0.06)
-                bg_ellipse = Ellipse(
-                    pos=(center_x - icon_s / 2.0, y - icon_s / 2.0),
-                    size=(icon_s, icon_s),
-                )
-
-                self._action_gfx.append({
-                    "bg_color": bg_color,
-                    "bg_ellipse": bg_ellipse,
-                    "center": (center_x, y),
-                    "icon": icon,
-                    "label": label,
-                    "callback": callback,
-                    "color_attr": color_attr,
-                })
-
-    def _build_labels(self):
-        """Create Label widgets for icons and text overlays."""
-        w, h = Window.size
-        dw = self.DRAWER_WIDTH
-        dx = w + dw
-        sw = self.SLIDER_WIDTH
-        sh = self.SLIDER_HEIGHT
-        icon_s = self.ICON_SIZE
-
-        # Brightness icon (sun) above slider
-        sx = dx + (dw - sw) / 2.0
-        sy = h / 2.0 + dp(10)
-        self._bright_icon_label = Label(
-            text="\ue518",  # brightness_high
-            font_name="MaterialIcons",
-            font_size=sp(18),
-            color=self._muted_color,
-            size_hint=(None, None),
-            size=(dw, dp(24)),
-            pos=(dx, sy + sh + dp(4)),
-            halign="center",
-            valign="middle",
-        )
-        self._bright_icon_label.text_size = self._bright_icon_label.size
-        self.add_widget(self._bright_icon_label)
-
-        # Brightness percentage text below slider
-        self._bright_text_label = Label(
-            text=self._brightness_text,
-            font_name="Nunito",
-            font_size=sp(9),
-            color=self._muted_color,
-            size_hint=(None, None),
-            size=(dw, dp(18)),
-            pos=(dx, sy - dp(22)),
-            halign="center",
-            valign="middle",
-        )
-        self._bright_text_label.text_size = self._bright_text_label.size
-        self.add_widget(self._bright_text_label)
-
-        # Action icon labels
-        self._action_labels = []
-        center_x = dx + dw / 2.0
-        start_y = h / 2.0 + dp(10) - dp(50)
-        spacing = self.ICON_SPACING
-
-        for i, gfx in enumerate(self._action_gfx):
-            y = start_y - i * (icon_s + spacing)
-            color = getattr(self, gfx["color_attr"])
-
-            # Icon label (MaterialIcons)
-            icon_label = Label(
-                text=gfx["icon"],
-                font_name="MaterialIcons",
-                font_size=sp(18),
-                color=color,
-                size_hint=(None, None),
-                size=(icon_s, icon_s),
-                pos=(center_x - icon_s / 2.0, y - icon_s / 2.0),
-                halign="center",
-                valign="middle",
-            )
-            icon_label.text_size = icon_label.size
-            self.add_widget(icon_label)
-
-            # Text label below the icon
-            text_label = Label(
-                text=gfx["label"],
-                font_name="Nunito",
-                font_size=sp(8),
-                color=self._muted_color,
-                size_hint=(None, None),
-                size=(dw, dp(14)),
-                pos=(dx, y - icon_s / 2.0 - dp(14)),
-                halign="center",
-                valign="middle",
-            )
-            text_label.text_size = text_label.size
-            self.add_widget(text_label)
-
-            self._action_labels.append({
-                "icon_label": icon_label,
-                "text_label": text_label,
-                "color_attr": gfx["color_attr"],
-            })
-
-    # ── Position updates ───────────────────────────────────────────────
-
-    def _update_positions(self, *_args):
-        dx = self._drawer_x
-        h = Window.size[1]
-        dw = self.DRAWER_WIDTH
-        sw, sh = self._slider_size
-        icon_s = self.ICON_SIZE
-        spacing = self.ICON_SPACING
-
-        # Drawer background
-        self._drawer_bg.pos = (dx, 0)
-        self._drawer_bg.size = (dw, h)
-        self._border_line.points = [dx, dp(12), dx, h - dp(12)]
-
-        # Slider
-        sx = dx + (dw - sw) / 2.0
-        sy = h / 2.0 + dp(10)
-        self._slider_track.pos = (sx, sy)
-        self._slider_track.size = (sw, sh)
-        fill_h = sh * self._brightness / 100.0
-        self._slider_fill.pos = (sx, sy)
-        self._slider_fill.size = (sw, max(dp(7), fill_h))
-        self._slider_pos = (sx, sy)
-
-        # Brightness icon label
-        self._bright_icon_label.pos = (dx, sy + sh + dp(4))
-        # Brightness text label
-        self._bright_text_label.pos = (dx, sy - dp(22))
-
-        # Action icons
-        center_x = dx + dw / 2.0
-        start_y = h / 2.0 + dp(10) - dp(50)
-
-        for i, gfx in enumerate(self._action_gfx):
-            y = start_y - i * (icon_s + spacing)
-            gfx["bg_ellipse"].pos = (center_x - icon_s / 2.0, y - icon_s / 2.0)
-            gfx["center"] = (center_x, y)
-
-            # Update label positions
-            al = self._action_labels[i]
-            al["icon_label"].pos = (center_x - icon_s / 2.0, y - icon_s / 2.0)
-            al["text_label"].pos = (dx, y - icon_s / 2.0 - dp(14))
-
-    def _update_scrim(self, *_args):
-        self._scrim_color.a = self._scrim_alpha
-
-    def _on_brightness(self, *_args):
-        val = int(self._brightness)
-        self._brightness_text = "{}%".format(val)
-        self._bright_text_label.text = self._brightness_text
-        sh = self.SLIDER_HEIGHT
-        fill_h = sh * self._brightness / 100.0
-        self._slider_fill.size = (self._slider_size[0], max(dp(7), fill_h))
+    def _place(self, *_):
+        w = Window.size[0]
+        open_x = w - dp(MARGIN) - self.panel.width
+        hidden_x = w + dp(8)
+        self.panel.pos = (hidden_x + (open_x - hidden_x) * self._slide, dp(MARGIN))
 
     def _on_window_resize(self, _win, size):
-        w, h = size
-        self.size = (w, h)
-        self._scrim_rect.size = (w, h)
-        if not self.is_open:
-            self._drawer_x = w + self.DRAWER_WIDTH
-        self._update_positions()
-
-    # ── Theme ──────────────────────────────────────────────────────────
+        self.size = size
+        self._scrim.size = size
+        self._size_panel()
 
     def update_theme(self):
-        th = Theme()
-        self._bg_color = list(th.get_color(th.BACKGROUND_SECONDARY))[:3] + [0.95]
-        self._accent_color = th.get_color(th.ALERT_INFO)
-        self._text_color = th.get_color(th.TEXT_PRIMARY)
-        self._muted_color = th.get_color(th.TEXT_SECONDARY)
-        self._danger_color = th.get_color(th.ALERT_DANGER)
+        self._build()
+        self._show_level()
 
-        self._drawer_bg_color.rgba = self._bg_color
-        self._slider_fill_color.rgba = self._accent_color
-        self._bright_icon_label.color = self._muted_color
-        self._bright_text_label.color = self._muted_color
+    # ── brightness ──
 
-        for al in self._action_labels:
-            al["icon_label"].color = getattr(self, al["color_attr"])
-            al["text_label"].color = self._muted_color
+    def _show_level(self):
+        level = int(round(self._brightness))
+        self.panel.pct.text = "{}%".format(level)
+        self.panel.slider.set_level(level)
+        self.panel._layout()
 
-    # ── Open / Close ───────────────────────────────────────────────────
+    def _set_level(self, level):
+        self._brightness = level
+        set_brightness(int(level))
+        self._show_level()
+
+    def adjust_brightness(self, delta):
+        """Called from a knob turn while the panel is open."""
+        self._set_level(max(MIN_BRIGHTNESS, min(100, self._brightness + delta)))
+
+    # ── open / close ──
 
     def toggle(self):
-        if self.is_open:
-            self.close()
-        else:
-            self.open()
+        self.close() if self.is_open else self.open()
 
     def open(self):
         if self.is_open:
             return
+        self._build()
+        self.size = Window.size
+        self._scrim.size = Window.size
+        self._size_panel()
         self.is_open = True
         self._visible = True
         self._brightness = get_brightness()
-
+        self.panel.where.text = "PiHome  -  {}".format(get_local_ip())
+        self._show_level()
+        if self.parent is not None:
+            # Stay on top of anything added to the root since.
+            parent = self.parent
+            parent.remove_widget(self)
+            parent.add_widget(self)
         Animation.cancel_all(self)
-        target_x = Window.size[0] - self.DRAWER_WIDTH
-        anim = Animation(_drawer_x=target_x, t="out_cubic", d=0.25)
-        anim &= Animation(_scrim_alpha=0.35, t="out_cubic", d=0.25)
-        anim.start(self)
+        Animation(_slide=1.0, _scrim_alpha=0.38, t="out_cubic", d=0.25).start(self)
 
     def close(self):
         if not self.is_open:
             return
         self.is_open = False
-
         Animation.cancel_all(self)
-        target_x = Window.size[0] + self.DRAWER_WIDTH
-        anim = Animation(_drawer_x=target_x, t="in_cubic", d=0.2)
-        anim &= Animation(_scrim_alpha=0.0, t="in_cubic", d=0.2)
-
-        def _on_done(*_args):
-            self._visible = False
-
-        anim.bind(on_complete=_on_done)
+        anim = Animation(_slide=0.0, _scrim_alpha=0.0, t="in_cubic", d=0.2)
+        anim.bind(on_complete=lambda *_: setattr(self, "_visible", False))
         anim.start(self)
 
-    # ── Touch handling ─────────────────────────────────────────────────
+    # ── touches ──
 
     def on_touch_down(self, touch):
-        # ── Edge-swipe detection (drawer closed) ──
         if not self._visible:
-            w = Window.size[0]
-            if touch.x >= w - self.EDGE_ZONE:
+            if touch.x >= Window.size[0] - self.EDGE_ZONE:
                 self._edge_swipe_touch = touch.uid
                 touch.ud["charm_edge_ox"] = touch.x
-                return True  # grab the touch
-            return False
-
-        dx = self._drawer_x
-        dw = self.DRAWER_WIDTH
-
-        # Check if touch is inside the drawer
-        if dx <= touch.x <= dx + dw:
-            # Check slider — use a wider hit area for easier touch
-            sx, sy = self._slider_pos
-            sw, sh = self._slider_size
-            hit_margin = dp(20)
-            if (sx - hit_margin) <= touch.x <= (sx + sw + hit_margin) and sy <= touch.y <= sy + sh:
-                self._touch_active = True
-                self._set_brightness_from_touch(touch.y)
                 return True
-
-            # Check action icons
-            icon_s = self.ICON_SIZE
-            for gfx in self._action_gfx:
-                cx, cy = gfx["center"]
-                if abs(touch.x - cx) <= icon_s / 2.0 and abs(touch.y - cy) <= icon_s / 2.0:
-                    gfx["bg_color"].a = 0.2
-                    Clock.schedule_once(lambda dt, g=gfx: self._reset_icon_bg(g), 0.15)
-                    gfx["callback"]()
+            return False
+        if self.panel.collide_point(*touch.pos):
+            for child in self.panel.children:
+                if child.on_touch_down(touch):
                     return True
-
-            return True  # consume touch inside drawer
-
-        # Touch outside drawer — close it
+            return True
         self.close()
         return True
 
     def on_touch_move(self, touch):
-        # ── Edge-swipe tracking ──
         if self._edge_swipe_touch == touch.uid:
             ox = touch.ud.get("charm_edge_ox", touch.x)
             if ox - touch.x >= self.SWIPE_THRESHOLD:
                 self._edge_swipe_touch = None
                 self.open()
             return True
-
-        if self._touch_active:
-            self._set_brightness_from_touch(touch.y)
-            return True
+        if self._visible:
+            return super().on_touch_move(touch) or True
         return False
 
     def on_touch_up(self, touch):
-        # ── Edge-swipe cancel ──
         if self._edge_swipe_touch == touch.uid:
             self._edge_swipe_touch = None
             return True
-
-        if self._touch_active:
-            self._touch_active = False
+        if self._visible:
+            super().on_touch_up(touch)
             return True
         return False
 
-    def _set_brightness_from_touch(self, y):
-        sx, sy = self._slider_pos
-        sh = self.SLIDER_HEIGHT
-        pct = max(5, min(100, (y - sy) / sh * 100.0))
-        self._brightness = pct
-        set_brightness(int(pct))
+    # ── full-screen layers (QR, Screen off) ──
 
-    def _reset_icon_bg(self, gfx):
-        gfx["bg_color"].a = 0.06
+    @property
+    def _qr_overlay(self):
+        return self._overlay
 
-    # ── Rotary encoder support ─────────────────────────────────────────
+    def _add_overlay(self, overlay, kind):
+        self._dismiss_qr_overlay()
+        self._overlay, self._overlay_kind = overlay, kind
+        parent = self.parent
+        if parent is not None:
+            parent.add_widget(overlay)
 
-    def adjust_brightness(self, delta):
-        """Adjust brightness by delta (e.g., +5 or -5). Called from rotary turn."""
-        new_val = max(5, min(100, self._brightness + delta))
-        self._brightness = new_val
-        set_brightness(int(new_val))
+    def _dismiss_qr_overlay(self):
+        overlay, kind = self._overlay, self._overlay_kind
+        if overlay is None:
+            return
+        self._overlay = self._overlay_kind = None
+        if overlay.parent:
+            overlay.parent.remove_widget(overlay)
+        if kind == "off" and self._before_off is not None:
+            self._brightness = self._before_off
+            set_brightness(int(self._before_off))
+            self._before_off = None
 
-    # ── Actions ────────────────────────────────────────────────────────
+    # ── actions ──
+
+    def _action_screen_off(self):
+        self.close()
+
+        def go(dt):
+            self._before_off = max(MIN_BRIGHTNESS, int(self._brightness))
+            layer = _Layer()
+            with layer.canvas:
+                Color(0, 0, 0, 1)
+                Rectangle(pos=(0, 0), size=Window.size)
+            layer.on_tap = self._dismiss_qr_overlay
+            self._add_overlay(layer, "off")
+            set_brightness(0)
+        Clock.schedule_once(go, 0.25)
 
     def _action_show_qr(self):
         self.close()
         Clock.schedule_once(lambda dt: self._show_qr_overlay(), 0.25)
 
     def _show_qr_overlay(self):
-        if self._qr_overlay is not None:
+        if self._overlay is not None:
             return
-
-        ip = get_local_ip()
-        url = "http://{}:{}".format(ip, SERVER_PORT)
-
+        url = "http://{}:{}".format(get_local_ip(), SERVER_PORT)
         try:
             qr_path = QR().from_url(url, filename="charm_qr.png")
         except Exception as e:
             PIHOME_LOGGER.error("CharmWidget: QR generation failed: {}".format(e))
             return
-
-        overlay = Widget(size=Window.size, pos=(0, 0), size_hint=(None, None))
-
-        # Scrim background
-        with overlay.canvas:
-            Color(0, 0, 0, 0.75)
-            Rectangle(pos=(0, 0), size=Window.size)
-
-            # Card background
-            card_w, card_h = dp(260), dp(310)
-            card_x = (Window.size[0] - card_w) / 2.0
-            card_y = (Window.size[1] - card_h) / 2.0
-            Color(*self._bg_color[:3], 0.95)
-            RoundedRectangle(
-                pos=(card_x, card_y),
-                size=(card_w, card_h),
-                radius=[dp(12)],
-            )
-
-        # QR image
-        qr_size = dp(200)
-        qr_img = Image(
-            source=qr_path,
-            size_hint=(None, None),
-            size=(qr_size, qr_size),
-            pos=((Window.size[0] - qr_size) / 2.0, card_y + dp(70)),
-            allow_stretch=True,
-            keep_ratio=True,
-        )
-        overlay.add_widget(qr_img)
-
-        # Title
-        title = Label(
-            text="Scan to connect",
-            font_name="Nunito",
-            font_size=sp(14),
-            bold=True,
-            color=self._text_color,
-            size_hint=(None, None),
-            size=(card_w, dp(24)),
-            pos=(card_x, card_y + card_h - dp(36)),
-            halign="center",
-            valign="middle",
-        )
-        title.text_size = title.size
-        overlay.add_widget(title)
-
-        # URL text
-        url_label = Label(
-            text=url,
-            font_name="Nunito",
-            font_size=sp(10),
-            color=self._accent_color,
-            size_hint=(None, None),
-            size=(card_w, dp(20)),
-            pos=(card_x, card_y + dp(38)),
-            halign="center",
-            valign="middle",
-        )
-        url_label.text_size = url_label.size
-        overlay.add_widget(url_label)
-
-        # Dismiss hint
-        hint = Label(
-            text="Tap anywhere to dismiss",
-            font_name="Nunito",
-            font_size=sp(8),
-            color=self._muted_color,
-            size_hint=(None, None),
-            size=(card_w, dp(16)),
-            pos=(card_x, card_y + dp(14)),
-            halign="center",
-            valign="middle",
-        )
-        hint.text_size = hint.size
-        overlay.add_widget(hint)
-
-        # Dismiss on touch
-        def dismiss_qr(instance, touch):
-            self._dismiss_qr_overlay()
-            return True
-
-        overlay.bind(on_touch_down=dismiss_qr)
-
-        self._qr_overlay = overlay
-
-        # Add to root window's parent (same level as CHARM)
-        parent = self.parent
-        if parent:
-            parent.add_widget(overlay)
-
-    def _dismiss_qr_overlay(self):
-        if self._qr_overlay is None:
-            return
-        if self._qr_overlay.parent:
-            self._qr_overlay.parent.remove_widget(self._qr_overlay)
-        self._qr_overlay = None
+        c = self._colors
+        W, H = Window.size
+        cw, ch = dp(320), dp(372)
+        cx, cy = (W - cw) / 2.0, (H - ch) / 2.0
+        layer = _Layer()
+        with layer.canvas:
+            Color(0, 0, 0, 0.55)
+            Rectangle(pos=(0, 0), size=(W, H))
+            Color(*c["line"])
+            RoundedRectangle(pos=(cx, cy), size=(cw, ch), radius=[dp(24)])
+            Color(*_alpha(c["panel"], 1))
+            RoundedRectangle(pos=(cx + dp(1), cy + dp(1)), size=(cw - dp(2), ch - dp(2)), radius=[dp(23)])
+            Color(1, 1, 1, 1)
+            RoundedRectangle(pos=(cx + (cw - dp(212)) / 2.0, cy + dp(74)), size=(dp(212), dp(212)),
+                             radius=[dp(16)])
+        title = _Text("Control from a phone", c["text"], 20)
+        sub = _Text("Scan with the phone's camera", c["muted"], 13, extra=False)
+        link = _Text(url, c["accent"], 14)
+        hint = _Text("Tap anywhere to close", c["muted"], 12, extra=False)
+        title.pos = (cx + (cw - title.width) / 2.0, cy + ch - dp(22) - title.height)
+        sub.pos = (cx + (cw - sub.width) / 2.0, title.y - sub.height)
+        link.pos = (cx + (cw - link.width) / 2.0, cy + dp(42))
+        hint.pos = (cx + (cw - hint.width) / 2.0, cy + dp(18))
+        img = Image(source=qr_path, size_hint=(None, None), size=(dp(196), dp(196)),
+                    pos=(cx + (cw - dp(196)) / 2.0, cy + dp(82)), allow_stretch=True, keep_ratio=True)
+        for w in (img, title, sub, link, hint):
+            layer.add_widget(w)
+        layer.on_tap = self._dismiss_qr_overlay
+        self._add_overlay(layer, "qr")
 
     def _action_restart_pihome(self):
         self.close()
@@ -598,12 +497,9 @@ class CharmWidget(Widget):
             PIHOME_LOGGER.info("CharmWidget: Restarting PiHome")
             PIHOME_SCREEN_MANAGER.goto("_shutdown")
 
-        MSGBOX_FACTORY.show(
-            "Restart PiHome",
-            "Restart the PiHome service?",
-            0, 1, MSGBOX_BUTTONS["YES_NO"],
-            on_yes=do_restart,
-        )
+        MSGBOX_FACTORY.show("Restart PiHome?", "The app closes and opens again. It takes about a minute.",
+                            0, MSGBOX_TYPES["WARNING"], MSGBOX_BUTTONS["YES_NO"],
+                            on_yes=do_restart, yes_label="Restart", no_label="Cancel")
 
     def _action_reboot(self):
         self.close()
@@ -612,20 +508,34 @@ class CharmWidget(Widget):
             import subprocess
             PIHOME_LOGGER.info("CharmWidget: Rebooting system")
             try:
-                subprocess.Popen(
-                    ["sudo", "reboot"],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                )
+                subprocess.Popen(["sudo", "reboot"], stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
             except Exception as e:
                 PIHOME_LOGGER.error("CharmWidget: Reboot failed: {}".format(e))
 
-        MSGBOX_FACTORY.show(
-            "Reboot System",
-            "Reboot the Raspberry Pi? PiHome will restart automatically.",
-            0, 1, MSGBOX_BUTTONS["YES_NO"],
-            on_yes=do_reboot,
-        )
+        MSGBOX_FACTORY.show("Reboot the Pi?", "The whole Pi restarts and PiHome comes back on its own. "
+                            "It takes a couple of minutes.",
+                            0, MSGBOX_TYPES["ERROR"], MSGBOX_BUTTONS["YES_NO"],
+                            on_yes=do_reboot, yes_label="Reboot", no_label="Cancel")
+
+
+class _Layer(Widget):
+    """A full-window layer that eats every touch and closes on a tap."""
+
+    def __init__(self, **kw):
+        super().__init__(size_hint=(None, None), size=Window.size, pos=(0, 0), **kw)
+        self.on_tap = None
+
+    def on_touch_down(self, touch):
+        return True
+
+    def on_touch_move(self, touch):
+        return True
+
+    def on_touch_up(self, touch):
+        if self.on_tap:
+            Clock.schedule_once(lambda dt: self.on_tap(), 0)
+        return True
 
 
 CHARM = CharmWidget()

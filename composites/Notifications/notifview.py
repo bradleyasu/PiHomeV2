@@ -99,3 +99,36 @@ def step_front(notes, front_id, direction):
 
 def more_label(more):
     return "+%d more" % more if more > 0 else ""
+
+
+# ── the list panel ──────────────────────────────────────────────────────────
+
+COLLAPSED = 3              # notifications shown before "Show N earlier"
+
+
+def list_view(notes, front_id=None, show_all=False, collapsed=COLLAPSED):
+    """What the panel lists: ([(notification, open), ...], hidden).
+
+    Newest first. The selected one (``front_id``, else the newest) is drawn
+    open with its buttons; the rest are one-line rows. Only the first
+    ``collapsed`` are listed until ``show_all``; ``hidden`` counts the rest.
+    A selection past the fold lists everything, so it is never hidden.
+    """
+    ordered = newest_first(notes)
+    if not ordered:
+        return [], 0
+    i = _front_index(ordered, front_id)
+    if i >= collapsed:
+        show_all = True
+    shown = ordered if show_all else ordered[:collapsed]
+    return [(n, k == i) for k, n in enumerate(shown)], len(ordered) - len(shown)
+
+
+def earlier_label(hidden):
+    return "Show %d earlier" % hidden if hidden > 0 else ""
+
+
+def kicker_of(n):
+    """Small capitals line above an open notification's title: who sent it."""
+    src = str((n or {}).get("source") or "").strip()
+    return src.upper()[:28]

@@ -495,7 +495,7 @@ class CocktailScreen(PiHomeScreen):
         ti_wrapper.bind(pos=_ti_bg, size=_ti_bg)
         Clock.schedule_once(lambda dt: _ti_bg(), 0)
 
-        ti = PiTextInput(hint_text="Search cocktails…", multiline=False)
+        ti = PiTextInput(hint_text="Search cocktails…", multiline=False, kb_action="Search")
         ti.background_color = (0, 0, 0, 0)   # transparent — wrapper paints bg
         # The PiHomeKeyboard ↵ key sets focus=False but does NOT fire
         # on_text_validate. Hook focus→False to trigger the search instead.

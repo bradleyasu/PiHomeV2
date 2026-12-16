@@ -1084,7 +1084,7 @@ Reusable widgets in the `components/` directory:
 
 | Component | Import | Purpose |
 |-----------|--------|---------|
-| `PiTextInput` | `from components.Keyboard.keyboard import PiTextInput` | Text input with on-screen virtual keyboard (use instead of Kivy `TextInput` for touch/Pi) |
+| `PiTextInput` | `from components.Keyboard.keyboard import PiTextInput` | Text input with on-screen virtual keyboard (use instead of Kivy `TextInput` for touch/Pi). Optional `kb_label` (field name shown above the keys, "Message") and `kb_action` (word on the main key, "Send"; default Done). The main key fires `on_text_validate` on a one-line field |
 | `CircleButton` | `from components.Button.circlebutton import CircleButton` | Circular icon button with ripple animation |
 | `NetworkImage` | `from components.Image.networkimage import NetworkImage` | Image widget that loads from a URL |
 | `Toast` | `from util.helpers import toast` | Notification popup: `toast("msg", "info", 3)` |

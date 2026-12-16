@@ -1055,7 +1055,7 @@ class NanoleafScreen(PiHomeScreen):
         ))
 
         ip_input = PiTextInput(
-            hint_text="192.168.1.50",
+            hint_text="192.168.1.50", kb_label="IP address",
             font_size=sp(14),
             size_hint_y=None, height=dp(40),
             multiline=False,

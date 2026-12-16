@@ -187,6 +187,9 @@ class PiHomeScreenManager(ScreenManager):
             return None
 
     def _rotary_handler(self, direction, pressed):
+        if CHARM._qr_overlay is not None:
+            CHARM._dismiss_qr_overlay()   # the QR card or Screen off: any knob use wakes
+            return
         if self._pinpad is not None:
             self._pinpad.knob_turn(direction)
             return
