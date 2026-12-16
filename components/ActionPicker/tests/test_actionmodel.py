@@ -238,5 +238,41 @@ class QuestionTest(unittest.TestCase):
                                       "on_no": {"type": "event", "required": False, "label": "If no"}})[1]["label"],
                          "If no")
 
+
+class TimerNameTest(unittest.TestCase):
+    def test_sentences(self):
+        self.assertEqual(m.describe_action({"type": "timer", "label": "25 min timer", "duration": 1500}),
+                         "Start a 25 min timer")
+        self.assertEqual(m.describe_action({"type": "timer", "label": "Pasta", "duration": 600}),
+                         'Start a 10 min timer called "Pasta"')
+        self.assertEqual(m.describe_action({"type": "timer", "label": "", "duration": 90}),
+                         "Start a 1.5 min timer")
+
+    def test_named_choice_round_trip(self):
+        choices = m.timer_choices()
+        ten = next(i for i, c in enumerate(choices) if c["event"].get("duration") == 600)
+        self.assertEqual(m.default_name(choices[ten]), "10 min timer")
+        picked = m.compose(choices[ten], {"label": "Pasta"})
+        self.assertEqual(picked["event"]["label"], "Pasta")
+        index, values, n = m.match_event(choices, picked["event"])
+        self.assertEqual((index, values, n), (ten, {"label": "Pasta"}, None))
+        # An unnamed preset still matches exactly, with no name carried.
+        self.assertEqual(m.match_event(choices, choices[ten]["event"])[:2], (ten, {}))
+
+    def test_named_custom_length(self):
+        choices = m.timer_choices()
+        custom = next(i for i, c in enumerate(choices) if c.get("ask"))
+        event = {"type": "timer", "label": "Tea", "duration": 240}
+        index, values, n = m.match_event(choices, event)
+        self.assertEqual((index, values, n), (custom, {"label": "Tea"}, 4))
+        plain = {"type": "timer", "label": "4 min timer", "duration": 240}
+        self.assertEqual(m.match_event(choices, plain), (custom, {}, 4))
+
+    def test_name_ask_allows_blank(self):
+        spec = m.name_ask(m.timer_choices()[0]["name"])
+        self.assertTrue(m.ask_ok(spec, ""))
+        self.assertFalse(m.ask_ok(spec, "x" * 41))
+
+
 if __name__ == "__main__":
     unittest.main()

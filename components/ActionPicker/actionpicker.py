@@ -263,13 +263,26 @@ class ActionPicker(BoxLayout):
         self._extras = extras
         self._extras_box.clear_widgets()
         self._extra_rows = []
-        for extra in extras:
+        item = self.selected_base()
+        rows = list(extras)
+        if item is not None and item.get("name") and self.ask is not None:
+            rows.insert(0, {"field": item["name"]["field"], "kind": "name", "label": "Name"})
+        for extra in rows:
             row = ExtraRow(orientation="horizontal", size_hint_y=None, height=EXTRA_ROW_H,
                            padding=(dp(14), 0, dp(10), 0), spacing=dp(10))
             paint(row, c["card"], dp(12))
             row.add_widget(label(extra["label"], c, size=13, color="muted",
                                  size_hint_x=None, width=dp(116)))
-            if extra["kind"] == "bool":
+            if extra["kind"] == "name":
+                custom = self._values.get(extra["field"])
+                shown = custom or am.default_name(item) or "Add a name"
+                row.add_widget(label(shown, c, size=14, bold=bool(custom),
+                                     shorten=True, shorten_from="right"))
+                row.add_widget(Label(text=glyph("edit"), font_name="MaterialIcons",
+                                     font_size=dp(18), color=c["muted"],
+                                     size_hint_x=None, width=dp(22)))
+                row.tap_callback = self.rename
+            elif extra["kind"] == "bool":
                 row.add_widget(Widget())
                 switch = RowSwitch(size=(dp(46), dp(26)), size_hint=(None, None),
                                    pos_hint={"center_y": 0.5})
@@ -289,13 +302,30 @@ class ActionPicker(BoxLayout):
                 row.tap_callback = lambda e=extra: self.open_followup(e)
             self._extra_rows.append(row)
             self._extras_box.add_widget(row)
-        n = len(extras)
+        n = len(rows)
         self._extras_box.height = n * EXTRA_ROW_H + max(0, n - 1) * dp(6)
         self._extras_box.opacity = 1 if n else 0
 
     def _set_value(self, field, value):
         self._values[field] = value
         self._changed()
+
+    def rename(self):
+        """Name the picked choice (a timer) on the keyboard; blank puts the default back."""
+        item = self.selected_base()
+        if item is None or not item.get("name") or self.ask is None:
+            return
+        field = item["name"]["field"]
+
+        def done(text, f=field):
+            text = am.ascii_text(text or "").strip()[:am.NAME_MAX]
+            if text and text != am.default_name(self.selected_base() or item):
+                self._values[f] = text
+            else:
+                self._values.pop(f, None)
+            self._show_extras(self._extras)
+            self._changed()
+        self.ask(am.name_ask(item["name"]), self._values.get(field) or "", done)
 
     def open_followup(self, extra):
         """Pick a follow-up on a page of its own: the same picker, one level down."""

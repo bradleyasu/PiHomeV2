@@ -61,13 +61,40 @@ def ascii_text(text):
     return "".join(ch if 32 <= ord(ch) < 127 else "?" for ch in str(text or ""))
 
 
-def choice(label, verb, glyph, event, description=None, ask=None):
+def choice(label, verb, glyph, event, description=None, ask=None, name=None):
+    """One tile. ``name`` = {"field", "title"}: the user may rename it (a
+    timer's label), shown as a Name row under the tiles."""
     out = {"label": ascii_text(label), "verb": ascii_text(verb), "glyph": glyph,
            "event": event, "description": ascii_text(description or label)}
     ask = clean_ask(ask, event)
     if ask:
         out["ask"] = ask
+    name = clean_name(name)
+    if name:
+        out["name"] = name
     return out
+
+
+NAME_MAX = 40
+
+
+def clean_name(name):
+    if not isinstance(name, dict) or not isinstance(name.get("field"), str):
+        return None
+    return {"field": name["field"], "title": ascii_text(name.get("title") or "Name")}
+
+
+def name_ask(name):
+    """The keyboard spec for a Name row: up to NAME_MAX characters, blank = default."""
+    return {"field": name["field"], "kind": ASK_TEXT, "scale": 1, "min": 0, "max": NAME_MAX,
+            "title": name["title"], "unit": "", "label": "{n}", "description": "",
+            "verb": "", "set": {}}
+
+
+def default_name(item):
+    """What a nameable choice is called unless renamed ("25 min timer")."""
+    name = item.get("name")
+    return str(item["event"].get(name["field"]) or "") if name else ""
 
 
 def all_kinds():
@@ -142,7 +169,12 @@ def timer_choices():
     out.append(choice("Custom", "Pick a length", "edit",
                       {"type": "timer", "label": "", "duration": 0}, "Start a timer",
                       ask=TIMER_ASK))
+    for item in out:
+        item["name"] = dict(TIMER_NAME)
     return out
+
+
+TIMER_NAME = {"field": "label", "title": "Timer name"}
 
 
 def screen_choices(with_value=True):
@@ -246,6 +278,8 @@ def ask_ok(ask, n):
 
 def ask_hint(ask):
     if ask.get("kind") == ASK_TEXT:
+        if not ask["min"]:
+            return "Up to %s characters. Leave it blank for the default" % format_number(ask["max"])
         return "Up to %s characters" % format_number(ask["max"])
     return "From %s to %s" % (format_number(ask["min"]), format_number(ask["max"]))
 
@@ -353,7 +387,9 @@ def match_event(choices, event):
         base, ask = item["event"], item.get("ask")
         if base.get("type") != event.get("type"):
             continue
-        keys = [k for k in base if not (ask and (k == ask["field"] or k in ask["set"]))]
+        named = (item.get("name") or {}).get("field")
+        keys = [k for k in base if not (ask and (k == ask["field"] or k in ask["set"]))
+                and k != named]
         if any(event.get(k) != base[k] for k in keys):
             continue
         n = None
@@ -371,6 +407,11 @@ def match_event(choices, event):
     ask = choices[i].get("ask")
     skip = set(base) | ({ask["field"]} | set(ask["set"]) if ask else set())
     values = {k: v for k, v in event.items() if k not in skip}
+    named = (choices[i].get("name") or {}).get("field")
+    if named:
+        filled = apply_ask(choices[i], n) if ask and n is not None else choices[i]
+        if event.get(named) and event.get(named) != filled["event"].get(named):
+            values[named] = event[named]
     return i, values, n
 
 
@@ -432,8 +473,16 @@ def describe_action(event, names=None):
         app = event.get("app", "")
         return ascii_text(f"Open {names.get(app) or app.lstrip('_').capitalize()}")
     if etype == "timer":
-        label = event.get("label") or "timer"
-        return ascii_text(f"Start a {label}")
+        label = str(event.get("label") or "").strip()
+        try:
+            minutes = float(event.get("duration") or 0) / 60
+        except (TypeError, ValueError):
+            minutes = 0
+        length = (format_number(int(minutes) if minutes == int(minutes) else round(minutes, 1))
+                  + " min timer") if minutes > 0 else "timer"
+        if not label or label.lower() in (length.lower(), "timer"):
+            return ascii_text(f"Start a {length}")
+        return ascii_text(f"Start a {length} called \"{label}\"")
     if etype == "brightness":
         level = event.get("level")
         if isinstance(level, str) and level.startswith("$"):

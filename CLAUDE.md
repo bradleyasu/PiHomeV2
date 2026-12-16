@@ -626,7 +626,7 @@ sound, Show a message). A screen adds a kind of its own from its manifest:
 ```
 
 `screens/MyScreen/actions.py` defines `choices()` (a list of `{"label", "verb", "glyph",
-"event", "description"?, "ask"?}`, built from live data, each `event` one of your screen's
+"event", "description"?, "ask"?, "name"?}`, built from live data, each `event` one of your screen's
 events) and optionally `describe(event)` (a stored event of one of your `types` as a sentence,
 or None). The kind's icon and tint come from the manifest's `glyph`/`category`; `label`
 defaults to the screen's. `types` maps a stored event back to your kind (to reopen the picker
@@ -650,7 +650,11 @@ Two things the picker does for any action, driven by data (`actionmodel.py`):
   "description": "Start a {n} min timer", "set": {"label": "{n} min timer"}}` makes a tile that
   opens a number keypad; the typed number x `scale` goes in `field`, `set` fills other keys.
   `"kind": "text"` asks for words on the keyboard instead (`max` characters, default 80), and
-  `verb` replaces the tile's "Custom". The Timer kind's "Custom" tile (`TIMER_ASK`) and Show a
+  `verb` replaces the tile's "Custom". `"name": {"field": "label", "title": "Timer name"}` lets
+  the user rename a choice: a Name row on the wall (keyboard; blank keeps the event's own
+  value), an optional name field on the phone, and `match_event` keeps the name when an
+  automation is reopened (every Timer tile has one, `TIMER_NAME`).
+  The Timer kind's "Custom" tile (`TIMER_ASK`) and Show a
   message's "Ask a question" (`QUESTION_ASK`: a Yes / No alert whose `on_yes`/`on_no` become
   follow-up rows) are the references. Hosts pass `ask=` to the
   picker (`components/ActionPicker/keypad.py` `ask_number` for one with no editor of its own);
