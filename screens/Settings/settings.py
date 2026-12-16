@@ -309,6 +309,11 @@ class SettingsSheet(FloatLayout):
             btn.parent.remove_widget(btn)
             btn.size_hint = (1, 1)
             self.ids.inline_btns.add_widget(btn)
+        # The spacer and the emptied button row would still take a gap each,
+        # pushing the heading up against the card's top edge.
+        for w in (self.ids.bottom_spacer, self.ids.bottom_row):
+            if w.parent is not None:
+                w.parent.remove_widget(w)
         self._place()
 
     def _place(self, *_):
@@ -319,7 +324,8 @@ class SettingsSheet(FloatLayout):
         else:
             # Short, at the top: the on-screen keyboard takes the bottom ~270dp.
             lines = max(1, min(3, len(self.help) // 95 + 1)) if self.help else 0
-            ch = dp(36) + dp(14) + dp(30) + dp(56) + dp(10) * 3 + dp(17) * lines
+            # padding + kicker + heading + field + 3 gaps + the help (>= 18dp a line)
+            ch = dp(36) + dp(14) + dp(30) + dp(56) + dp(10) * 3 + dp(18) * lines
             self.card_size = [w - dp(32), ch]
             self.card_pos = [dp(16), h - dp(12) - ch]
 
