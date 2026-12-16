@@ -45,5 +45,15 @@ class SettingCardTest(unittest.TestCase):
         self.assertFalse(setting_card(s, "")["is_set"])
 
 
+class RuleKeyTest(unittest.TestCase):
+    def test_rule_without_id_uses_the_store_key(self):
+        from events.webappevents import rule_key
+
+        class Store:
+            _key_fn = staticmethod(lambda r: f"{r.get('device') or '*'}|{r.get('command')}")
+        self.assertEqual(rule_key(Store(), {"command": "lid_open"}), "*|lid_open")
+        self.assertEqual(rule_key(Store(), {"id": "abc", "command": "x"}), "abc")
+
+
 if __name__ == "__main__":
     unittest.main()

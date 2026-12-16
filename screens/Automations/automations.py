@@ -200,6 +200,11 @@ class AutomationsScreen(PiHomeScreen):
         for info, store in sources:
             for rule in self._rules(store):
                 card = am.card(info, rule, store.describe(rule), self._action_text(rule))
+                if not card["id"]:
+                    # Rules keyed by something else (Bluetooth: device|command) have no
+                    # id; the store finds them by that key, so each card stays distinct.
+                    key_fn = getattr(store, "_key_fn", None)
+                    card["id"] = str(key_fn(rule)) if key_fn else ""
                 cards.append(card)
                 self._rule_index[(info["key"], card["id"])] = (info, store, rule)
         self._cards = am.sort_cards(cards)

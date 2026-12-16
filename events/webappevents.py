@@ -482,6 +482,30 @@ def _source(store, manifests):
     return info
 
 
+def _names(manifests):
+    """Display names an action may name (apps, HA entities), as Automations uses."""
+    names = {m["id"]: m["label"] for m in manifests.values() if m.get("id") and m.get("label")}
+    try:
+        from services.homeassistant.homeassistant import HOME_ASSISTANT
+        states = getattr(HOME_ASSISTANT, "current_states", None) or {}
+        for entity_id, st in (states.items() if isinstance(states, dict) else []):
+            name = ((st or {}).get("attributes") or {}).get("friendly_name")
+            if name:
+                names[entity_id] = name
+    except Exception:
+        pass
+    return names
+
+
+def rule_key(store, rule):
+    """A rule's id, or the store's own key for it when rules have none (Bluetooth's device|command)."""
+    rid = str(rule.get("id") or "")
+    if rid:
+        return rid
+    key_fn = getattr(store, "_key_fn", None)
+    return str(key_fn(rule)) if key_fn else ""
+
+
 class WebAutomationsEvent(PihomeEvent):
     """The Automations overview: one card per rule, as the wall draws them."""
 
@@ -491,9 +515,11 @@ class WebAutomationsEvent(PihomeEvent):
         super().__init__()
 
     def execute(self):
+        from components.ActionPicker.actionmodel import describe_action
         from screens.Automations import automodel
         from util.rulestore import RULE_STORES
         manifests = _manifests_by_dir()
+        names = _names(manifests)
         sources, cards = [], []
         for store in RULE_STORES.values():
             try:
@@ -507,7 +533,10 @@ class WebAutomationsEvent(PihomeEvent):
             sources.append(source)
             for rule in rules:
                 try:
-                    c = automodel.card(source, rule, store.describe(rule), store.describe_action(rule))
+                    action = describe_action(rule.get("event"), names) if isinstance(rule.get("event"), dict) \
+                        else store.describe_action(rule)
+                    c = automodel.card(source, rule, store.describe(rule), action)
+                    c["id"] = rule_key(store, rule)
                 except Exception as e:
                     PIHOME_LOGGER.error(f"web: could not describe a {store.key} rule: {e}")
                     continue

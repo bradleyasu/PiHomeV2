@@ -140,6 +140,13 @@ class MyHttpRequestHandler(http.server.SimpleHTTPRequestHandler):
             self.send_error(415, "Not an image file")
             return
 
+        if "thumb=1" in query.split("&"):
+            # The web app's photo grid: a small JPEG, made once (services/uploads/thumbs.py).
+            from services.uploads.thumbs import thumbnail
+            thumb = thumbnail(file_path)
+            if thumb is not None:
+                file_path, mime_type = thumb, "image/jpeg"
+
         try:
             with open(file_path, "rb") as f:
                 data = f.read()
@@ -165,7 +172,7 @@ class MyHttpRequestHandler(http.server.SimpleHTTPRequestHandler):
         from urllib.parse import unquote
         from services.uploads.uploads import UPLOADS
 
-        subpath = subpath.split("?", 1)[0]
+        subpath, _, query = subpath.partition("?")
         parts = subpath.split("/", 1)
         if len(parts) != 2:
             self.send_error(404, "Upload not found")
@@ -181,6 +188,13 @@ class MyHttpRequestHandler(http.server.SimpleHTTPRequestHandler):
         if not (mime_type and mime_type.startswith("image/")):
             self.send_error(415, "Not an image file")
             return
+
+        if "thumb=1" in query.split("&"):
+            # The web app's photo grid: a small JPEG, made once (services/uploads/thumbs.py).
+            from services.uploads.thumbs import thumbnail
+            thumb = thumbnail(file_path)
+            if thumb is not None:
+                file_path, mime_type = thumb, "image/jpeg"
 
         try:
             with open(file_path, "rb") as f:
