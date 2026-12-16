@@ -19,7 +19,7 @@ def build(kind, exclude_app=None, messages=None, with_value=True):
             from composites.HomeAssistant.hadevicecard import load_ha_favorites
             from services.homeassistant.homeassistant import HOME_ASSISTANT
             states = getattr(HOME_ASSISTANT, "current_states", None) or []
-            return am.ha_choices(load_ha_favorites(), states)
+            return am.ha_choices(load_ha_favorites(), states) + _climate_choices(states)
         if kind == am.KIND_APP:
             from composites.AppMenu import appmodel as menu
             apps = [(e.id, e.label, e.glyph) for e in
@@ -81,3 +81,20 @@ def extras_for(event_type, done):
         extras = am.extras_of(definition(event_type))
         Clock.schedule_once(lambda dt: done(extras), 0)
     threading.Thread(target=work, daemon=True, name="actionpicker-def").start()
+
+
+def _climate_choices(states):
+    """Set the thermostat, its modes and the water heater's modes (the same
+    entities as the Home chips)."""
+    try:
+        from composites.HomeAssistant import climatemodel as cm
+        from util.configuration import CONFIG
+        if isinstance(states, list):
+            states = {s.get("entity_id"): s for s in states if isinstance(s, dict)}
+        thermostat = cm.pick(states, "climate", CONFIG.get("homeassistant", "thermostat", ""))
+        water = cm.pick(states, "water_heater", CONFIG.get("homeassistant", "water_heater", ""))
+        return [am.choice(label, verb, glyph, event, description, ask)
+                for label, verb, glyph, event, description, ask in cm.choices(states, thermostat, water)]
+    except Exception as e:
+        PIHOME_LOGGER.error(f"Action picker: thermostat choices failed: {e}")
+        return []

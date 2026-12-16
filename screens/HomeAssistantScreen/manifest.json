@@ -31,9 +31,56 @@
             "desc": "You can typically get this in your Profile on Home Assistant.",
             "section": "homeassistant",
             "key": "token"
+        },
+        {
+            "type": "title",
+            "title": "On Home"
+        },
+        {
+            "type": "string",
+            "title": "Thermostat",
+            "desc": "Entity id of the thermostat for the Home chip and panel, like climate.living_room. Leave empty to use the first one",
+            "section": "homeassistant",
+            "key": "thermostat",
+            "automate": false
+        },
+        {
+            "type": "string",
+            "title": "Water heater",
+            "desc": "Entity id of the water heater for the Hot water chip, like water_heater.tank. Leave empty to use the first one that's online",
+            "section": "homeassistant",
+            "key": "water_heater",
+            "automate": false
         }
     ],
     "services": [
         "favwidgets"
+    ],
+    "widgets": [
+        {
+            "id": "ha.thermostat",
+            "label": "Thermostat",
+            "description": "The temperature inside and what the thermostat is doing; hold for Cooler, Warmer and mode",
+            "template": "stat",
+            "provider": "widgets.thermostat_widget",
+            "priority": 40
+        },
+        {
+            "id": "ha.thermostat_panel",
+            "label": "Thermostat",
+            "description": "The temperature inside in big type, with Cooler, Warmer and mode buttons",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.thermostat_panel",
+            "priority": 40
+        },
+        {
+            "id": "ha.hotwater",
+            "label": "Hot water",
+            "description": "Hot water left and the water heater's mode; hold to switch to Eco or High demand",
+            "template": "stat",
+            "provider": "widgets.hotwater_widget",
+            "priority": 60
+        }
     ]
 }

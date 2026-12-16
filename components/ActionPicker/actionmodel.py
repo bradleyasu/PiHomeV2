@@ -549,6 +549,10 @@ def describe_action(event, names=None):
         return ascii_text(f"Set brightness to {level}%")
     if etype == "homeassistant":
         entity = event.get("entity_id", "")
+        from composites.HomeAssistant import climatemodel
+        text = climatemodel.describe(event, names)
+        if text:
+            return ascii_text(text)
         verb = _HA_VERBS.get(event.get("state"), str(event.get("state") or "Set").capitalize())
         name = names.get(entity) or entity.split(".", 1)[-1].replace("_", " ").capitalize()
         return ascii_text(f"{verb} {name}")

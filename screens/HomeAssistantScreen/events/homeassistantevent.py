@@ -5,12 +5,15 @@ from services.homeassistant.homeassistant import HOME_ASSISTANT
 
 class HomeAssistantEvent(PihomeEvent):
     type = "homeassistant"
-    def __init__(self, entity_id, state = "", data = {}, method = "set", **kwargs):
+    def __init__(self, entity_id, state = "", data = {}, method = "set", temperature=None, **kwargs):
         super().__init__()
         self.entity_id = entity_id
         self.state = state
         self.data = data
         self.method = method
+        # A thermostat temperature typed in the action picker (an ``ask`` fills
+        # one top-level field); merged into the service data in execute().
+        self.temperature = temperature
         if self.entity_id and "." in self.entity_id:
             self.domain = entity_id.split(".")[0]
 
@@ -32,6 +35,13 @@ class HomeAssistantEvent(PihomeEvent):
         except:
             print("Error converting state to dictionary")
 
+        if self.temperature not in (None, ""):
+            if not isinstance(self.data, dict):
+                self.data = {}
+            try:
+                self.data["temperature"] = float(self.temperature)
+            except (TypeError, ValueError):
+                pass
         if self.method == "set":
             response = HOME_ASSISTANT.update_service(self.domain, self.state, self.entity_id, self.data)
         elif self.method == "get":

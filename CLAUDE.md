@@ -806,7 +806,10 @@ class StatusWidget(HomeWidgetProvider):
   ticks, taps, edit mode). Reference: `screens/Bus/widgets/panel_widget.py` (it also
   fetches live positions for one route, once a minute, only while visible);
   `screens/Spotify/widgets/panel_widget.py` (art + progress);
-  `screens/Bus/widgets/map_widget.py` (map) and `leaveby_widget.py` (labelled actions).
+  `screens/Bus/widgets/map_widget.py` (map) and `leaveby_widget.py` (labelled actions);
+  `screens/HomeAssistantScreen/widgets/` (thermostat chip + panel and hot water from Home
+  Assistant states, payloads in `composites/HomeAssistant/climatemodel.py`: presses show a
+  guessed state at once, shared by chip and panel, and Cooler/Warmer runs are sent as one call).
 - Keep the mapping from service state to payload a **pure function** and unit-test it
   (`screens/BambuLab/widgets/print_widget.py` + `tests/test_widget.py`).
 - Import the screen's service **lazily inside methods** (`_service()`), and only poll in
