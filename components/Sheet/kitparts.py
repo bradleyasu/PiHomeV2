@@ -34,6 +34,10 @@ def _line(text, c, size, color="text", extra=True, **kw):
 def pill(c, text, icon, cb, kind="quiet", height=dp(44)):
     if kind == "accent":
         fill, fg = c["accent"], c["on_accent"]
+    elif kind == "danger":
+        fill, fg = with_alpha(c["danger"], 0.16), c["danger"]
+    elif kind == "dangerfill":
+        fill, fg = c["danger"], c["on_accent"]
     else:
         fill, fg = with_alpha(c["text"], 0.10), c["text"]
     b = KitButton(text=text, glyph=glyph(icon) if icon else "", height=height, fill_color=fill,

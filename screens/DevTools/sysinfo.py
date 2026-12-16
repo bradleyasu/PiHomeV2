@@ -1,5 +1,6 @@
 import os
 import platform
+import re
 import subprocess
 import time
 
@@ -103,3 +104,68 @@ def get_local_ip():
         return ip
     except Exception:
         return "0.0.0.0"
+
+
+# ── Added for the Status page ──
+
+_APP_START = time.time()   # screens are imported at startup, so this is PiHome's start
+
+
+def get_throttled():
+    """The firmware's throttle flags as an int, or None off a Pi."""
+    try:
+        out = subprocess.run(["vcgencmd", "get_throttled"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=3).stdout.decode("utf-8")
+        return int(out.strip().split("=")[-1], 16)
+    except Exception:
+        return None
+
+
+def get_load():
+    """The 1-minute load average, or None."""
+    try:
+        return os.getloadavg()[0]
+    except Exception:
+        return None
+
+
+def get_cores():
+    return os.cpu_count() or 0
+
+
+def get_uptime_seconds():
+    try:
+        with open("/proc/uptime", "r") as f:
+            return float(f.readline().split()[0])
+    except Exception:
+        return None
+
+
+def get_app_seconds():
+    return time.time() - _APP_START
+
+
+def get_version():
+    """{'hash', 'ago', 'subject'} of the running checkout, or {}."""
+    try:
+        out = subprocess.run(["git", "log", "-1", "--format=%h%x1f%cr%x1f%s"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, timeout=5).stdout.decode("utf-8", "replace")
+        h, ago, subject = out.strip().split("\x1f", 2)
+        return {"hash": h, "ago": ago, "subject": subject}
+    except Exception:
+        return {}
+
+
+def read_log(path, max_bytes=400 * 1024):
+    """The end of the PiHome log (it starts fresh each run)."""
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - max_bytes))
+            data = f.read().decode("utf-8", "replace")
+        if size > max_bytes:
+            data = data.split("\n", 1)[-1]
+        return re.sub(r"\x1b\[[0-9;]*m", "", data)
+    except Exception:
+        return ""
