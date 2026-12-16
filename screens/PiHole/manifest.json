@@ -8,7 +8,7 @@
     "category": "devices",
     "iconStyle": "brand",
     "settingsLabel": "Pi-Hole",
-    "description": "",
+    "description": "Pause blocking, see what Pi-hole blocked and allow it, busiest devices",
     "hidden": false,
     "icon": "screens/PiHole/icon.png",
     "index": 8,
