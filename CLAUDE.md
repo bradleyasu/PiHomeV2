@@ -1202,6 +1202,7 @@ Use these as examples when building new screens:
 - **TaskManagerScreen** (`screens/TaskManagerScreen/`) — persisted list with custom row widget + delete confirm
 - **Home** (`screens/Home/`) — Animations, gestures, multiple widgets, wallpaper management
 - **Spotify** (`screens/Spotify/`) — Playing / Up next / Library from a Kivy-free view model (`spview.py`, tests in `tests/test_view.py`) drawn by `spwidgets.py`; an always-on service that polls only while the screen or a Home widget wants it (`want(key, fast, slow)`), caches covers under `cache/spotify_art/` and backs off on 429s; a Play on sheet for speakers; two-scan QR connect (trust PiHome's certificate, then approve in Spotify); a Home chip whose peek has previous/pause/next `actions`, and a Now playing panel with `art`
+- **Vestaboard** (`screens/Vestaboard/`) — a device on the LAN (local API, enablement token traded once for a key kept in `cache/`); text laid out on tiles by a Kivy-free model (`vbmodel.py`, tests in `tests/test_model.py`); one send queue in its service (latest wins, timed messages put the board back); events, a Then provider with a text `ask`, a "changed from the app" When trigger, a chip and a panel with quick-message actions
 - **ShaderTest** (`screens/ShaderTest/`) — GLSL shader usage
 - **Cocktail** (`screens/Cocktail/`) — API-driven search, dynamic UI construction
 - **Settings** (`screens/Settings/`) — Config panel rendering from manifests

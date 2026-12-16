@@ -1,0 +1,103 @@
+{
+    "module": "Vestaboard.vestaboard",
+    "name": "VestaboardScreen",
+    "id": "_vestaboard",
+    "label": "Vestaboard",
+    "glyph": "dashboard",
+    "category": "devices",
+    "settingsLabel": "Vestaboard",
+    "settingsIndex": 56,
+    "description": "Write to your Vestaboard over its local API, save quick messages, and send it messages from automations",
+    "hidden": false,
+    "requires_pin": false,
+    "index": 56,
+    "icon": "screens/Vestaboard/icon.png",
+    "services": ["vb_service"],
+    "actions": {"provider": "actions",
+                "types": ["vestaboard_message", "vestaboard_quick", "vestaboard_clear",
+                          "vestaboard_restore", "vestaboard_tiles"]},
+    "widgets": [
+        {
+            "id": "vestaboard.board",
+            "label": "Vestaboard",
+            "description": "What the board says; hold for every line and Clear",
+            "template": "stat",
+            "provider": "widgets.board_widget",
+            "priority": 70
+        },
+        {
+            "id": "vestaboard.panel",
+            "label": "Vestaboard panel",
+            "description": "The board's words, with two quick messages and Clear",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.panel_widget",
+            "priority": 70
+        }
+    ],
+    "settings": [
+        { "type": "title", "title": "Board" },
+        {
+            "type": "bool",
+            "title": "Use the Vestaboard",
+            "desc": "Talk to the board over your network",
+            "section": "vestaboard",
+            "key": "enabled"
+        },
+        {
+            "type": "string",
+            "title": "Board address",
+            "desc": "vestaboard.local, or the board's IP address (more reliable)",
+            "section": "vestaboard",
+            "key": "host"
+        },
+        {
+            "type": "string",
+            "title": "Local API token",
+            "desc": "The enablement token from Vestaboard's email. PiHome trades it for a key once",
+            "section": "vestaboard",
+            "key": "enablement_token",
+            "secret": true
+        },
+        {
+            "type": "string",
+            "title": "Local API key",
+            "desc": "Only if you already have one: leave blank to use the token",
+            "section": "vestaboard",
+            "key": "api_key",
+            "secret": true
+        },
+        {
+            "type": "options",
+            "title": "Board colour",
+            "desc": "How the screen draws your board",
+            "section": "vestaboard",
+            "key": "board_color",
+            "options": ["Black", "White"]
+        },
+        { "type": "title", "title": "Messages" },
+        {
+            "type": "options",
+            "title": "Transition",
+            "desc": "How the tiles change when a message arrives",
+            "section": "vestaboard",
+            "key": "transition",
+            "options": ["None", "Wave", "Drift", "Curtain", "Row", "Diagonal", "Random"]
+        },
+        {
+            "type": "options",
+            "title": "Transition speed",
+            "desc": "Time between each step of the transition",
+            "section": "vestaboard",
+            "key": "transition_speed",
+            "options": ["Fast", "Normal", "Slow"]
+        },
+        {
+            "type": "bool",
+            "title": "Notice changes from the app",
+            "desc": "Read the board every minute, so automations can run when someone posts from the Vestaboard app",
+            "section": "vestaboard",
+            "key": "watch_app"
+        }
+    ]
+}
