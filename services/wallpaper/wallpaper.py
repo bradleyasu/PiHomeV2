@@ -9,6 +9,7 @@ from PIL import ImageFilter as PILImageFilter
 from networking.poller import POLLER
 from services.audio.sfx import SFX
 from services.uploads.uploads import UPLOADS
+from services.wallpaper.shufflebag import ShuffleBag
 from util.configuration import CONFIG
 from util.const import TEMP_DIR
 from util.helpers import get_app, toast, url_hash
@@ -48,7 +49,8 @@ class Wallpaper:
     paused = False
     # "My Uploads" source: local rotation timer + position (no POLLER URL)
     _uploads_timer = None
-    _uploads_index = 0
+    _uploads_bag = None          # ShuffleBag for the album being rotated
+    _uploads_bag_album = None
     _uploads_album = "Default"   # active album currently being rotated
     # Snapshotted at _start() time; compared in restart() to detect real source changes
     _active_source = None
@@ -191,8 +193,11 @@ class Wallpaper:
 
 
     def _start_uploads_rotation(self):
-        """Apply an uploaded image immediately, then rotate every 5 minutes."""
-        self._uploads_index = 0
+        """Apply an uploaded image immediately, then rotate every 5 minutes.
+        Shuffled: every image once, in random order, before any repeats."""
+        if self._uploads_bag is None or self._uploads_bag_album != self._uploads_album:
+            self._uploads_bag = ShuffleBag()
+            self._uploads_bag_album = self._uploads_album
         self._rotate_uploads(0)
         self._uploads_timer = Clock.schedule_interval(self._rotate_uploads, 60 * 5)
 
@@ -202,16 +207,17 @@ class Wallpaper:
             self._uploads_timer = None
 
     def _rotate_uploads(self, dt):
-        """Advance to the next uploaded image (skips animated gifs)."""
+        """Show the next uploaded image from the shuffled deck (skips animated gifs)."""
         if self.paused:
             return
         album = self._uploads_album
         names = [n for n in UPLOADS.list_images(album) if not n.lower().endswith(".gif")]
         if not names:
             return
-        self._uploads_index %= len(names)
-        name = names[self._uploads_index]
-        self._uploads_index += 1
+        if self._uploads_bag is None:
+            self._uploads_bag = ShuffleBag()
+            self._uploads_bag_album = album
+        name = self._uploads_bag.next(names)
         path = UPLOADS.path_for(album, name)
         if path:
             self._apply_wallpaper(path)
