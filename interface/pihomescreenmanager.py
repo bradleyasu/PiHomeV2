@@ -177,9 +177,22 @@ class PiHomeScreenManager(ScreenManager):
             return menu
         return None
 
+    @staticmethod
+    def _alert_sheet():
+        """An alert sheet on screen takes the knob (components/Msgbox)."""
+        try:
+            from components.Msgbox.msgbox import MSGBOX_FACTORY
+            return MSGBOX_FACTORY.active_sheet
+        except Exception:
+            return None
+
     def _rotary_handler(self, direction, pressed):
         if self._pinpad is not None:
             self._pinpad.knob_turn(direction)
+            return
+        alert = self._alert_sheet()
+        if alert is not None:
+            alert.knob_turn(direction)
             return
         overlay = self._nav_overlay()
         if overlay is not None and not CHARM.is_open:
@@ -214,6 +227,10 @@ class PiHomeScreenManager(ScreenManager):
         if self._pinpad is not None:
             if not long_press:
                 self._pinpad.knob_press()
+            return
+        alert = self._alert_sheet()
+        if alert is not None:
+            alert.knob_long() if long_press else alert.knob_press()
             return
         overlay = self._nav_overlay()
         if overlay is not None and not long_press:

@@ -440,12 +440,15 @@ class RuleStore:
     def _own_timer(self, payload, rule):
         """A timer a rule starts gets the rule's own id ("rule:<store>:<rule>")
         unless it names one, so firing again restarts that timer instead of
-        stacking a second. Also inside a "multi" event's list."""
+        stacking a second. An alert says which store sent it (its ``source``
+        line). Also inside a "multi" event's list."""
         def own(event):
             if not isinstance(event, dict):
                 return event
             if event.get("type") == "timer" and not event.get("id"):
                 return dict(event, id=timer_id(self.key, self._key_fn(rule)))
+            if event.get("type") == "alert" and not event.get("source"):
+                return dict(event, source=self.label)
             if event.get("type") == "multi" and isinstance(event.get("events"), list):
                 return dict(event, events=[own(e) for e in event["events"]])
             return event

@@ -1,295 +1,342 @@
+"""Alerts: a sheet that rises from the bottom, or news that drops in at the top.
+
+``MSGBOX_FACTORY.show(title, message, timeout, type, buttons, on_yes, on_no)``
+keeps its old signature; the new, optional keywords are ``yes_label`` and
+``no_label`` (the button words), ``source`` (a small line above the title:
+who sent it) and ``timeout_answer`` ("yes" / "no": what a question's timeout
+counts as; by default it just closes).
+
+Which look an alert gets, its words and its countdown come from the Kivy-free
+``alertmodel``. Questions, errors and warnings are sheets, one at a time, in
+order; they take the knob (turn moves between buttons, press picks, long press
+closes). News that only says OK (info, success) drops in at the top without
+blocking the screen; more wait behind it as "+N more".
+
+Both live at the app root, so they draw with RoundedRectangle, Ellipse and
+Labels only (no Line: see composites/TimerDrawer/timerparts.py).
+"""
+
 from collections import deque
 
-from kivy.uix.widget import Widget
-from kivy.uix.floatlayout import FloatLayout
-from kivy.uix.boxlayout import BoxLayout
-from kivy.metrics import dp
-from kivy.lang import Builder
-from kivy.properties import StringProperty, NumericProperty, ColorProperty
-from services.audio.sfx import SFX
 from kivy.animation import Animation
-from components.Button.simplebutton import SimpleButton
-from theme.theme import Theme
 from kivy.clock import Clock
+from kivy.graphics import Color, RoundedRectangle
+from kivy.metrics import dp, sp
+from kivy.properties import NumericProperty
+from kivy.uix.boxlayout import BoxLayout
+from kivy.uix.floatlayout import FloatLayout
+from kivy.uix.label import Label
+from kivy.uix.widget import Widget
 
+from components.Msgbox import alertmodel as am
+from composites.TimerDrawer.timerparts import TimerButton, TimerRing
+from services.audio.sfx import SFX
+from theme.theme import Theme
 from util.helpers import get_app
+from util.phlog import PIHOME_LOGGER
 
-Builder.load_file("./components/Msgbox/msgbox.kv")
+MSGBOX_TYPES = {"ERROR": am.ERROR, "WARNING": am.WARNING, "INFO": am.INFO, "SUCCESS": am.SUCCESS}
+MSGBOX_BUTTONS = {"OK": am.OK, "YES_NO": am.YES_NO}
 
-MSGBOX_TYPES = {
-    "ERROR": 0,
-    "WARNING": 1,
-    "INFO": 2,
-    "SUCCESS": 3,
-}
-
-MSGBOX_BUTTONS = {
-    "OK": 0,
-    "YES_NO": 1,
-}
-
-# Material Icons codepoints
-_ICONS = {
-    MSGBOX_TYPES["ERROR"]:   "\ue000",   # error
-    MSGBOX_TYPES["WARNING"]: "\ue002",   # warning
-    MSGBOX_TYPES["INFO"]:    "\ue88e",   # info
-    MSGBOX_TYPES["SUCCESS"]: "\ue86c",   # check_circle
-}
-
-_ACCENT_KEY = {
-    MSGBOX_TYPES["ERROR"]:   lambda t: t.ALERT_DANGER,
-    MSGBOX_TYPES["WARNING"]: lambda t: t.ALERT_WARNING,
-    MSGBOX_TYPES["INFO"]:    lambda t: t.ALERT_INFO,
-    MSGBOX_TYPES["SUCCESS"]: lambda t: t.ALERT_SUCCESS,
-}
+SIDE = dp(16)
+RADIUS = dp(22)
+BANNER_W = dp(580)
 
 
-class MsgboxCard(BoxLayout):
-    """Card widget — owns its own canvas drawing and scale/opacity animation."""
-    card_scale    = NumericProperty(0.88)
-    card_opacity  = NumericProperty(0.0)
-    card_color    = ColorProperty([1, 1, 1, 1])
-    border_color  = ColorProperty([0, 0, 0, 1])
-    accent_color  = ColorProperty([0, 0, 0, 1])
-    divider_color = ColorProperty([0, 0, 0, 1])
-    text_primary  = ColorProperty([0, 0, 0, 1])
-    text_secondary = ColorProperty([0, 0, 0, 1])
-    type_icon     = StringProperty("")
-    title         = StringProperty("")
-    message       = StringProperty("")
+def _icon(name):
+    try:
+        from components.Sheet.sheetkit import glyph
+        return glyph(name)
+    except Exception:
+        return ""
 
 
-class Msgbox(FloatLayout):
-    _theme = Theme()
+def palette():
+    th = Theme()
+    get = th.get_color
+    bg = get(th.BACKGROUND_PRIMARY)
+    accent = get(th.ACCENT_PRIMARY)
+    lum = 0.2126 * accent[0] + 0.7152 * accent[1] + 0.0722 * accent[2]
+    sheet = get(th.BACKGROUND_SECONDARY)
+    line = get(th.BACKGROUND_BORDER)
+    return {
+        "text": get(th.TEXT_PRIMARY),
+        "muted": get(th.TEXT_SECONDARY),
+        "accent": accent,
+        "on_accent": [0.12, 0.10, 0.09, 1] if lum > 0.5 else [1, 1, 1, 1],
+        "sheet": [sheet[0], sheet[1], sheet[2], 1],
+        "line": [line[0], line[1], line[2], 1],
+        "dark": (0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]) < 0.5,
+        "danger": get(th.ALERT_DANGER),
+        "warn": get(th.ALERT_WARNING),
+        "info": get(th.ALERT_INFO),
+        "good": get(th.ALERT_SUCCESS),
+    }
 
-    scrim_color = ColorProperty([0, 0, 0, 0])
 
-    # Content
-    title   = StringProperty("Title")
-    message = StringProperty("Message")
-    type    = NumericProperty(MSGBOX_TYPES["INFO"])
-    buttons = NumericProperty(MSGBOX_BUTTONS["OK"])
+def _alpha(rgba, a):
+    return [rgba[0], rgba[1], rgba[2], a]
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        # KV rule has already run, ids is populated
-        self._card = self.ids.card
-        # Set by MsgboxFactory to advance the queue when this box is dismissed
-        self._factory_cb    = None
-        self._countdown_event  = None
-        self._countdown_widget = None
 
-    # ── Internal helpers ───────────────────────────────────────────────────
+def _text(text, color, size, extra=False, height=None, halign="left"):
+    lbl = Label(text=text, color=color, font_size=sp(size), halign=halign, valign="top",
+                font_name="NunitoExtraBold" if extra else "Nunito", bold=not extra,
+                size_hint_y=None)
+    if height is not None:
+        lbl.height = height
+    lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, w.height)))
+    return lbl
 
-    def _refresh_theme(self):
-        """Pull current theme colors (respects light/dark mode) onto the card."""
-        t = Theme()
-        card = self._card
-        card.card_color    = t.get_color(t.COLOR_SECONDARY)
-        card.border_color  = t.get_color(t.COLOR_PRIMARY)
-        card.text_primary  = t.get_color(t.TEXT_PRIMARY)
-        card.text_secondary = t.get_color(t.TEXT_SECONDARY)
-        card.divider_color = t.get_color(t.COLOR_PRIMARY)
 
-        accent_fn = _ACCENT_KEY.get(self.type, lambda t: t.ALERT_INFO)
-        card.accent_color = t.get_color(accent_fn(t))
-        card.type_icon    = _ICONS.get(self.type, _ICONS[MSGBOX_TYPES["INFO"]])
-        card.title        = self.title
-        card.message      = self.message
+def _fit_height(lbl, width):
+    """Wrap ``lbl`` to ``width`` and size it to its lines."""
+    lbl.text_size = (width, None)
+    lbl.texture_update()
+    lbl.height = max(lbl.texture_size[1], dp(1)) if lbl.text else 0
+    lbl.text_size = (width, lbl.height)
 
-    def _play_sfx(self):
-        if self.type == MSGBOX_TYPES["ERROR"]:
+
+def _tile(info, c, size=dp(48)):
+    tile = Widget(size_hint=(None, None), size=(size, size))
+    tone = c[info["level_key"]]
+    with tile.canvas.before:
+        Color(*_alpha(tone, 0.18))
+        shape = RoundedRectangle(radius=[size * 0.29])
+    glyph = Label(text=_icon(info["glyph"]), font_name="MaterialIcons", font_size=size * 0.52,
+                  color=tone, size=(size, size))
+    tile.add_widget(glyph)
+
+    def follow(*_):
+        shape.pos, shape.size = tile.pos, tile.size
+        glyph.center = tile.center
+    tile.bind(pos=follow, size=follow)
+    return tile
+
+
+def _button(text, c, primary, height=dp(48)):
+    b = TimerButton(text=text, size_hint=(None, None), height=height, font_size=sp(16),
+                    radius=-1, font_name="NunitoExtraBold", bold=False)
+    b.fill = c["accent"] if primary else _alpha(c["text"], 0.10)
+    b.color = c["on_accent"] if primary else c["text"]
+    b.under = c["sheet"]
+    b.accent = c["text"]
+    b.text_size = (None, None)
+    b.texture_update()
+    b.width = max(dp(96), b.texture_size[0] + dp(44))
+    b.text_size = b.size
+    return b
+
+
+def _run(action):
+    """Run an answer: a callable, or a PiHome event dict (from the alert event)."""
+    if action is None:
+        return
+    if callable(action):
+        action()
+        return
+    if isinstance(action, dict):
+        try:
+            from events.pihomeevent import PihomeEventFactory
+            PihomeEventFactory.create_event_from_dict(action).execute()
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Alert: failed to run the answer's event: {e}")
+
+
+# ── The sheet ───────────────────────────────────────────────────────────────
+
+class AlertSheet(FloatLayout):
+    """A question, error or warning. Covers the app and eats every touch."""
+
+    scrim = NumericProperty(0)
+
+    def __init__(self, info, on_yes=None, on_no=None, **kw):
+        super().__init__(**kw)
+        self.info = info
+        self._answers = {"yes": on_yes, "no": on_no, "ok": None}
+        self._done_cb = None
+        self._closing = False
+        self._left = info["timeout"]
+        self._tick_ev = None
+        self.focus = am.initial_focus(info["buttons"])
+        self._knob_used = False         # the focus ring shows once the knob turns
+        c = self.c = palette()
+        with self.canvas.before:
+            self._scrim_color = Color(0, 0, 0, 0)
+            self._scrim_rect = RoundedRectangle(radius=[0])
+        self.bind(scrim=lambda *_: setattr(self._scrim_color, "a", self.scrim),
+                  pos=self._follow, size=self._follow)
+
+        card = self.card = BoxLayout(orientation="vertical", size_hint=(None, None),
+                                     padding=(dp(24), dp(22), dp(24), dp(18)), spacing=dp(18))
+        with card.canvas.before:
+            Color(*c["line"])
+            self._edge = RoundedRectangle(radius=[(RADIUS, RADIUS), (RADIUS, RADIUS), (0, 0), (0, 0)])
+            Color(*c["sheet"])
+            self._fill = RoundedRectangle(radius=[(RADIUS, RADIUS), (RADIUS, RADIUS), (0, 0), (0, 0)])
+        card.bind(pos=self._paint_card, size=self._paint_card)
+
+        top = BoxLayout(spacing=dp(16), size_hint_y=None)
+        self._tile = _tile(info, c)
+        tile_col = BoxLayout(orientation="vertical", size_hint=(None, 1), width=dp(48))
+        tile_col.add_widget(self._tile)
+        tile_col.add_widget(Widget())
+        top.add_widget(tile_col)
+        words = BoxLayout(orientation="vertical", spacing=dp(4), size_hint_y=None)
+        self._kick = _text(info["kicker"], c["muted"], 11, extra=True,
+                           height=dp(16) if info["kicker"] else 0)
+        self._title = _text(info["title"], c["text"], 22, extra=True)
+        self._msg = _text(info["message"], c["muted"], 16)
+        for w in (self._kick, self._title, self._msg):
+            words.add_widget(w)
+        top.add_widget(words)
+        self._top, self._words = top, words
+        card.add_widget(top)
+
+        foot = BoxLayout(spacing=dp(10), size_hint_y=None, height=dp(52))
+        self._count = None
+        if info["timeout"] > 0:
+            count = BoxLayout(spacing=dp(8), size_hint_x=None, width=dp(260))
+            ring = TimerRing(size_hint=(None, None), size=(dp(22), dp(22)), thickness=dp(3),
+                             color=c[info["level_key"]], track=_alpha(c["text"], 0.14),
+                             hole=c["sheet"], pos_hint={"center_y": 0.5})
+            words_left = Label(text="", font_name="Nunito", bold=True, font_size=sp(14),
+                               color=c["muted"], halign="left", valign="middle")
+            words_left.bind(size=lambda w, s: setattr(w, "text_size", s))
+            count.add_widget(ring)
+            count.add_widget(words_left)
+            foot.add_widget(count)
+            self._count = (ring, words_left)
+        foot.add_widget(Widget())
+        self.buttons = []
+        labels = info["labels"]
+        for i, (answer, text) in enumerate(labels):
+            b = _button(text, c, primary=(len(labels) > 1 and i == len(labels) - 1))
+            b.pos_hint = {"center_y": 0.5}
+            b.bind(on_release=lambda _b, a=answer: self.answer(a))
+            foot.add_widget(b)
+            self.buttons.append(b)
+        card.add_widget(foot)
+        self.add_widget(card)
+
+    # layout
+
+    def _follow(self, *_):
+        self._scrim_rect.pos, self._scrim_rect.size = self.pos, self.size
+
+    def _paint_card(self, *_):
+        card = self.card
+        self._edge.pos = (card.x - dp(1), card.y)
+        self._edge.size = (card.width + dp(2), card.height + dp(1))
+        self._fill.pos, self._fill.size = card.pos, card.size
+
+    def _measure(self, width, height):
+        card = self.card
+        card.width = width - 2 * SIDE
+        text_w = card.width - dp(48) - dp(48) - dp(16)
+        _fit_height(self._title, text_w)
+        _fit_height(self._msg, text_w)
+        if not self.info["message"]:
+            self._msg.height = 0
+        self._words.height = (self._kick.height + self._title.height + self._msg.height
+                              + dp(4) * 2)
+        self._top.height = max(dp(48), self._words.height)
+        card.height = min(height - dp(24), dp(22) + self._top.height + dp(18) + dp(52) + dp(18))
+        card.x = self.x + SIDE
+
+    # life
+
+    def show(self, parent):
+        self.size = parent.size
+        self.pos = (0, 0)
+        self._measure(self.width, self.height)
+        self.card.y = -self.card.height
+        parent.add_widget(self)
+        self._show_focus()
+        if self.info["level"] == am.ERROR:
             SFX.play("error")
+        Animation(scrim=0.55, d=0.22).start(self)
+        Animation(y=0, t="out_cubic", d=0.3).start(self.card)
+        if self.info["timeout"] > 0:
+            self._update_count()
+            self._tick_ev = Clock.schedule_interval(self._tick, 0.25)
 
-    # ── Public API ─────────────────────────────────────────────────────────
+    def _tick(self, dt):
+        self._left -= dt
+        if self._left <= 0:
+            self._stop_tick()
+            self.answer(self.info["answer"] or None)
+            return
+        self._update_count()
 
-    def show(self):
-        """Size to window, refresh theme, then animate in."""
-        app = get_app()
-        self.size = (app.width, app.height)
-        self.pos  = (0, 0)
-        # Force layout NOW so pos_hint centers the card before animation starts.
-        # FloatLayout._trigger_layout is async (next frame); we need it sync.
-        self.do_layout()
-        self._refresh_theme()
-        self._play_sfx()
+    def _update_count(self):
+        if self._count is None:
+            return
+        ring, words = self._count
+        ring.frac = max(0.0, self._left / self.info["timeout"])
+        words.text = am.countdown_text(self._left, self.info["buttons"], self.info["answer"],
+                                       self.info["labels"])
 
-        card = self._card
-        card.card_scale   = 0.88
-        card.card_opacity = 0.0
+    def _stop_tick(self):
+        if self._tick_ev is not None:
+            self._tick_ev.cancel()
+            self._tick_ev = None
 
-        anim_scrim = Animation(scrim_color=[0, 0, 0, 0.6], t='linear', d=0.22)
-        anim_card  = Animation(card_scale=1.0, card_opacity=1.0, t='out_expo', d=0.38)
-        anim_scrim.start(self)
-        anim_card.start(card)
+    def answer(self, which):
+        """Close; then run ``which``'s action ("yes", "no", "ok" or None)."""
+        if self._closing:
+            return
+        self._closing = True
+        self._stop_tick()
+        action = self._answers.get(which) if which else None
 
-    def _start_countdown(self, timeout):
-        """Overlay a shrinking pie-sector on the card's bottom-right corner.
-
-        Uses only Ellipse (safe on Pi VideoCore IV).  Two layers:
-          1. A faint full circle as a background track.
-          2. A filled pie sector (angle_end shrinks from 360° to 0°) that
-             drains clockwise as time runs out.
-
-        Visibility is tied to card_opacity so the indicator fades in/out
-        in perfect sync with the card's show and dismiss animations.
-        The clock doesn't start until the card's in-animation finishes so
-        the widget is never visible before the card has fully appeared.
-        """
-        from kivy.graphics import Color, Ellipse as GlEllipse
-
-        SIZE    = dp(28)
-        total   = float(timeout)
-        elapsed = [0.0]
-        # Capture accent color now — _refresh_theme() has already run in show()
-        accent  = list(self._card.accent_color)
-
-        dot = Widget(size_hint=(None, None), size=(SIZE, SIZE))
-        dot.opacity = 0  # invisible until card_opacity binds it up
-        self.add_widget(dot)
-        self._countdown_widget = dot
-
-        # Sync dot opacity to the card's animated opacity property.
-        # This makes the indicator fade in with the show animation and
-        # fade out automatically during dismiss — no extra work needed.
-        self._card.bind(
-            card_opacity=lambda inst, val: setattr(dot, 'opacity', val)
-        )
-
-        def _update(*_):
-            frac = max(0.0, 1.0 - elapsed[0] / total)
-            # Anchor to card bottom-right, 4dp inset so it sits inside the border
-            card = self._card
-            dot.pos = (card.right - SIZE - dp(4), card.y + dp(4))
-            px, py  = dot.pos
-            dot.canvas.clear()
-            with dot.canvas:
-                # Background track
-                Color(1, 1, 1, 0.15)
-                GlEllipse(pos=(px, py), size=(SIZE, SIZE))
-                # Foreground countdown sector — drains clockwise from the top
-                Color(*accent)
-                GlEllipse(
-                    pos=(px, py), size=(SIZE, SIZE),
-                    angle_start=90,
-                    angle_end=90 + 360.0 * frac,
-                )
-
-        def _tick(dt):
-            elapsed[0] += dt
-            _update()
-            if elapsed[0] >= total:
-                if self._countdown_event:
-                    self._countdown_event.cancel()
-                    self._countdown_event = None
-
-        def _begin(*_):
-            # Guard: box may have been dismissed before the delay fired
-            if self._countdown_event is None:
-                return
-            self._countdown_event = None
-            _update()
-            # ~20 fps — readable animation, gentle on Pi GPU
-            self._countdown_event = Clock.schedule_interval(_tick, 1.0 / 20.0)
-
-        # Delay first draw + interval start until the card in-animation
-        # completes (d=0.38s), so the indicator never flashes before the card.
-        # Store the schedule_once handle in _countdown_event so that dismiss()
-        # cancels it cleanly if the box is dismissed before it fires.
-        self._countdown_event = Clock.schedule_once(_begin, 0.38)
+        def removed(*_):
+            if self.parent is not None:
+                self.parent.remove_widget(self)
+            if self._done_cb:
+                self._done_cb()
+        Animation(scrim=0, d=0.2).start(self)
+        anim = Animation(y=-self.card.height, t="in_cubic", d=0.22)
+        anim.bind(on_complete=removed)
+        anim.start(self.card)
+        if action is not None:
+            Clock.schedule_once(lambda dt: _run(action), 0.25)
 
     def dismiss(self, on_done=None):
-        """Animate out, then remove self from parent and fire on_done.
+        """Old API: close, then run ``on_done`` (callable or event dict)."""
+        self._answers["_done"] = on_done
+        self.answer("_done" if on_done is not None else None)
 
-        on_done can be:
-          - None        → nothing happens
-          - a callable  → called directly (programmatic usage)
-          - a dict      → treated as a PiHome event dict and executed via
-                          PihomeEventFactory (webhook / task usage)
-        """
-        # Stop the countdown clock (no-op if it was never started)
-        if self._countdown_event:
-            self._countdown_event.cancel()
-            self._countdown_event = None
+    # knob
 
-        def _fire_on_done():
-            if on_done is None:
-                return
-            if callable(on_done):
-                on_done()
-            elif isinstance(on_done, dict):
-                try:
-                    from events.pihomeevent import PihomeEventFactory
-                    PihomeEventFactory.create_event_from_dict(on_done).execute()
-                except Exception as e:
-                    from util.phlog import PIHOME_LOGGER
-                    PIHOME_LOGGER.error(f"Msgbox: failed to execute on_done event: {e}")
+    def _show_focus(self):
+        for i, b in enumerate(self.buttons):
+            b.focused = self._knob_used and i == self.focus
 
-        if on_done is not None:
-            Clock.schedule_once(lambda _: _fire_on_done(), 0.28)
+    def knob_turn(self, direction):
+        if self._knob_used:
+            self.focus = am.move_focus(self.focus, direction, len(self.buttons))
+        self._knob_used = True
+        self._show_focus()
 
-        def _remove(*_):
-            if self.parent:
-                self.parent.remove_widget(self)
-            if self._factory_cb:
-                self._factory_cb()
+    def knob_press(self):
+        if self.buttons:
+            self.answer(self.info["labels"][self.focus][0])
 
-        card = self._card
-        anim_scrim = Animation(scrim_color=[0, 0, 0, 0], t='linear', d=0.22)
-        anim_card  = Animation(card_scale=0.92, card_opacity=0.0, t='out_quad', d=0.25)
-        anim_scrim.start(self)
-        anim_card.bind(on_complete=_remove)
-        anim_card.start(card)
+    def knob_long(self):
+        self.answer(None)
 
-    def set_buttons(self, buttons, on_yes=None, on_no=None):
-        self.buttons = buttons
-        Clock.schedule_once(
-            lambda _: self._build_buttons(buttons, on_yes, on_no), 0
-        )
-
-    def _build_buttons(self, buttons, on_yes, on_no):
-        t = Theme()
-        card = self._card
-        grid = card.ids.button_grid
-        grid.clear_widgets()
-
-        accent      = card.accent_color
-        btn_text    = t.get_color(t.BUTTON_PRIMARY_TEXT)
-        btn_sec_bg  = t.get_color(t.BUTTON_SECONDARY)
-        btn_sec_txt = t.get_color(t.TEXT_PRIMARY)
-
-        if buttons == MSGBOX_BUTTONS["OK"]:
-            btn = SimpleButton(text="OK", size_hint=(None, 1), width=dp(80))
-            btn.background_color = accent
-            btn.foreground_color = btn_text
-            btn.bind(on_press=lambda _: self.dismiss())
-            grid.add_widget(btn)
-
-        elif buttons == MSGBOX_BUTTONS["YES_NO"]:
-            yes_btn = SimpleButton(text="YES", size_hint=(None, 1), width=dp(80))
-            yes_btn.background_color = accent
-            yes_btn.foreground_color = btn_text
-            yes_btn.bind(on_press=lambda _: self.dismiss(on_yes))
-
-            no_btn = SimpleButton(text="NO", size_hint=(None, 1), width=dp(80))
-            no_btn.background_color = btn_sec_bg
-            no_btn.foreground_color = btn_sec_txt
-            no_btn.bind(on_press=lambda _: self.dismiss(on_no))
-
-            grid.add_widget(yes_btn)
-            grid.add_widget(no_btn)
-
-    # ── Touch: absorb all touches; tap outside card dismisses (OK only) ───
+    # touch
 
     def on_touch_down(self, touch):
-        card = self._card
-        if card and not card.collide_point(*touch.pos) and self.buttons == MSGBOX_BUTTONS["OK"]:
-            self.dismiss()
+        if (not self.card.collide_point(*touch.pos) and self.info["buttons"] == am.OK
+                and not self._closing):
+            self.answer(None)
             return True
         super().on_touch_down(touch)
         return True
 
     def on_touch_move(self, touch):
+        super().on_touch_move(touch)
         return True
 
     def on_touch_up(self, touch):
@@ -297,76 +344,208 @@ class Msgbox(FloatLayout):
         return True
 
 
-# ── Factory ────────────────────────────────────────────────────────────────
+# ── News at the top ─────────────────────────────────────────────────────────
+
+class AlertBanner(FloatLayout):
+    """News that only says OK. Only its card takes touches."""
+
+    def __init__(self, info, **kw):
+        super().__init__(size_hint=(None, None), **kw)
+        self.info = info
+        self._done_cb = None
+        self._closing = False
+        self._timeout_ev = None
+        c = self.c = palette()
+        card = self.card = BoxLayout(spacing=dp(14), size_hint=(None, None),
+                                     padding=(dp(14), dp(12), dp(12), dp(12)))
+        with card.canvas.before:
+            Color(0, 0, 0, 0.30)
+            self._shadow = RoundedRectangle(radius=[dp(26)])
+            Color(*c["line"])
+            self._edge = RoundedRectangle(radius=[dp(27)])
+            Color(*_alpha(c["sheet"], 0.98))
+            self._fill = RoundedRectangle(radius=[dp(26)])
+        card.bind(pos=self._paint, size=self._paint)
+
+        tile = _tile(info, c)
+        tile.pos_hint = {"center_y": 0.5}
+        card.add_widget(tile)
+        words = BoxLayout(orientation="vertical", spacing=dp(2))
+        self._title = _text(info["title"], c["text"], 18, extra=True)
+        self._msg = _text(info["message"], c["muted"], 14)
+        words.add_widget(self._title)
+        words.add_widget(self._msg)
+        self._words = words
+        card.add_widget(words)
+        self.ok = _button(info["labels"][0][1], c, primary=False)
+        self.ok.pos_hint = {"center_y": 0.5}
+        self.ok.bind(on_release=lambda *_: self.close())
+        card.add_widget(self.ok)
+        self.add_widget(card)
+
+        self.more = Label(text="", font_name="NunitoExtraBold", font_size=sp(13), color=c["muted"],
+                          size_hint=(None, None), height=dp(26), halign="center", valign="middle")
+        with self.more.canvas.before:
+            self._more_color = Color(*_alpha(c["line"], 0))
+            self._more_fill = RoundedRectangle(radius=[dp(13)])
+        self.more.bind(pos=self._paint_more, size=self._paint_more)
+        self.more.bind(size=lambda w, s: setattr(w, "text_size", s))
+        self.add_widget(self.more)
+
+    def _paint(self, *_):
+        card = self.card
+        self._shadow.pos, self._shadow.size = (card.x, card.y - dp(5)), card.size
+        self._edge.pos = (card.x - dp(1), card.y - dp(1))
+        self._edge.size = (card.width + dp(2), card.height + dp(2))
+        self._fill.pos, self._fill.size = card.pos, card.size
+
+    def _paint_more(self, *_):
+        self._more_fill.pos, self._more_fill.size = self.more.pos, self.more.size
+
+    def set_waiting(self, waiting):
+        self.more.text = am.more_text(waiting)
+        self._more_color.a = 1 if waiting else 0
+        self.more.texture_update()
+        self.more.width = self.more.texture_size[0] + dp(26) if waiting else 0
+        self.more.center_x = self.card.center_x
+
+    def show(self, parent):
+        width = min(BANNER_W, parent.width - 2 * SIDE)
+        card = self.card
+        card.width = width
+        text_w = width - dp(14) - dp(48) - dp(14) - dp(14) - self.ok.width - dp(12)
+        _fit_height(self._title, text_w)
+        self._msg.text = self.info["message"]
+        _fit_height(self._msg, text_w)
+        self._msg.height = min(self._msg.height, sp(14) * 2.6)
+        self._words.size_hint_y = None
+        self._words.height = self._title.height + self._msg.height + dp(2)
+        card.height = max(dp(72), self._words.height + dp(24))
+        self.size = (width, card.height + dp(40))
+        self.x = (parent.width - width) / 2.0
+        top = parent.height - dp(8)
+        self._shown_y = top - self.height
+        self.y = parent.height + dp(6)
+        card.pos = (self.x, self.y + dp(40))
+        self.bind(pos=self._place)
+        parent.add_widget(self)
+        self._place()
+        Animation(y=self._shown_y, t="out_cubic", d=0.3).start(self)
+        if self.info["timeout"] > 0:
+            self._timeout_ev = Clock.schedule_once(lambda dt: self.close(), self.info["timeout"])
+
+    def _place(self, *_):
+        self.card.pos = (self.x, self.y + dp(40))
+        self.more.y = self.y + dp(6)
+        self.more.center_x = self.card.center_x
+
+    def close(self, *_):
+        if self._closing:
+            return
+        self._closing = True
+        if self._timeout_ev is not None:
+            self._timeout_ev.cancel()
+            self._timeout_ev = None
+
+        def removed(*_):
+            if self.parent is not None:
+                self.parent.remove_widget(self)
+            if self._done_cb:
+                self._done_cb()
+        anim = Animation(y=(self.parent.height if self.parent else self.y) + dp(6), t="in_cubic",
+                         d=0.22)
+        anim.bind(on_complete=removed)
+        anim.start(self)
+
+    def dismiss(self, on_done=None):
+        self.close()
+        if on_done is not None:
+            Clock.schedule_once(lambda dt: _run(on_done), 0.25)
+
+    def on_touch_down(self, touch):
+        if self.card.collide_point(*touch.pos):
+            super().on_touch_down(touch)
+            return True
+        return False
+
+    def on_touch_move(self, touch):
+        if self.card.collide_point(*touch.pos):
+            super().on_touch_move(touch)
+            return True
+        return False
+
+    def on_touch_up(self, touch):
+        if self.card.collide_point(*touch.pos):
+            super().on_touch_up(touch)
+            return True
+        return False
+
+
+# ── Factory ─────────────────────────────────────────────────────────────────
 
 class MsgboxFactory:
-    """Singleton factory that ensures only one Msgbox is on screen at a time.
-
-    Subsequent show() calls while a box is active are enqueued and displayed
-    in FIFO order as each box is dismissed (by user or timeout).
-    """
+    """One sheet and one banner at a time; the rest wait in order."""
 
     def __init__(self):
-        self._queue  = deque()   # pending entries
-        self._active = None      # currently visible Msgbox, or None
-        self.msgbox  = None      # last shown box (legacy accessor)
+        self._sheets = deque()
+        self._banners = deque()
+        self._sheet = None
+        self._banner = None
+        self.msgbox = None          # the last one shown (old accessor)
 
-    # ── Public API ──────────────────────────────────────────────────────────
+    @property
+    def active_sheet(self):
+        """The sheet on screen, which takes the knob, or None."""
+        sheet = self._sheet
+        return sheet if sheet is not None and not sheet._closing else None
 
-    def show(
-        self,
-        title,
-        message,
-        timeout=0,
-        type=MSGBOX_TYPES["INFO"],
-        buttons=MSGBOX_BUTTONS["OK"],
-        on_yes=None,
-        on_no=None,
-    ):
-        """
-        Display a Msgbox, or enqueue it if one is already on screen.
-        Returns None when enqueued (box hasn't been created yet).
-        """
-        entry = dict(
-            title=title, message=message, timeout=timeout,
-            type=type, buttons=buttons, on_yes=on_yes, on_no=on_no,
-        )
-        if self._active is None:
-            return self._show_entry(entry)
-        else:
-            self._queue.append(entry)
+    def show(self, title, message, timeout=0, type=am.INFO, buttons=am.OK, on_yes=None,
+             on_no=None, yes_label=None, no_label=None, source=None, timeout_answer=None):
+        """Show an alert, or queue it behind the one showing. Returns the
+        widget when shown now, None when queued."""
+        info = am.normalize(title, message, timeout, type, buttons, yes_label, no_label, source,
+                            timeout_answer)
+        entry = {"info": info, "on_yes": on_yes, "on_no": on_no}
+        if info["style"] == am.BANNER:
+            if self._banner is None:
+                return self._show_banner(entry)
+            self._banners.append(entry)
+            self._banner.set_waiting(len(self._banners))
             return None
+        if self._sheet is None:
+            return self._show_sheet(entry)
+        self._sheets.append(entry)
+        return None
 
-    # ── Internal ────────────────────────────────────────────────────────────
+    def _root(self):
+        return get_app().layout
 
-    def _show_entry(self, entry):
-        box = Msgbox()
-        box.title   = entry['title']
-        box.message = entry['message']
-        box.type    = entry['type']
-        box.set_buttons(entry['buttons'], entry['on_yes'], entry['on_no'])
-        box._factory_cb = self._on_dismissed
-
-        app = get_app()
-        app.layout.add_widget(box, index=0)
-        box.show()
-
-        if entry['timeout'] > 0:
-            box._start_countdown(entry['timeout'])
-            Clock.schedule_once(lambda _: box.dismiss(), entry['timeout'])
-
-        self._active = box
-        self.msgbox  = box
+    def _show_sheet(self, entry):
+        box = AlertSheet(entry["info"], entry["on_yes"], entry["on_no"])
+        box._done_cb = self._sheet_done
+        self._sheet = self.msgbox = box
+        box.show(self._root())
         return box
 
-    def _on_dismissed(self):
-        """Called by the active Msgbox after it removes itself from the tree."""
-        self._active = None
-        if self._queue:
-            next_entry = self._queue.popleft()
-            # Small delay so the outgoing animation fully clears before the
-            # next card animates in — avoids visual overlap on slow hardware.
-            Clock.schedule_once(lambda _: self._show_entry(next_entry), 0.15)
+    def _sheet_done(self):
+        self._sheet = None
+        if self._sheets:
+            nxt = self._sheets.popleft()
+            Clock.schedule_once(lambda dt: self._show_sheet(nxt), 0.12)
+
+    def _show_banner(self, entry):
+        box = AlertBanner(entry["info"])
+        box._done_cb = self._banner_done
+        self._banner = self.msgbox = box
+        box.show(self._root())
+        box.set_waiting(len(self._banners))
+        return box
+
+    def _banner_done(self):
+        self._banner = None
+        if self._banners:
+            nxt = self._banners.popleft()
+            Clock.schedule_once(lambda dt: self._show_banner(nxt), 0.1)
 
 
 MSGBOX_FACTORY = MsgboxFactory()
