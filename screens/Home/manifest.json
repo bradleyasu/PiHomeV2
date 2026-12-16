@@ -113,14 +113,16 @@
             "title": "Wallhaven Search",
             "desc": "Search phrase to pass to wallhaven.  A random wallpaper will be selected from the results.  (default: landscape)",
             "section": "wallpaper",
-            "key": "whsearch"
+            "key": "whsearch",
+            "automate": true
         },
         {
             "type": "string",
             "title": "Custom URL",
             "desc": "Enter a custom URL to set your background",
             "section": "wallpaper",
-            "key": "custom_url"
+            "key": "custom_url",
+            "automate": true
         },
         {
             "type": "bool",

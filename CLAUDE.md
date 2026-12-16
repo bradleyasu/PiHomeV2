@@ -232,6 +232,7 @@ when the user leaves Settings. Optional hints on a setting:
 | `"style": "swatches"` (+ `"swatches": ["#RRGGBB", ...]`) | options | Show the choices as picture tiles, one colour each (Wallpaper source uses it; the chosen tile shows the current wallpaper) |
 | `"secret": true` | string | Show as asterisks. Keys like `token`, `password`, `api_key`, `access_code`, `pin` are secret without it |
 | `"icon": "<name>"` | title | Icon for that section when the manifest uses `settingsSplit` |
+| `"automate": true` / `false` | any | Whether automations may change it (Then: *Change a setting*, `components/ActionPicker/settingsactions.py`). Bool and options settings are offered by default, text and numbers only with `true`; secrets and `security` never |
 
 Options with up to 4 short choices show as a segmented control; longer lists open a picker.
 The hub's search button finds any setting by title, section or description (`search()`).
@@ -650,7 +651,9 @@ Two things the picker does for any action, driven by data (`actionmodel.py`):
   "description": "Start a {n} min timer", "set": {"label": "{n} min timer"}}` makes a tile that
   opens a number keypad; the typed number x `scale` goes in `field`, `set` fills other keys.
   `"kind": "text"` asks for words on the keyboard instead (`max` characters, default 80), and
-  `verb` replaces the tile's "Custom". `"name": {"field": "label", "title": "Timer name"}` lets
+  `verb` replaces the tile's "Custom". `"kind": "option"` with `"options": [[value, label], ...]`
+  asks for one of a few values from a list (the Change a setting kind uses it; `verb` may hold
+  `{n}` to show the chosen label under the tile). `"name": {"field": "label", "title": "Timer name"}` lets
   the user rename a choice: a Name row on the wall (keyboard; blank keeps the event's own
   value), an optional name field on the phone, and `match_event` keeps the name when an
   automation is reopened (every Timer tile has one, `TIMER_NAME`).

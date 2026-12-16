@@ -18,6 +18,7 @@ KIND_TIMER = "timer"
 KIND_SCREEN = "screen"
 KIND_SOUND = "sound"
 KIND_MESSAGE = "message"
+KIND_SETTINGS = "settings"
 
 # (kind, label, MaterialIcons name, category hue name). Hue names match
 # composites/AppMenu/appmodel.CATEGORY_HUES keys.
@@ -28,6 +29,7 @@ KINDS = [
     (KIND_SCREEN, "Screen", "brightness_6", "fun"),
     (KIND_SOUND, "Play a sound", "volume_up", "media"),
     (KIND_MESSAGE, "Show a message", "chat_bubble", "media"),
+    (KIND_SETTINGS, "Change a setting", "settings", "system"),
 ]
 
 _HA_SERVICES = {
@@ -240,12 +242,32 @@ def empty_hint(kind):
 # value); ``label`` and ``description`` word the tile and the sentence once a
 # value is chosen. Text is at most ``max`` characters (default 80).
 
-ASK_NUMBER, ASK_TEXT = "number", "text"
+ASK_NUMBER, ASK_TEXT, ASK_OPTION = "number", "text", "option"
+
+
+def _ask_options(raw):
+    out = []
+    for o in raw or []:
+        if isinstance(o, (list, tuple)) and len(o) == 2:
+            out.append((str(o[0]), ascii_text(o[1])))
+        elif isinstance(o, (str, int, float)):
+            out.append((str(o), ascii_text(o)))
+    return out
 
 
 def clean_ask(ask, event=None):
     if not isinstance(ask, dict) or not isinstance(ask.get("field"), str):
         return None
+    if ask.get("kind") == ASK_OPTION:
+        options = _ask_options(ask.get("options"))
+        if not options:
+            return None
+        return {"field": ask["field"], "kind": ASK_OPTION, "options": options, "scale": 1,
+                "min": 0, "max": 0, "title": ascii_text(ask.get("title") or "Value"), "unit": "",
+                "label": ascii_text(ask.get("label") or "{n}"),
+                "description": ascii_text(ask.get("description") or ""),
+                "verb": ascii_text(ask.get("verb") or "Pick"),
+                "set": {k: str(v) for k, v in (ask.get("set") or {}).items() if isinstance(k, str)}}
     kind = ASK_TEXT if ask.get("kind") == ASK_TEXT else ASK_NUMBER
     try:
         scale = float(ask.get("scale", 1)) or 1
@@ -267,16 +289,26 @@ def format_number(n):
 
 
 def format_value(ask, n):
+    if ask.get("kind") == ASK_OPTION:
+        return option_label(ask, n)
     return ascii_text(n) if ask.get("kind") == ASK_TEXT else format_number(n)
 
 
+def option_label(ask, value):
+    return next((label for v, label in ask.get("options") or [] if v == str(value)), ascii_text(value))
+
+
 def ask_ok(ask, n):
+    if ask.get("kind") == ASK_OPTION:
+        return n is not None and any(v == str(n) for v, _l in ask["options"])
     if ask.get("kind") == ASK_TEXT:
         return isinstance(n, str) and ask["min"] <= len(n.strip()) <= ask["max"]
     return isinstance(n, (int, float)) and not isinstance(n, bool) and ask["min"] <= n <= ask["max"]
 
 
 def ask_hint(ask):
+    if ask.get("kind") == ASK_OPTION:
+        return "Pick one"
     if ask.get("kind") == ASK_TEXT:
         if not ask["min"]:
             return "Up to %s characters. Leave it blank for the default" % format_number(ask["max"])
@@ -286,6 +318,11 @@ def ask_hint(ask):
 
 def ask_value(ask, event):
     """The value an event holds for this ask, or None."""
+    if ask.get("kind") == ASK_OPTION:
+        v = event.get(ask["field"]) if isinstance(event, dict) else None
+        if isinstance(v, bool):
+            v = "1" if v else "0"
+        return str(v) if v is not None and ask_ok(ask, v) else None
     if ask.get("kind") == ASK_TEXT:
         v = event.get(ask["field"]) if isinstance(event, dict) else None
         return v if isinstance(v, str) and ask_ok(ask, v) else None
@@ -301,7 +338,11 @@ def apply_ask(item, n):
     """The choice with ``n`` filled in: its event, tile label and sentence."""
     ask = item["ask"]
     event = dict(item["event"])
-    if ask.get("kind") == ASK_TEXT:
+    if ask.get("kind") == ASK_OPTION:
+        n = str(n)
+        text = option_label(ask, n)
+        event[ask["field"]] = n
+    elif ask.get("kind") == ASK_TEXT:
         n = ascii_text(n).strip()
         text = n if len(n) <= 24 else n[:23].rstrip() + "..."
         event[ask["field"]] = n
@@ -309,11 +350,11 @@ def apply_ask(item, n):
         text = format_number(n)
         value = n * ask["scale"]
         event[ask["field"]] = int(value) if float(value) == int(value) else value
-    full = event[ask["field"]] if ask.get("kind") == ASK_TEXT else text
+    full = event[ask["field"]] if ask.get("kind") in (ASK_TEXT, ASK_OPTION) else text
     for key, template in ask["set"].items():
         event[key] = template.replace("{n}", str(full))
     out = dict(item, event=event, label=ascii_text(ask["label"].replace("{n}", text)),
-               verb=ask.get("verb") or "Custom", value=n)
+               verb=ascii_text((ask.get("verb") or "Custom").replace("{n}", text)), value=n)
     out["description"] = ascii_text(ask["description"].replace("{n}", text)) or describe_action(event)
     return out
 
@@ -430,7 +471,7 @@ def kind_of_event(event):
     builtin = {
         "homeassistant": KIND_HA, "app": KIND_APP, "timer": KIND_TIMER,
         "brightness": KIND_SCREEN, "sfx": KIND_SOUND, "toast": KIND_MESSAGE,
-        "alert": KIND_MESSAGE,
+        "alert": KIND_MESSAGE, "settings": KIND_SETTINGS,
     }.get(etype)
     if builtin:
         return builtin
@@ -483,6 +524,14 @@ def describe_action(event, names=None):
         if not label or label.lower() in (length.lower(), "timer"):
             return ascii_text(f"Start a {length}")
         return ascii_text(f"Start a {length} called \"{label}\"")
+    if etype == "settings":
+        try:
+            from components.ActionPicker import settingsactions
+            text = settingsactions.describe(event)
+        except Exception:
+            text = None
+        if text:
+            return ascii_text(text)
     if etype == "brightness":
         level = event.get("level")
         if isinstance(level, str) and level.startswith("$"):

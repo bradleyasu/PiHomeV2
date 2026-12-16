@@ -621,6 +621,11 @@ class CreateSheet(KitSheet):
         """The picker's custom value (a timer's length, a question) on the
         field keypad or keyboard."""
         from components.ActionPicker import actionmodel as acts
+        if spec.get("kind") == acts.ASK_OPTION:
+            field = {"kind": am.FIELD_OPTION, "label": spec["title"], "unit": "",
+                     "help": "", "options": list(spec["options"])}
+            self._ask(field, current, done)
+            return
         text = spec.get("kind") == acts.ASK_TEXT
         field = {"kind": am.FIELD_TEXT if text else am.FIELD_NUMBER, "label": spec["title"],
                  "unit": spec["unit"], "help": acts.ask_hint(spec), "options": None}

@@ -35,6 +35,9 @@ def build(kind, exclude_app=None, messages=None, with_value=True):
             return am.sound_choices(list(SFX.SOURCES.keys()))
         if kind == am.KIND_MESSAGE:
             return am.message_choices(messages)
+        if kind == am.KIND_SETTINGS:
+            from components.ActionPicker import settingsactions
+            return settingsactions.choices()
         from util import screenactions
         if screenactions.has(kind):
             return screenactions.choices(kind)

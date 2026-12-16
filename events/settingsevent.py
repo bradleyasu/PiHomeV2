@@ -6,6 +6,32 @@ from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 
 
+def _is_bool(section, key):
+    try:
+        from components.ActionPicker import settingsactions
+        return any(r["section"] == section and r["key"] == key and r.get("type") == "bool"
+                   for r in settingsactions.load())
+    except Exception:
+        return False
+
+
+def _apply():
+    """Apply the change as leaving Settings does: services (the wallpaper) restart
+    and every screen re-reads its settings. On the main thread, without waiting."""
+    def run():
+        from util.helpers import get_app
+        app = get_app()
+        if app is not None and hasattr(app, "reload_configuration"):
+            app.reload_configuration()
+        else:
+            PIHOME_SCREEN_MANAGER.reload_all()
+    try:
+        from util.helpers import run_on_main_thread_async
+        run_on_main_thread_async(run)
+    except Exception as e:
+        PIHOME_LOGGER.error(f"SettingsEvent: could not apply: {e}")
+
+
 class SettingsEvent(PihomeEvent):
     type = "settings"
 
@@ -31,12 +57,23 @@ class SettingsEvent(PihomeEvent):
             stored = "1" if self.value else "0"
         else:
             stored = str(self.value)
+            if stored.strip().lower() in ("true", "on", "yes") and _is_bool(self.section, self.key):
+                stored = "1"
+            elif stored.strip().lower() in ("false", "off", "no") and _is_bool(self.section, self.key):
+                stored = "0"
 
+        if CONFIG.c.has_option(self.section, self.key) and \
+                CONFIG.c.get(self.section, self.key, raw=True) == stored:
+            return {
+                "code": 200,
+                "body": {"status": "success", "message": "[{}].{} is already {}".format(
+                    self.section, self.key, stored), "changed": False},
+            }
         PIHOME_LOGGER.info(
             "SettingsEvent: setting [{}].{} = {}".format(self.section, self.key, stored)
         )
         CONFIG.set(self.section, self.key, stored)
-        PIHOME_SCREEN_MANAGER.reload_all()
+        _apply()
 
         return {
             "code": 200,
@@ -59,5 +96,5 @@ class SettingsEvent(PihomeEvent):
             "type": self.type,
             "section": self.type_def("string", True, "INI section name (e.g. 'bambulab', 'theme')"),
             "key": self.type_def("string", True, "INI key within the section (e.g. 'enabled', 'dark_mode')"),
-            "value": self.type_def("string", True, "New value to write. Booleans become '1'/'0'; numbers are stringified. base.ini stores all values as strings."),
+            "value": self.type_def("string", True, "New value to write. Booleans (true/on/yes) become '1'/'0'; numbers are stringified. base.ini stores all values as strings. Applied like leaving Settings: services restart, screens reload."),
         }
