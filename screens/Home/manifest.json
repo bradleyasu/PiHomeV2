@@ -38,7 +38,7 @@
         {
             "type": "bool",
             "title": "Theme",
-            "desc": "Bugs are attracted to the light, use dark mode just to be safe.  Restarting PiHome is required for this setting to be fully applied",
+            "desc": "Bugs are attracted to the light, use dark mode just to be safe. Also on the Themes screen, with the colour themes",
             "section": "theme",
             "key": "dark_mode",
             "labels": ["Dark", "Light"]

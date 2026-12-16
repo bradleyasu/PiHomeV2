@@ -1,244 +1,290 @@
-import os
-import glob
-import shutil
-import configparser
+"""Themes: every theme at once, as a tiny PiHome in its own colours.
+
+Tap a tile (or turn the knob and press) to use it; the app recolours live and
+the toast offers Undo for a few seconds. Dark / Light sits in the header. The
+theme files and their colours come from the Kivy-free ``themeview``.
+"""
 
 from kivy.clock import Clock
+from kivy.graphics import Color, Ellipse, RoundedRectangle
 from kivy.lang import Builder
-from kivy.metrics import dp
-from kivy.properties import (
-    BooleanProperty, ColorProperty, StringProperty,
-)
-from kivy.uix.behaviors import ButtonBehavior
-from kivy.uix.boxlayout import BoxLayout
+from kivy.metrics import dp, sp
+from kivy.properties import BooleanProperty, ColorProperty, StringProperty
+from kivy.uix.label import Label
+from kivy.uix.widget import Widget
 
+from components.Sheet.sheetkit import KitTap, glyph, hue, with_alpha
 from interface.pihomescreen import PiHomeScreen
+from screens.ThemeScreen import themeview as v
 from theme.theme import Theme
 from util.configuration import CONFIG
 from util.const import THEME_FILE
 from util.helpers import get_app, toast
 from util.phlog import PIHOME_LOGGER
-from util.tools import hex as hex_to_rgba
 
 Builder.load_file("./screens/ThemeScreen/themescreen.kv")
 
-_THEMES_DIR = "screens/ThemeScreen/themes"
-
-# Every (section, key-base) the app resolves; each needs a _light and _dark
-# variant. Used to validate that a theme is complete — an incomplete theme
-# silently falls back to the built-in palette for the missing tokens.
-_TOKEN_BASES = [
-    ("colors", "primary"), ("colors", "secondary"),
-    ("backgrounds", "primary"), ("backgrounds", "secondary"),
-    ("backgrounds", "surface"), ("backgrounds", "border"),
-    ("accent", "primary"),
-    ("text", "primary"), ("text", "secondary"), ("text", "danger"), ("text", "success"),
-    ("buttons", "primary"), ("buttons", "secondary"), ("buttons", "danger"),
-    ("buttons", "success"), ("buttons", "primary_accent"), ("buttons", "secondary_accent"),
-    ("switch", "active"), ("switch", "inactive"),
-    ("alerts", "danger"), ("alerts", "warning"), ("alerts", "info"), ("alerts", "success"),
-]
-_REQUIRED_KEYS = {
-    (s, f"{k}_{mode}") for s, k in _TOKEN_BASES for mode in ("light", "dark")
-}
-
-_FALLBACK = "#888888"
+_th = Theme()
+CLEAR = [0, 0, 0, 0]
+PREVIEW_H = dp(96)
 
 
-class ThemeCard(ButtonBehavior, BoxLayout):
-    """A tappable mini-mockup preview of one theme.
+class ThemeTile(KitTap, Widget):
+    """A theme as a tiny PiHome: header with a tile and the alert dots, a card
+    with a title, a switch, a line of text and the accent button; its name
+    below. A ring in the text colour + tick = in use; an accent ring = the knob."""
 
-    Uses ``m_*`` color property names (NOT the standard bg_color/text_color/etc.)
-    on purpose: the base PiHomeScreen.on_config_update cascades to child widgets
-    and overwrites the standard token props with the *active* theme. Distinct
-    names keep each card showing its own palette.
+    active = BooleanProperty(False)
+    focused = BooleanProperty(False)
 
-    The tap callback is assigned AFTER construction (``card.select_cb = ...``),
-    never as an on_* kwarg (CLAUDE.md gotcha #11).
-    """
+    def __init__(self, theme, ui, **kw):
+        super().__init__(size_hint_y=None, height=PREVIEW_H + dp(32), **kw)
+        self.theme, self.ui = theme, ui
+        k = theme["colors"]
+        with self.canvas:
+            self._ring_c = Color(*CLEAR)
+            self._ring = RoundedRectangle(radius=[dp(17)])
+            self._gap_c = Color(*ui["bg"])
+            self._gap = RoundedRectangle(radius=[dp(15)])
+            Color(*k["line"])
+            self._edge = RoundedRectangle(radius=[dp(14)])
+            Color(*k["bg"])
+            self._bg = RoundedRectangle(radius=[dp(13)])
+            # header row
+            Color(*k["accent"])
+            self._h_tile = RoundedRectangle(radius=[dp(3)])
+            Color(*k["text"])
+            self._h_title = RoundedRectangle(radius=[dp(3)])
+            # the card
+            Color(*k["surface"])
+            self._card = RoundedRectangle(radius=[dp(8)])
+            Color(*k["text"])
+            self._c_title = RoundedRectangle(radius=[dp(3)])
+            Color(*k["muted"])
+            self._c_line = RoundedRectangle(radius=[dp(2)])
+            Color(*k["switch"])
+            self._sw = RoundedRectangle(radius=[dp(6)])
+            Color(1, 1, 1, 1)
+            self._sw_knob = Ellipse()
+            Color(*k["accent"])
+            self._btn = RoundedRectangle(radius=[dp(6)])
+            Color(*with_alpha(k["text"], 0.14))
+            self._btn2 = RoundedRectangle(radius=[dp(6)])
+            self._dots = []
+            for key in ("good", "warn", "danger"):
+                Color(*k[key])
+                self._dots.append(Ellipse())
+            # in use: tick badge
+            self._tick_c = Color(*CLEAR)
+            self._tick_bg = Ellipse()
+        self._tick = Label(text=glyph("check"), font_name="MaterialIcons", font_size=sp(16),
+                           color=CLEAR, size_hint=(None, None), size=(dp(24), dp(24)))
+        self._name = Label(text=theme["label"], font_name="NunitoExtraBold", font_size=sp(14),
+                           color=ui["muted"], halign="left", valign="middle",
+                           size_hint=(None, None), shorten=True, shorten_from="right")
+        self.add_widget(self._tick)
+        self.add_widget(self._name)
+        self.bind(pos=self._layout, size=self._layout, active=self._mark, focused=self._mark,
+                  pressed=self._mark)
+        self._layout()
+        self._mark()
 
-    display_name = StringProperty("")
-    theme_name   = StringProperty("")
-    is_active    = BooleanProperty(False)
-    focused      = BooleanProperty(False)
+    def _mark(self, *_):
+        ui = self.ui
+        if self.active:
+            ring = ui["text"]
+        elif self.focused:
+            ring = ui["accent"]
+        else:
+            ring = CLEAR
+        self._ring_c.rgba = ring
+        self._tick_c.rgba = ui["text"] if self.active else CLEAR
+        self._tick.color = ui["bg"] if self.active else CLEAR
+        self._name.color = ui["text"] if (self.active or self.focused) else ui["muted"]
+        self.opacity = 0.75 if self.pressed else 1
 
-    m_bg      = ColorProperty([0.1, 0.1, 0.1, 1])
-    m_header  = ColorProperty([0.14, 0.14, 0.14, 1])
-    m_surface = ColorProperty([0.18, 0.18, 0.18, 1])
-    m_accent  = ColorProperty([0.5, 0.5, 0.5, 1])
-    m_text    = ColorProperty([1, 1, 1, 1])
-    m_muted   = ColorProperty([1, 1, 1, 0.5])
-    m_alert   = ColorProperty([0.4, 0.6, 0.8, 1])
+    def _layout(self, *_):
+        x, w = self.x, self.width
+        top = self.y + self.height
+        py = top - PREVIEW_H                          # preview bottom
+        self._ring.pos, self._ring.size = (x - dp(3), py - dp(3)), (w + dp(6), PREVIEW_H + dp(6))
+        self._gap.pos, self._gap.size = (x - dp(1), py - dp(1)), (w + dp(2), PREVIEW_H + dp(2))
+        self._edge.pos, self._edge.size = (x, py), (w, PREVIEW_H)
+        self._bg.pos, self._bg.size = (x + dp(1), py + dp(1)), (w - dp(2), PREVIEW_H - dp(2))
+        pad = dp(9)
+        hy = top - pad - dp(10)                       # header row
+        self._h_tile.pos, self._h_tile.size = (x + pad, hy), (dp(10), dp(10))
+        self._h_title.pos, self._h_title.size = (x + pad + dp(15), hy + dp(2.5)), (dp(36), dp(5))
+        cx, cy = x + pad, py + pad
+        cw, ch = w - 2 * pad, hy - dp(7) - cy
+        for i, dot in enumerate(self._dots):           # bottom right of the card
+            dot.pos = (cx + cw - dp(8) - dp(7) - (2 - i) * dp(11), cy + dp(10.5))
+            dot.size = (dp(7), dp(7))
+        self._card.pos, self._card.size = (cx, cy), (cw, ch)
+        ctop = cy + ch
+        self._c_title.pos, self._c_title.size = (cx + dp(8), ctop - dp(15)), (dp(50), dp(6))
+        self._sw.pos, self._sw.size = (cx + cw - dp(8) - dp(22), ctop - dp(18)), (dp(22), dp(12))
+        self._sw_knob.pos, self._sw_knob.size = (cx + cw - dp(8) - dp(10), ctop - dp(16)), (dp(8), dp(8))
+        self._c_line.pos, self._c_line.size = (cx + dp(8), ctop - dp(26)), (dp(70), dp(4))
+        self._btn.pos, self._btn.size = (cx + dp(8), cy + dp(8)), (dp(38), dp(12))
+        self._btn2.pos, self._btn2.size = (cx + dp(51), cy + dp(8)), (dp(26), dp(12))
+        tx, ty = x + w - dp(24) - dp(6), top - dp(24) - dp(6)
+        self._tick_bg.pos, self._tick_bg.size = (tx, ty), (dp(24), dp(24))
+        self._tick.pos = (tx, ty)
+        self._name.size = (w - dp(8), dp(24))
+        self._name.text_size = self._name.size
+        self._name.pos = (x + dp(4), py - dp(28))
 
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-        self.select_cb = None
 
-    def on_release(self):
-        if self.select_cb:
-            self.select_cb()
+class ModeOption(KitTap, Label):
+    pass
 
 
 class ThemeScreenScreen(PiHomeScreen):
-    """Visual theme picker. Tapping a theme copies its ini over theme.ini and
-    triggers a live reload so the whole app recolors without a restart."""
+    """Every theme at once; tap one to use it."""
 
-    # ── Screen chrome (auto-synced by base on_config_update) ──
-    bg_color      = ColorProperty([0.10, 0.10, 0.12, 1])
-    header_color  = ColorProperty([0.14, 0.14, 0.16, 1])
-    surface_color = ColorProperty([1, 1, 1, 1])
-    border_color  = ColorProperty([1, 1, 1, 0.1])
-    text_color    = ColorProperty([1, 1, 1, 1])
-    muted_color   = ColorProperty([1, 1, 1, 0.45])
-    accent_color  = ColorProperty([0.74, 0.38, 0.25, 1])
-    status_color  = ColorProperty([0.45, 0.45, 0.45, 1])
+    bg_color = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
+    header_color = ColorProperty(_th.get_color(_th.BACKGROUND_SECONDARY))
+    text_color = ColorProperty(_th.get_color(_th.TEXT_PRIMARY))
+    muted_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    accent_color = ColorProperty(_th.get_color(_th.ACCENT_PRIMARY))
+    status_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+
+    tile_color = ColorProperty([1, 1, 1, 0.1])
+    hue_color = ColorProperty([1, 1, 1, 1])
+    header_glyph = StringProperty(glyph("palette"))
+    active_label = StringProperty("")
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        self._cards = []
-        self._focus_idx = 0
-        self._apply_chrome()
-
-    # ── Theme chrome for this screen (first paint; base handles reloads) ──
-
-    def _apply_chrome(self):
-        th = Theme()
-        self.bg_color      = th.get_color(th.BACKGROUND_PRIMARY)
-        self.header_color  = th.get_color(th.BACKGROUND_SECONDARY)
-        self.surface_color = th.get_color(th.BACKGROUND_SURFACE)
-        self.border_color  = th.get_color(th.BACKGROUND_BORDER)
-        self.text_color    = th.get_color(th.TEXT_PRIMARY)
-        self.muted_color   = th.get_color(th.TEXT_SECONDARY)
-        self.accent_color  = th.get_color(th.ACCENT_PRIMARY)
-        self.status_color  = th.get_color(th.TEXT_SECONDARY)
+        self._themes = []
+        self._tiles = []
+        self._focus = -1
 
     # ── Lifecycle ──
 
     def on_enter(self, *args):
-        # Rebuild each entry so previews track the current dark/light mode.
-        Clock.schedule_once(lambda dt: self._build_grid(), 0)
-        return super().on_enter(*args)
+        super().on_enter(*args)
+        super().on_config_update(CONFIG)
+        self._render()
 
-    # ── Theme discovery ──
-
-    def _active_theme(self):
-        return CONFIG.get("theme", "active_theme", "default")
+    def on_config_update(self, config):
+        super().on_config_update(config)
+        if self.is_open:
+            self._render()
 
     @staticmethod
-    def _display_name(filename):
-        return filename.replace("_", " ").title()
+    def _dark():
+        return CONFIG.get_int("theme", "dark_mode", 0) == 1
 
-    def _load_themes(self):
-        """Return a list of dicts describing each theme and its preview colors
-        for the current dark/light mode."""
-        dark = CONFIG.get_int("theme", "dark_mode", 0) == 1
-        sfx = "dark" if dark else "light"
-        themes = []
-        for path in sorted(glob.glob(os.path.join(_THEMES_DIR, "*.ini"))):
-            name = os.path.splitext(os.path.basename(path))[0]
-            cp = configparser.ConfigParser()
-            cp.optionxform = str
-            try:
-                cp.read(path)
-            except Exception as e:
-                PIHOME_LOGGER.error(f"ThemeScreen: failed to parse {name}: {e}")
-                continue
+    @staticmethod
+    def _active():
+        return CONFIG.get("theme", "active_theme", v.DEFAULT) or v.DEFAULT
 
-            have = {(s, k) for s in cp.sections() for k in cp[s]}
-            missing = _REQUIRED_KEYS - have
-            if missing:
-                PIHOME_LOGGER.warning(
-                    f"ThemeScreen: theme '{name}' is missing {len(missing)} keys "
-                    f"(will fall back to built-in colors): {sorted(missing)[:4]}..."
-                )
+    def _ui(self):
+        return {"bg": list(self.bg_color), "text": list(self.text_color),
+                "muted": list(self.muted_color), "accent": list(self.accent_color)}
 
-            def col(section, key):
-                try:
-                    return hex_to_rgba(cp.get(section, f"{key}_{sfx}"))
-                except Exception:
-                    return hex_to_rgba(_FALLBACK)
+    # ── Drawing ──
 
-            themes.append({
-                "name": name,
-                "display_name": self._display_name(name),
-                "m_bg":      col("backgrounds", "primary"),
-                "m_header":  col("backgrounds", "secondary"),
-                "m_surface": col("backgrounds", "surface"),
-                "m_accent":  col("accent", "primary"),
-                "m_text":    col("text", "primary"),
-                "m_muted":   col("text", "secondary"),
-                "m_alert":   col("alerts", "info"),
-            })
-        return themes
-
-    # ── Grid construction ──
-
-    def _build_grid(self):
-        grid = self.ids.get("theme_grid")
-        if grid is None:
-            return
+    def _render(self):
+        self.tile_color = with_alpha(hue("system"), 0.17)
+        self.hue_color = hue("system", {"dark": self._dark()}, fg=True)
+        self._mode_switch()
+        grid = self.ids.theme_grid
         grid.clear_widgets()
-        self._cards = []
-        active = self._active_theme()
-        for t in self._load_themes():
-            card = ThemeCard(
-                display_name=t["display_name"],
-                theme_name=t["name"],
-                m_bg=t["m_bg"], m_header=t["m_header"], m_surface=t["m_surface"],
-                m_accent=t["m_accent"], m_text=t["m_text"], m_muted=t["m_muted"],
-                m_alert=t["m_alert"],
-                is_active=(t["name"] == active),
-            )
-            # Assign tap callback AFTER construction (gotcha #11).
-            card.select_cb = (lambda n=t["name"]: self._apply_theme(n))
-            grid.add_widget(card)
-            self._cards.append(card)
-        self._focus_idx = next(
-            (i for i, c in enumerate(self._cards) if c.is_active), 0
-        )
+        self._themes = v.load_themes(self._dark())
+        ui = self._ui()
+        active = self._active()
+        self._tiles = []
+        for theme in self._themes:
+            tile = ThemeTile(theme, ui)
+            tile.active = theme["name"] == active
+            tile.tap_callback = lambda n=theme["name"]: self.use(n)
+            grid.add_widget(tile)
+            self._tiles.append(tile)
+        self.active_label = v.display_name(active)
+        self._focus = -1
 
-    # ── Apply ──
+    def _mode_switch(self):
+        box = self.ids.mode_box
+        box.clear_widgets()
+        dark = self._dark()
+        h = dp(40)
+        box.padding = dp(3)
+        box.spacing = dp(3)
+        box.size_hint_y = None
+        box.height = h
+        box.pos_hint = {"center_y": 0.5}
+        box.canvas.before.clear()
+        with box.canvas.before:
+            Color(*with_alpha(self.text_color, 0.08))
+            bg = RoundedRectangle(radius=[h / 2.0])
+        box.bind(pos=lambda w, p: setattr(bg, "pos", p), size=lambda w, s: setattr(bg, "size", s))
+        bg.pos, bg.size = box.pos, box.size
+        width = dp(6)
+        for label, icon, value in (("Dark", "dark_mode", True), ("Light", "light_mode", False)):
+            sel = value == dark
+            opt = ModeOption(text="[font=MaterialIcons]%s[/font]  %s" % (glyph(icon), label),
+                             markup=True, font_name="NunitoExtraBold", font_size=sp(14),
+                             size_hint_x=None, halign="center", valign="middle",
+                             color=self.bg_color if sel else self.muted_color)
+            opt.texture_update()
+            opt.width = opt.texture_size[0] + dp(30)
+            opt.bind(size=lambda w, s: setattr(w, "text_size", s))
+            with opt.canvas.before:
+                Color(*(self.text_color if sel else CLEAR))
+                r = RoundedRectangle(radius=[(h - dp(6)) / 2.0])
+            opt.bind(pos=lambda w, p, r=r: setattr(r, "pos", p),
+                     size=lambda w, s, r=r: setattr(r, "size", s))
+            opt.tap_callback = lambda value=value: self.set_dark(value)
+            box.add_widget(opt)
+            width += opt.width + dp(3)
+        box.width = width
 
-    def _apply_theme(self, name):
-        src = os.path.join(_THEMES_DIR, f"{name}.ini")
-        if not os.path.isfile(src):
-            toast("Theme file not found", "error", 3)
+    # ── Using a theme ──
+
+    def use(self, name):
+        previous = self._active()
+        if name == previous:
             return
         try:
-            shutil.copyfile(src, THEME_FILE)
+            v.apply_theme(name, THEME_FILE)
             CONFIG.set("theme", "active_theme", name)
-            get_app().reload_configuration()
-        except Exception as e:
-            PIHOME_LOGGER.error(f"ThemeScreen: failed to apply '{name}': {e}")
-            toast("Failed to apply theme", "error", 3)
+        except Exception as exc:
+            PIHOME_LOGGER.error("Themes: could not use '%s': %s" % (name, exc))
+            toast("Could not use that theme", "error", 3)
             return
+        get_app().reload_configuration()           # recolours everything, this screen too
+        toast("%s is on" % v.display_name(name), "success", 6, icon="palette",
+              action="Undo", event={"type": "theme_apply", "name": previous})
 
-        for c in self._cards:
-            c.is_active = (c.theme_name == name)
-        toast(f"Applied {self._display_name(name)}", "success", 2)
-
-    # ── Rotary encoder ──
-
-    def _set_focus(self, idx):
-        if not self._cards:
+    def set_dark(self, dark):
+        if dark == self._dark():
             return
-        self._focus_idx = idx % len(self._cards)
-        for i, c in enumerate(self._cards):
-            c.focused = (i == self._focus_idx)
-        card = self._cards[self._focus_idx]
-        scroll = self.ids.get("theme_scroll")
-        if scroll is not None:
-            scroll.scroll_to(card, padding=dp(20), animate=True)
+        CONFIG.set("theme", "dark_mode", "1" if dark else "0")
+        get_app().reload_configuration()
+
+    # ── Knob: turn moves the accent ring, press uses that theme ──
+
+    def _set_focus(self, index):
+        if not self._tiles:
+            return
+        self._focus = index
+        for i, tile in enumerate(self._tiles):
+            tile.focused = i == index
+        self.ids.theme_scroll.scroll_to(self._tiles[index], padding=dp(16), animate=True)
 
     def on_rotary_turn(self, direction, button_pressed):
-        if not self._cards:
+        if not self._tiles:
             return True
-        self._set_focus(self._focus_idx + (1 if direction > 0 else -1))
+        start = self._focus if self._focus >= 0 else max(0, v.find(self._themes, self._active()))
+        self._set_focus(v.step(self._themes, start, direction))
         return True
 
     def on_rotary_pressed(self):
-        if self._cards:
-            self._apply_theme(self._cards[self._focus_idx].theme_name)
+        if 0 <= self._focus < len(self._themes):
+            self.use(self._themes[self._focus]["name"])
         return True
 
     def on_rotary_long_pressed(self):
