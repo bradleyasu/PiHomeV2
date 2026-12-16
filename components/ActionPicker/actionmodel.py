@@ -266,7 +266,7 @@ def clean_ask(ask, event=None):
                 "min": 0, "max": 0, "title": ascii_text(ask.get("title") or "Value"), "unit": "",
                 "label": ascii_text(ask.get("label") or "{n}"),
                 "description": ascii_text(ask.get("description") or ""),
-                "verb": ascii_text(ask.get("verb") or "Pick"),
+                "verb": ascii_text(ask.get("verb") or "Pick"), "show_value": bool(ask.get("show_value")),
                 "set": {k: str(v) for k, v in (ask.get("set") or {}).items() if isinstance(k, str)}}
     kind = ASK_TEXT if ask.get("kind") == ASK_TEXT else ASK_NUMBER
     try:
@@ -279,7 +279,7 @@ def clean_ask(ask, event=None):
            "title": ascii_text(ask.get("title") or "Value"), "unit": ascii_text(ask.get("unit") or ""),
            "label": ascii_text(ask.get("label") or "{n}"),
            "description": ascii_text(ask.get("description") or ""),
-           "verb": ascii_text(ask.get("verb") or "Custom"),
+           "verb": ascii_text(ask.get("verb") or "Custom"), "show_value": bool(ask.get("show_value")),
            "set": {k: str(v) for k, v in (ask.get("set") or {}).items() if isinstance(k, str)}}
     return out
 
@@ -334,6 +334,14 @@ def ask_value(ask, event):
     return n if ask_ok(ask, n) else None
 
 
+def _shown_verb(ask, text):
+    """The line under a filled tile: the value itself with ``show_value`` (a
+    setting: "Wallhaven", text in quotes), else the ask's verb."""
+    if ask.get("show_value"):
+        return '"%s"' % text if ask.get("kind") == ASK_TEXT else text
+    return ask.get("verb") or "Custom"
+
+
 def apply_ask(item, n):
     """The choice with ``n`` filled in: its event, tile label and sentence."""
     ask = item["ask"]
@@ -354,7 +362,7 @@ def apply_ask(item, n):
     for key, template in ask["set"].items():
         event[key] = template.replace("{n}", str(full))
     out = dict(item, event=event, label=ascii_text(ask["label"].replace("{n}", text)),
-               verb=ascii_text((ask.get("verb") or "Custom").replace("{n}", text)), value=n)
+               verb=ascii_text(_shown_verb(ask, text)), value=n)
     out["description"] = ascii_text(ask["description"].replace("{n}", text)) or describe_action(event)
     return out
 

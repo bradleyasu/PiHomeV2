@@ -652,8 +652,8 @@ Two things the picker does for any action, driven by data (`actionmodel.py`):
   opens a number keypad; the typed number x `scale` goes in `field`, `set` fills other keys.
   `"kind": "text"` asks for words on the keyboard instead (`max` characters, default 80), and
   `verb` replaces the tile's "Custom". `"kind": "option"` with `"options": [[value, label], ...]`
-  asks for one of a few values from a list (the Change a setting kind uses it; `verb` may hold
-  `{n}` to show the chosen label under the tile). `"name": {"field": "label", "title": "Timer name"}` lets
+  asks for one of a few values from a list (the Change a setting kind uses it; `"show_value": true`
+  puts the chosen value under the tile instead of `verb`). `"name": {"field": "label", "title": "Timer name"}` lets
   the user rename a choice: a Name row on the wall (keyboard; blank keeps the event's own
   value), an optional name field on the phone, and `match_event` keeps the name when an
   automation is reopened (every Timer tile has one, `TIMER_NAME`).

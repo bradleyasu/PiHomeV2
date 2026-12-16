@@ -99,14 +99,14 @@ def choice_for(s):
     event = {"type": "settings", "section": s["section"], "key": s["key"], "value": ""}
     if s.get("type") in ("bool", "options"):
         ask = {"field": "value", "kind": am.ASK_OPTION, "options": values_of(s),
-               "title": title, "label": title, "verb": "{n}",
+               "title": title, "label": title, "verb": s["screen"], "show_value": True,
                "description": "Set " + title + " to {n}"}
     elif s.get("type") == "numeric":
-        ask = {"field": "value", "title": title, "label": title, "verb": "{n}",
+        ask = {"field": "value", "title": title, "label": title, "verb": s["screen"], "show_value": True,
                "min": -1e9, "max": 1e9, "description": "Set " + title + " to {n}"}
     else:
         ask = {"field": "value", "kind": am.ASK_TEXT, "min": 0, "max": 200, "title": title,
-               "label": title, "verb": "\"{n}\"",
+               "label": title, "verb": s["screen"], "show_value": True,
                "description": "Set " + title + " to \"{n}\""}
     return am.choice(title, s["screen"], "settings", event, "Change " + title, ask=ask)
 
