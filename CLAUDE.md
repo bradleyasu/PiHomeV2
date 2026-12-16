@@ -669,8 +669,19 @@ point with no change outside its directory. `screens/Speakers/` (private) does a
 | Test-fire (optional) | `<screen>_<thing>_test` | Very cheap, and the only way to verify a rule without waiting for the real trigger — worth adding |
 
 Aggregated **read** across every store is already provided by the global `automations_list`
-event; you don't write one. Note there is currently **no** event for enable/disable — that
-toggle exists only on the Automations screen.
+event; you don't write one. On/off, Run now and delete for any store are the global
+`automation_set`, `automation_run` and `automation_remove` events (`events/webappevents.py`).
+
+**Write the trio with `util/ruleevents.py`:** `rule_events(prefix, store_fn, fields_fn,
+validate=...)` returns the create, list and remove classes (`<prefix>_alert`, `_alerts_list`,
+`_alert_remove`); you declare only the trigger's fields. Assign them to module names in an
+`events/` file. References: `screens/Automations/events/scheduleevents.py` (Schedule: time of
+day or sunrise/sunset, `util/suntimes.py`), `events/weatherevents.py`,
+`screens/Calendar/events/calendarruleevents.py`, `events/timerruleevents.py`,
+`screens/Bus/events/busruleevents.py`. Keep the trigger logic pure in its own module with tests
+(`schedulemodel.py`, `weatherrules.py`, `calrules.py`, `timerrules.py`, `busrules.py`,
+`services/homeassistant/harules.py`). Start the `describe()` sentence with "The", "A", "An",
+"Any" or "It's" so it reads after "When" ("When it's 10:00 PM on a weekday").
 
 **Home screen widgets — declare them in the manifest, never edit Home:**
 
@@ -1226,7 +1237,8 @@ Use these as examples when building new screens:
 | Event base class & factory | `events/pihomeevent.py` |
 | Thread marshalling (`run_on_main_thread`) | `util/helpers.py` |
 | Automation rule store | `util/rulestore.py` |
-| Legacy rule-store adapters (AirPlay, HA) | `util/rule_adapters.py` |
+| Rule store create/list/remove events | `util/ruleevents.py` |
+| Home Assistant and AirPlay automations | `services/homeassistant/harules.py`, `services/airplay/airplayrules.py` |
 | Screen service loader | `util/screen_services.py` |
 | Screen dependency auto-install | `util/dependencies.py` |
 | Main app | `main.py` |

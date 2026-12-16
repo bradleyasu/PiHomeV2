@@ -1,5 +1,4 @@
 from threading import Thread
-import atexit
 import json
 import os
 import uuid
@@ -20,60 +19,28 @@ TRANSIENT_STATES = ("unavailable", "unknown", "none", "")
 
 
 class HaReactListener:
-    """A persistent HA state-change listener that fires a PiHome event as
-    its action.  Serialised to / from ha_listeners.pihome as plain JSON."""
+    """A Home Assistant automation, in the shape the HA screen's Listeners view
+    reads (``id``, ``entity_id``, ``state``, ``action``). The rules themselves
+    live in services/homeassistant/harules.py (a RuleStore)."""
 
-    def __init__(self, entity_id, action, state=None, id=None):
+    def __init__(self, entity_id, action, state=None, id=None, rule=None):
         self.id        = id or str(uuid.uuid4())
         self.entity_id = entity_id
-        self.state     = state   # None = fire on ANY state change
-        self.action    = action  # dict — executed via PihomeEventFactory
-
-    def matches(self, entity_id, new_state, previous_state=None):
-        """Edge-triggered match: did this entity's state *just* change?
-
-        Home Assistant emits ``state_changed`` for attribute-only updates too,
-        so an entity sitting in one state while its attributes tick (a water
-        heater holding "eco" while ``current_temperature`` updates) produces a
-        steady stream of events whose state string never moved.  Comparing only
-        the new state would re-fire the action on every one of them, so require
-        an actual transition.
-
-        ``previous_state`` is the last *meaningful* state the service saw for
-        this entity, not necessarily the raw ``old_state`` off the wire — see
-        :meth:`HomeAssistant._baseline_state`.  It is None only when the entity
-        has never been seen at all, which counts as a real transition.
-
-        A move *into* a transient state is ignored unless the rule explicitly
-        watches for it, so "device dropped offline for a minute" is not
-        reported as a state change.
-        """
-        if self.entity_id != entity_id:
-            return False
-        if new_state in TRANSIENT_STATES and self.state != new_state:
-            return False  # went unavailable/unknown; nobody asked about that
-        if previous_state is not None and previous_state == new_state:
-            return False  # attribute-only update, state string unchanged
-        if self.state is None:
-            return True
-        return self.state == new_state
-
-    def to_dict(self):
-        return {
-            "id":        self.id,
-            "entity_id": self.entity_id,
-            "state":     self.state,
-            "action":    self.action,
-        }
+        self.state     = state
+        self.action    = action
+        self.rule      = rule or {}
 
     @staticmethod
-    def from_dict(d):
-        return HaReactListener(
-            entity_id = d["entity_id"],
-            action    = d["action"],
-            state     = d.get("state"),
-            id        = d["id"],
-        )
+    def from_rule(rule):
+        from services.homeassistant import harules
+        cond = harules.condition(rule)
+        if cond == "becomes":
+            state = rule.get("state")
+        elif cond in ("above", "below"):
+            state = "%s %s" % ("above" if cond == "above" else "below", harules._fmt(rule.get("limit")))
+        else:
+            state = None
+        return HaReactListener(rule.get("entity_id"), rule.get("event"), state, rule.get("id"), rule)
 
 
 class HomeAssistant:
@@ -81,7 +48,6 @@ class HomeAssistant:
     This class serves as a wrapper for the Home Assistant API.
     """
     PIHOME_CONNECTED_SENSOR = "sensor.pihome_connected"
-    REACT_LISTENERS_FILE    = "ha_listeners.pihome"
     ha_is_available = False
     methods = {
         "get": requests.get,
@@ -90,7 +56,6 @@ class HomeAssistant:
 
     current_states = {}
     websocket = None
-    ha_react_listeners = []
     event_thread = None
     event_loop = None
     is_shutting_down = False
@@ -98,18 +63,19 @@ class HomeAssistant:
     def __init__(self, **kwargs):
         super(HomeAssistant, self).__init__(**kwargs)
         self.listeners = []  # instance list — avoids class-level sharing
-        self.ha_react_listeners = []  # instance list — avoids class-level sharing
-        self._listeners_loaded = False
         # entity_id -> last non-transient state string.  This, not the raw
-        # old_state off the wire, is the baseline react listeners edge against,
+        # old_state off the wire, is the baseline automations edge against,
         # so an unavailable blip cannot manufacture a fake transition.
         self._last_known_states = {}
-        # Load persisted react listeners immediately, independent of the HA
-        # network connection.  This must happen before any path that can
-        # serialize (e.g. the atexit handler) so an unreachable HA server at
-        # startup cannot leave the in-memory list empty and clobber the file.
-        self._deserialize_react_listeners()
-        atexit.register(self._serialize_react_listeners)
+        # Automations (once "react listeners") live in a RuleStore; importing
+        # it moves an old ha_listeners.pihome into it once.
+        from services.homeassistant import harules  # noqa: F401
+
+    @property
+    def ha_react_listeners(self):
+        """The automations, as listener objects (the HA screen's Listeners view)."""
+        from services.homeassistant.harules import HA_RULES
+        return [HaReactListener.from_rule(r) for r in HA_RULES.list()["body"]["rules"]]
 
     def __del__(self):
         self.shutdown()
@@ -246,73 +212,20 @@ class HomeAssistant:
         except ValueError:
             pass
 
-    # ── HA React Listeners ─────────────────────────────────────────────────
+    # ── Automations (services/homeassistant/harules.py) ────────────────────
 
     def add_react_listener(self, listener: HaReactListener):
-        """Register a persistent react listener and persist to disk."""
-        self.ha_react_listeners.append(listener)
-        self._serialize_react_listeners()
-        PIHOME_LOGGER.info(
-            f"HaReactListener added: {listener.id} "
-            f"({listener.entity_id} → {listener.state or 'any'})"
-        )
-        return listener.id
+        """Save an automation from a listener object. Returns its id."""
+        from services.homeassistant.harules import HA_RULES, validate
+        rule = {"id": listener.id, "entity_id": listener.entity_id, "event": listener.action}
+        if listener.state not in (None, ""):
+            rule.update(condition="becomes", state=listener.state)
+        resp = HA_RULES.upsert(rule, validate=validate)
+        return resp["body"].get("id")
 
     def remove_react_listener(self, listener_id: str) -> bool:
-        """Remove a react listener by ID and persist the change."""
-        before = len(self.ha_react_listeners)
-        self.ha_react_listeners = [
-            l for l in self.ha_react_listeners if l.id != listener_id
-        ]
-        removed = len(self.ha_react_listeners) < before
-        if removed:
-            self._serialize_react_listeners()
-            PIHOME_LOGGER.info(f"HaReactListener removed: {listener_id}")
-        else:
-            PIHOME_LOGGER.warn(f"HaReactListener not found for removal: {listener_id}")
-        return removed
-
-    def _serialize_react_listeners(self):
-        # Never overwrite a previously-saved file with an empty list unless we
-        # actually loaded it first.  Without this guard, a failed/early startup
-        # (in-memory list still empty, load never succeeded) could wipe the
-        # persisted listeners on shutdown.
-        if not self.ha_react_listeners and not self._listeners_loaded:
-            PIHOME_LOGGER.warn(
-                "Skipping HA react listener serialization: nothing loaded "
-                "and in-memory list is empty (refusing to clobber file)."
-            )
-            return
-        data = [l.to_dict() for l in self.ha_react_listeners]
-        try:
-            with open(self.REACT_LISTENERS_FILE, "w") as f:
-                json.dump(data, f, indent=2)
-            PIHOME_LOGGER.info(
-                f"Serialized {len(data)} HA react listener(s) to "
-                f"{self.REACT_LISTENERS_FILE}"
-            )
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Failed to serialize HA react listeners: {e}")
-
-    def _deserialize_react_listeners(self):
-        if not os.path.exists(self.REACT_LISTENERS_FILE):
-            # No file yet is a valid "loaded" state — there is nothing to lose,
-            # so future serializations are safe to write.
-            self._listeners_loaded = True
-            return
-        try:
-            with open(self.REACT_LISTENERS_FILE, "r") as f:
-                data = json.load(f)
-            self.ha_react_listeners = [HaReactListener.from_dict(d) for d in data]
-            self._listeners_loaded = True
-            PIHOME_LOGGER.info(
-                f"Loaded {len(self.ha_react_listeners)} HA react listener(s) "
-                f"from {self.REACT_LISTENERS_FILE}"
-            )
-        except Exception as e:
-            # Leave _listeners_loaded False so a corrupt/unreadable file is not
-            # subsequently overwritten with an empty list.
-            PIHOME_LOGGER.error(f"Failed to deserialize HA react listeners: {e}")
+        from services.homeassistant.harules import HA_RULES
+        return HA_RULES.remove(listener_id)["code"] == 200
 
     # ── Edge detection ─────────────────────────────────────────────────────
 
@@ -377,24 +290,12 @@ class HomeAssistant:
             for listener in self.listeners:
                 listener.on_state_change(entity_id, state["state"], state)
 
-            # Fire any matching HA-react listeners
-            for react in list(self.ha_react_listeners):
-                if react.matches(entity_id, new_state_str, baseline):
-                    try:
-                        PIHOME_LOGGER.info(
-                            f"HaReactListener {react.id}: firing for "
-                            f"{entity_id}: {baseline} -> {new_state_str} "
-                            f"(raw old_state: {old_state_str})"
-                        )
-                        Clock.schedule_once(
-                            lambda _dt, a=react.action:
-                                PihomeEventFactory.create_event_from_dict(a).execute(),
-                            0
-                        )
-                    except Exception as e:
-                        PIHOME_LOGGER.error(
-                            f"HaReactListener {react.id}: failed to fire action: {e}"
-                        )
+            # Run any automations this change matches
+            try:
+                from services.homeassistant.harules import fire_for
+                fire_for(entity_id, new_state_str, baseline)
+            except Exception as e:
+                PIHOME_LOGGER.error(f"HA automations: failed for {entity_id}: {e}")
 
     def configure_connection(self):
         """

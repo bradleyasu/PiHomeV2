@@ -22,7 +22,7 @@ from datetime import datetime, timedelta
 
 from kivy.clock import Clock
 
-from screens.Calendar import calstore
+from screens.Calendar import calrules, calstore
 from util.configuration import CONFIG
 from util.phlog import PIHOME_LOGGER
 
@@ -94,6 +94,7 @@ class CalendarService:
                     self._fetch()
 
                 self._check_reminders(leads, timeout)
+                self._check_rules()
             except Exception as e:
                 PIHOME_LOGGER.error(f"Calendar service: loop error: {e}")
             self._wait(_TICK)
@@ -146,6 +147,13 @@ class CalendarService:
             changed = True
         if changed:
             calstore._save_json(_STATE_FILE, self._state)
+
+    def _check_rules(self):
+        """Calendar automations (calrules.py), against the cached events."""
+        try:
+            calrules.check(calstore.read_events_cache().get("events", []), datetime.now().astimezone())
+        except Exception as e:
+            PIHOME_LOGGER.error(f"Calendar service: automations failed: {e}")
 
     def _prune_state(self, now_dt):
         """Drop fired keys whose event start is already in the past."""

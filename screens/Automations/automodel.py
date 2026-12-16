@@ -280,7 +280,7 @@ def ago(ts, now=None):
     return f"{seconds // 86400} days ago"
 
 
-_LOWER_STARTS = ("The ", "A ", "An ", "Any ")
+_LOWER_STARTS = ("The ", "A ", "An ", "Any ", "It's ")
 
 
 def when_text(trigger):

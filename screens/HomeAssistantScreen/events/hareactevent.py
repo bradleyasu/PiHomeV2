@@ -3,64 +3,64 @@ from events.pihomeevent import PihomeEvent
 
 
 class HaReactEvent(PihomeEvent):
-    """Register a persistent Home Assistant state-change listener.
+    """Create or update a Home Assistant automation.
 
-    When the watched entity enters the specified state (or changes at all if
-    no state is provided), the supplied action event is executed.
-
-    The listener is persisted to disk so it survives PiHome restarts.
+    When the entity's state changes as ``condition`` says, ``event`` runs:
+    ``becomes`` (``state``, exact text), ``changes`` (any real change), ``above``
+    or ``below`` (a numeric state crossing ``limit``). ``$state``,
+    ``$previous`` and ``$entity`` are filled in. Resend the same ``id`` to
+    update; rules persist across restarts (services/homeassistant/harules.py).
 
     Webhook / task payload example
     ───────────────────────────────
     {
         "type": "hareact",
-        "entity_id": "binary_sensor.front_door",
-        "state": "on",
-        "action": {
-            "type": "alert",
-            "title": "Front Door",
-            "message": "The front door was opened.",
-            "timeout": 10,
-            "level": 1
-        }
+        "entity_id": "sensor.printer_black_ink",
+        "condition": "below",
+        "limit": 20,
+        "event": {"type": "toast", "message": "Printer ink is low", "level": "warning"}
     }
 
-    Omit "state" to react to any state change on the entity.
+    The older shape still works: ``state`` alone means "becomes", no state means
+    "changes", and the action may be called ``action``.
     """
 
     type = "hareact"
 
-    def __init__(self, entity_id, action, state=None, **kwargs):
+    def __init__(self, entity_id=None, action=None, state=None, condition=None, limit=None,
+                 event=None, id=None, cooldown=0, enabled=True, **kwargs):
         super().__init__()
         self.entity_id = entity_id
-        self.state     = state   # None → fire on any state change
-        self.action    = action  # dict, executed via PihomeEventFactory
+        self.state     = state
+        self.condition = condition
+        self.limit     = limit
+        self.event     = event if isinstance(event, dict) else action
+        self.id        = id
+        self.cooldown  = cooldown
+        self.enabled   = enabled
 
     def execute(self):
-        from services.homeassistant.homeassistant import HOME_ASSISTANT, HaReactListener
-
-        listener = HaReactListener(
-            entity_id = self.entity_id,
-            action    = self.action,
-            state     = self.state,
-        )
-        listener_id = HOME_ASSISTANT.add_react_listener(listener)
-
-        return {
-            "code": 200,
-            "body": {
-                "status":      "success",
-                "message":     "HA react listener registered",
-                "listener_id": listener_id,
-            },
-        }
+        from services.homeassistant.harules import HA_RULES, validate
+        rule = {"id": self.id, "entity_id": self.entity_id, "event": self.event,
+                "cooldown": self.cooldown or 0, "enabled": self.enabled}
+        for key in ("condition", "state", "limit"):
+            value = getattr(self, key)
+            if value not in (None, ""):
+                rule[key] = value
+        resp = HA_RULES.upsert(rule, validate=validate)
+        if resp["code"] == 200:
+            resp["body"]["listener_id"] = resp["body"]["id"]
+        return resp
 
     def to_json(self):
         return json.dumps({
             "type":      self.type,
+            "id":        self.id,
             "entity_id": self.entity_id,
+            "condition": self.condition,
             "state":     self.state,
-            "action":    self.action,
+            "limit":     self.limit,
+            "event":     self.event,
         })
 
     def _entity_options(self):
@@ -107,10 +107,16 @@ class HaReactEvent(PihomeEvent):
                 "HA entity to watch, e.g. binary_sensor.front_door", label="Entity",
             )
 
+        from services.homeassistant.harules import CONDITIONS
         return {
             "type":      self.type,
+            "id":        self.type_def("string", False, "Rule id; resend the same id to update it"),
             "entity_id": entity_field,
-            "state":     self.type_def("string", False, "State that triggers the action; omit to react to any change",
-                                     label="Becomes"),
-            "action":    self.type_def("event",  True,  "PiHome event dict to execute when the listener fires"),
+            "condition": self.type_def("option", True, "What change runs it", CONDITIONS, label="When it"),
+            "state":     self.type_def("string", False, "For 'Becomes': the state, e.g. on, off, home",
+                                       label="State"),
+            "limit":     self.type_def("number", False, "For 'Goes above/below': the number to cross",
+                                       label="Limit"),
+            "cooldown":  self.type_def("integer", False, "Minimum seconds between runs", unit="s"),
+            "event":     self.type_def("event",  True,  "The PiHome event to run", label="Then"),
         }

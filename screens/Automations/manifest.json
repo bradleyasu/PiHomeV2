@@ -10,5 +10,8 @@
     "icon": "screens/Automations/icon.png",
     "glyph": "autorenew",
     "category": "devices",
-    "settings": []
+    "settings": [],
+    "services": [
+        "schedule_service"
+    ]
 }

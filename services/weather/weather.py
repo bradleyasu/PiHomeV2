@@ -8,6 +8,7 @@ from kivy.clock import Clock
 from kivy.network.urlrequest import UrlRequest
 from networking.poller import POLLER
 from services.weather.insight import Insight
+from services.weather import weatherrules  # noqa: F401  (registers the Weather automations)
 from util.configuration import CONFIG
 from util.helpers import get_app, toast
 from util.phlog import PIHOME_LOGGER
@@ -92,6 +93,12 @@ class Weather:
             if value["timestep"] == 'current':
                 self.proc_current(value)
         self.updated_at = time.time()
+        try:
+            from services.weather import weatherrules
+            weatherrules.check({"temperature": self.temperature, "wind_speed": self.wind_speed,
+                                "uv_index": self.uv_index, "hourly": self.future})
+        except Exception as e:
+            PIHOME_LOGGER.error(f"[ WEATHER ] automations failed: {e}")
 
     def update_insights(self, insight_data):
         self.insights = Insight.from_response(insight_data)

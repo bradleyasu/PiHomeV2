@@ -221,7 +221,9 @@ def register_adapters():
     """
     from util.rulestore import RULE_STORES
 
-    for factory in (_AirPlayAdapter, _HomeAssistantAdapter):
+    # AirPlay and Home Assistant became RuleStores (services/airplay/airplayrules.py,
+    # services/homeassistant/harules.py); nothing is adapted any more.
+    for factory in ():
         try:
             adapter = factory()
             if adapter.key in RULE_STORES:

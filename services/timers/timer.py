@@ -3,6 +3,7 @@ import threading
 
 from events.pihomeevent import PihomeEventFactory
 from util.phlog import PIHOME_LOGGER
+from services.timers import timerrules
 
 
 class Timer:
@@ -154,6 +155,10 @@ class Timer:
             if not self.paused and self.remaining() <= 0:
                 self.finished = True
                 self.stop(notify=True)
+                try:
+                    timerrules.on_finished(self.label, self.duration, self.id)
+                except Exception as e:
+                    PIHOME_LOGGER.error(f"Timer '{self.label}': automations failed: {e}")
                 break
             self._stop_event.wait(0.1)
 
