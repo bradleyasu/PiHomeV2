@@ -7,7 +7,7 @@
     "category": "devices",
     "settingsLabel": "Nanoleaf",
     "settingsIndex": 20,
-    "description": "Control Nanoleaf Shapes panels individually with color picker and layout view",
+    "description": "Your Nanoleaf panels as they hang: colour all or a few, play effects, set brightness",
     "hidden": false,
     "requires_pin": false,
     "index": 20,

@@ -12,6 +12,7 @@ from kivy.clock import Clock
 from kivy.lang import Builder
 from kivy.metrics import dp
 from kivy.properties import ColorProperty, StringProperty
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
 from kivy.uix.gridlayout import GridLayout
 from kivy.uix.scrollview import ScrollView
@@ -157,7 +158,7 @@ class LIFXScreen(PiHomeScreen):
 
     def _empty(self, snap):
         c = self._c
-        holder = BoxLayout(padding=(0, dp(30), 0, dp(40)))
+        holder = AnchorLayout(padding=(0, dp(30), 0, dp(40)))
         box = BoxLayout(orientation="vertical", spacing=dp(10), size_hint=(None, None),
                         size=(dp(440), dp(196)), padding=(dp(24), dp(20)),
                         pos_hint={"center_x": 0.5, "center_y": 0.5})

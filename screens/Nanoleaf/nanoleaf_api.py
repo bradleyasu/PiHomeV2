@@ -140,6 +140,22 @@ class NanoleafAPI:
         }
         self._request("/state", method="PUT", data=data)
 
+    def set_hs(self, hue, sat):
+        """One colour for the whole wall, leaving brightness as it is."""
+        self._request("/state", method="PUT", data={
+            "hue": {"value": int(round(hue)) % 360},
+            "sat": {"value": int(max(0, min(100, round(sat))))},
+        })
+
+    def set_ct(self, kelvin):
+        """White at a colour temperature for the whole wall."""
+        self._request("/state", method="PUT", data={"ct": {"value": int(kelvin)}})
+
+    def get_all_effects(self):
+        """Every saved effect with its palette, in one call (``requestAll``)."""
+        result = self._request("/effects", method="PUT", data={"write": {"command": "requestAll"}})
+        return (result or {}).get("animations") or []
+
     # ── Panel color readback ──────────────────────────────────────────────────
 
     def get_panel_colors(self):

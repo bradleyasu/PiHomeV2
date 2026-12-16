@@ -1,1315 +1,774 @@
-"""NanoleafScreen — Control Nanoleaf Shapes panels individually.
+"""Nanoleaf screen: the wall of panels beside its controls.
 
-Features
---------
-- Visual layout matching the physical wall arrangement (tappable panels)
-- HSV colour wheel for per-panel or all-panel colour control
-- Brightness slider
-- Rotary encoder toggles between brightness and hue adjustment
-- Live state polling with user-interaction lock to avoid overwriting changes
-- Pairing flow (hold power button → tap Pair)
-- Effects / scenes list
-- Dynamic multi-controller support (add controllers via Settings)
+The wall is drawn in the colours it shows (an effect's palette, a solid
+colour, or per-panel colours). Nothing picked means the whole wall; tap
+panels to pick several and colour just those. Colour and Effects tabs on the
+right, brightness above them. What to show comes from the Kivy-free
+``nlview``; ``nlwidgets`` draws it. Widgets are built when the shape of the
+page changes and updated in place otherwise.
+
+Every change is applied to the local copy of the controller's state at once,
+then sent from one sender thread, so the screen never waits on the network
+and a poll never sends anything back.
 """
 
-import colorsys
-import math
+import queue
+import re
 import threading
 import time
 
 from kivy.clock import Clock
-from kivy.graphics import Color as GColor, RoundedRectangle
 from kivy.lang import Builder
-from kivy.metrics import dp, sp
-from kivy.properties import (
-    BooleanProperty, ColorProperty, DictProperty, ListProperty,
-    NumericProperty, ObjectProperty, StringProperty,
-)
+from kivy.metrics import dp
+from kivy.properties import ColorProperty, StringProperty
+from kivy.uix.anchorlayout import AnchorLayout
 from kivy.uix.boxlayout import BoxLayout
-from kivy.uix.label import Label
-from kivy.uix.modalview import ModalView
-from kivy.uix.scrollview import ScrollView
+from kivy.uix.widget import Widget
 
+from components.Sheet.sheetkit import glyph, hue, label, paint, sheet_colors, with_alpha
+from components.Switch.switch import PiHomeSwitch
 from interface.pihomescreen import PiHomeScreen
-from components.ColorWheel.colorwheel import ColorWheel
+from screens.Nanoleaf import nlview as v
+from screens.Nanoleaf import nlwidgets as w
 from screens.Nanoleaf.nanoleaf_api import NanoleafAPI
 from screens.Nanoleaf.nanoleaf_discovery import NanoleafDiscovery
-from screens.Nanoleaf.panel_canvas import PanelCanvas
+from theme.theme import Theme
 from util.configuration import CONFIG
 from util.helpers import toast
 from util.phlog import PIHOME_LOGGER
 
 Builder.load_file("./screens/Nanoleaf/nanoleaf.kv")
 
-# How long after a user interaction before polling resumes writing to UI.
-# Must be longer than the poll interval to survive at least one poll cycle.
-_INTERACTION_LOCK_S = 12.0
+_th = Theme()
 
-# Maximum controller slots available in Settings
-_MAX_CONTROLLERS = 4
-
-# Accent — Nanoleaf green
-_ACCENT = [0.0, 0.75, 0.45, 1.0]
+MAX_CONTROLLERS = 4
+LOCK_S = 8.0             # after a change, polls don't overwrite it for this long
+SEND_EVERY = 0.15        # while dragging, at most this often
+KNOB_STEP = 5
+PAIR_SECONDS = 30
+TAB_COLOUR, TAB_EFFECTS = 0, 1
+_IP = re.compile(r"^\d{1,3}(\.\d{1,3}){3}$")
 
 
 class NanoleafScreen(PiHomeScreen):
-    """Nanoleaf Shapes controller screen."""
+    """Nanoleaf panels: colour, effects, brightness, several controllers."""
 
-    # ── Theme colours ─────────────────────────────────────────────────────────
-    bg_color     = ColorProperty([0.10, 0.10, 0.12, 1])
-    header_color = ColorProperty([0.14, 0.14, 0.16, 1])
-    card_color   = ColorProperty([0.12, 0.12, 0.14, 0.85])
-    text_color   = ColorProperty([1, 1, 1, 1])
-    muted_color  = ColorProperty([1, 1, 1, 0.45])
-    accent_color = ColorProperty(list(_ACCENT))
-    status_color = ColorProperty([0.45, 0.45, 0.45, 1])
+    bg_color = ColorProperty(_th.get_color(_th.BACKGROUND_PRIMARY))
+    header_color = ColorProperty(_th.get_color(_th.BACKGROUND_SECONDARY))
+    text_color = ColorProperty(_th.get_color(_th.TEXT_PRIMARY))
+    muted_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
+    accent_color = ColorProperty(_th.get_color(_th.ACCENT_PRIMARY))
+    status_color = ColorProperty(_th.get_color(_th.TEXT_SECONDARY))
 
-    # ── Controller state ──────────────────────────────────────────────────────
-    active_controller = NumericProperty(0)
-    power_on = BooleanProperty(False)
-
-    # ── Panel data ────────────────────────────────────────────────────────────
-    panels = ListProperty([])
-    panel_colors = DictProperty({})
-    selected_panel = NumericProperty(-1)
-    side_length = NumericProperty(150)
-
-    # ── Colour / brightness ───────────────────────────────────────────────────
-    current_hue = NumericProperty(0)
-    current_sat = NumericProperty(100)
-    current_brightness = NumericProperty(100)
-    brightness_text = StringProperty("100%")
-
-    # ── UI state ──────────────────────────────────────────────────────────────
-    set_all_mode = BooleanProperty(False)
-    rotary_mode = StringProperty("brightness")
-    rotary_mode_text = StringProperty("KNOB: BRIGHTNESS")
-    effect_text = StringProperty("")
-    status_text = StringProperty("Not Connected")
-    show_pair_btn = BooleanProperty(False)
-    show_empty_state = BooleanProperty(True)
-
-    # ──────────────────────────────────────────────────────────────────────────
+    tile_color = ColorProperty([1, 1, 1, 0.1])
+    hue_color = ColorProperty([1, 1, 1, 1])
+    status_fill = ColorProperty([1, 1, 1, 0.08])
+    status_fg = ColorProperty([1, 1, 1, 1])
+    header_glyph = StringProperty(glyph("category"))
+    status_text = StringProperty("")
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
-        # Dynamic controller lists — sized by how many have IPs configured
-        self._controllers = []  # list of dicts: {ip, token, name, api}
-        self._stop_event = threading.Event()
-        self._thread = None
-        self._last_interaction = 0.0
-        self._effects_cache = {}      # {ctrl_idx: [effect_names]}
-        self._color_send_scheduled = False
-        self._brightness_send_scheduled = False
-        self._tab_widgets = []        # references to dynamic tab BoxLayouts
-        self._layout_fetched = set()  # controller indices whose layout we've fetched
-        self._discovery = None        # NanoleafDiscovery instance
-        self._discovery_modal = None
-        self._wheel_active = False    # True while user is dragging the colour wheel
-        self._hw_brightness = 100     # actual Nanoleaf global brightness from API
+        self._c = None
+        self._controllers = []
+        self._active = 0
+        self._states = {}        # controller index -> last state (with local changes)
+        self._reach = {}         # controller index -> reachable
+        self._palettes = {}      # controller index -> {effect: [rgb]}
+        self._effects = {}       # controller index -> [effect names]
+        self._per_panel = {}     # controller index -> {panel id: rgb}
+        self._chosen = None      # ("hs", (h, s)) or ("ct", k): last colour picked here
+        self._selected = []
+        self._tab = TAB_COLOUR
+        self._shape = None
+        self._sheet = None
+        self._last_change = 0.0
+        self._stop = threading.Event()
+        self._wake_ev = threading.Event()
+        self._poller = None
+        self._jobs = queue.Queue()
+        self._sender = None
+        self._pending = {}
+        self._tick = None
+        self._discovery = None
+        self._found = []
+        self._pair_stop = None
+        self._ui = {}
         self._load_config()
 
-    # ── Configuration ─────────────────────────────────────────────────────────
+    # ── Configuration ──
 
     def _load_config(self):
-        controllers = []
-        for i in range(1, _MAX_CONTROLLERS + 1):
-            ip = CONFIG.get("nanoleaf", f"ip_{i}", "").strip()
-            token = CONFIG.get("nanoleaf", f"token_{i}", "").strip()
-            name = CONFIG.get("nanoleaf", f"name_{i}", "").strip()
-            if ip:  # only include slots that have an IP
-                api = NanoleafAPI(ip, token) if token else None
-                controllers.append({
-                    "ip": ip, "token": token,
-                    "name": name or f"Controller {i}",
-                    "api": api, "slot": i,
-                })
-        self._controllers = controllers
-
+        ctrls = []
+        for i in range(1, MAX_CONTROLLERS + 1):
+            ip = CONFIG.get("nanoleaf", "ip_%d" % i, "").strip()
+            if not ip:
+                continue
+            token = CONFIG.get("nanoleaf", "token_%d" % i, "").strip()
+            name = CONFIG.get("nanoleaf", "name_%d" % i, "").strip() or "Controller %d" % i
+            ctrls.append({"ip": ip, "token": token, "name": name, "slot": i,
+                          "api": NanoleafAPI(ip, token) if token else None})
+        old = [(c["ip"], c["token"]) for c in self._controllers]
+        if old != [(c["ip"], c["token"]) for c in ctrls]:
+            self._states, self._reach, self._palettes = {}, {}, {}
+            self._effects, self._per_panel = {}, {}
+        self._controllers = ctrls
+        self._active = min(self._active, max(0, len(ctrls) - 1))
         self._refresh = max(3, CONFIG.get_int("nanoleaf", "refresh_interval", 5))
 
-        # Clamp active controller to valid range
-        if self._controllers:
-            self.active_controller = min(self.active_controller, len(self._controllers) - 1)
-        else:
-            self.active_controller = 0
-
-        self.show_empty_state = len(self._controllers) == 0
-        self._update_pair_btn()
-        Clock.schedule_once(lambda dt: self._rebuild_tabs(), 0)
-
-    def _active_api(self):
-        """Return the NanoleafAPI for the active controller, or None."""
-        if 0 <= self.active_controller < len(self._controllers):
-            return self._controllers[self.active_controller].get("api")
-        return None
-
-    def _active_ctrl(self):
-        """Return the active controller dict, or None."""
-        if 0 <= self.active_controller < len(self._controllers):
-            return self._controllers[self.active_controller]
-        return None
-
-    def _update_pair_btn(self):
-        ctrl = self._active_ctrl()
-        if ctrl:
-            self.show_pair_btn = bool(ctrl["ip"]) and not bool(ctrl["token"])
-        else:
-            self.show_pair_btn = False
+    def _ctrl(self, idx=None):
+        idx = self._active if idx is None else idx
+        return self._controllers[idx] if 0 <= idx < len(self._controllers) else None
 
     def on_config_update(self, config):
         self._load_config()
-        if self.is_open:
-            self._stop_work()
-            Clock.schedule_once(lambda dt: self._start_work(), 0.5)
         super().on_config_update(config)
+        if self.is_open:
+            self._apply_colors()
+            self._close_sheet()
+            self._shape = None
+            self._render()
+            self._wake_ev.set()
 
-    # ── Dynamic controller tabs ─────────────────────────────────────────────
+    def _apply_colors(self):
+        c = sheet_colors(self)
+        c["bg"] = list(self.bg_color)
+        self._c = c
+        self.tile_color = with_alpha(hue("devices"), 0.17)
+        self.hue_color = hue("devices", c, fg=True)
 
-    def _rebuild_tabs(self):
-        """Populate the header tab bar based on configured controllers."""
-        container = self.ids.get("ctrl_tabs")
-        if container is None:
-            return
-        for tab in self._tab_widgets:
-            tab.unbind(pos=self._update_tab_visuals, size=self._update_tab_visuals)
-        container.clear_widgets()
-        self._tab_widgets = []
-
-        # Only show tabs when there are 2+ controllers
-        if len(self._controllers) < 2:
-            return
-
-        for i, ctrl in enumerate(self._controllers):
-            tab = self._make_tab_widget(i, ctrl["name"])
-            tab.bind(pos=self._update_tab_visuals, size=self._update_tab_visuals)
-            container.add_widget(tab)
-            self._tab_widgets.append(tab)
-
-        self._update_tab_visuals()
-
-    def _make_tab_widget(self, idx, name):
-        box = BoxLayout(size_hint_x=None, width=dp(100))
-        lbl = Label(
-            text=name, font_name="Nunito", font_size=sp(10),
-            halign="center", valign="middle", shorten=True,
-            shorten_from="right",
-        )
-        lbl.text_size = (dp(96), None)
-        box.add_widget(lbl)
-        return box
-
-    def _update_tab_visuals(self, *args):
-        """Redraw tab backgrounds to highlight the active controller."""
-        for i, tab in enumerate(self._tab_widgets):
-            tab.canvas.before.clear()
-            active = (i == self.active_controller)
-            with tab.canvas.before:
-                if active:
-                    GColor(*self.accent_color)
-                else:
-                    GColor(*self.card_color)
-                RoundedRectangle(size=tab.size, pos=tab.pos, radius=[dp(4)])
-            lbl = tab.children[0]
-            lbl.bold = active
-            lbl.color = self.bg_color if active else self.muted_color
-
-    def on_active_controller(self, inst, val):
-        self._update_tab_visuals()
-        self._update_pair_btn()
-
-    # ── Lifecycle ─────────────────────────────────────────────────────────────
+    # ── Lifecycle ──
 
     def on_enter(self, *args):
+        super().on_enter(*args)
+        super().on_config_update(CONFIG)
         self._load_config()
-        self._start_work()
-        return super().on_enter(*args)
+        self._apply_colors()
+        self._stop.clear()
+        if self._poller is None or not self._poller.is_alive():
+            self._poller = threading.Thread(target=self._poll, daemon=True, name="nanoleaf-poll")
+            self._poller.start()
+        if self._sender is None or not self._sender.is_alive():
+            self._sender = threading.Thread(target=self._send_loop, daemon=True,
+                                            name="nanoleaf-send")
+            self._sender.start()
+        self._shape = None
+        self._render()
 
     def on_pre_leave(self, *args):
-        self._stop_work()
-        if self._discovery:
-            self._discovery.stop()
-            self._discovery = None
-        if self._discovery_modal:
-            self._discovery_modal.dismiss()
-            self._discovery_modal = None
+        self._flush()
+        self._close_sheet()
+        self._stop.set()
+        self._wake_ev.set()
         return super().on_pre_leave(*args)
 
-    def _start_work(self):
-        if self._thread and self._thread.is_alive():
+    # ── Polling ──
+
+    def _poll(self):
+        while not self._stop.is_set():
+            idx = self._active
+            ctrl = self._ctrl(idx)
+            api = ctrl["api"] if ctrl else None
+            if api is not None:
+                self._poll_once(idx, api)
+            self._wake_ev.wait(self._refresh)
+            self._wake_ev.clear()
+
+    def _poll_once(self, idx, api):
+        try:
+            state = api.get_state()
+        except Exception as exc:
+            PIHOME_LOGGER.warn("Nanoleaf: can't reach controller %d: %s" % (idx + 1, exc))
+            Clock.schedule_once(lambda dt: self._on_state(idx, None, None, None), 0)
             return
-        self._stop_event.clear()
-        self._layout_fetched.clear()
-        self._thread = threading.Thread(
-            target=self._worker, daemon=True, name="nanoleaf-poll",
-        )
-        self._thread.start()
-
-    def _stop_work(self):
-        self._stop_event.set()
-
-    # ── Background worker ─────────────────────────────────────────────────────
-
-    def _worker(self):
-        """Poll active controller for state.  Skips UI updates during user interaction."""
-        while not self._stop_event.is_set():
-            idx = self.active_controller
-            api = self._active_api()
-
-            if api is None:
-                ctrl = self._active_ctrl()
-                msg = "Not Configured"
-                if ctrl and ctrl["ip"] and not ctrl["token"]:
-                    msg = "No Token — Tap Pair"
-                Clock.schedule_once(lambda dt, m=msg: self._set_status(m), 0)
-                self._stop_event.wait(self._refresh)
-                continue
-
+        per_panel = None
+        if ((state.get("effects") or {}).get("select")) == "*Static*":
             try:
-                state = api.get_state()
-                lf = idx in self._layout_fetched
+                per_panel = api.get_panel_colors()
+            except Exception:
+                per_panel = None
+        effects = None
+        if idx not in self._effects:
+            try:
+                effects = api.get_all_effects()
+            except Exception as exc:
+                PIHOME_LOGGER.warn("Nanoleaf: effects not read: %s" % exc)
+        Clock.schedule_once(lambda dt: self._on_state(idx, state, per_panel, effects), 0)
 
-                # Try to read actual per-panel colours from the effect data.
-                # This runs on every poll so colours stay in sync with the
-                # physical lights (e.g. after someone changes them via the
-                # Nanoleaf app or another integration).
-                per_panel = {}
-                try:
-                    per_panel = api.get_panel_colors()
-                except Exception:
-                    pass
+    def _on_state(self, idx, state, per_panel, effects):
+        if effects is not None:
+            self._palettes[idx] = v.palettes_from(effects)
+            names = [a.get("animName") for a in effects if a.get("animName")]
+            self._effects[idx] = sorted(names, key=lambda n: n.strip().lower())
+        if state is None:
+            self._reach[idx] = False
+        else:
+            self._reach[idx] = True
+            locked = (time.monotonic() - self._last_change) < LOCK_S
+            if not locked or idx not in self._states:
+                self._states[idx] = state
+                if per_panel is not None:
+                    self._per_panel[idx] = per_panel
+                elif v.effect_name(state) or state.get("state", {}).get("colorMode") != "effect":
+                    self._per_panel[idx] = {}
+        if idx == self._active:
+            self._render()
 
-                Clock.schedule_once(lambda dt, s=state, i=idx, f=lf, pp=per_panel:
-                                    self._apply_state(s, i, f, pp), 0)
-                self._layout_fetched.add(idx)
+    # ── Rendering ──
 
-                # Cache effects list on first successful fetch
-                if idx not in self._effects_cache:
-                    try:
-                        effects = api.get_effects_list()
-                        self._effects_cache[idx] = effects if isinstance(effects, list) else []
-                    except Exception:
-                        pass
+    def _kind(self):
+        ctrl = self._ctrl()
+        if ctrl is None:
+            return "none"
+        if not ctrl["token"]:
+            return "unpaired"
+        state = self._states.get(self._active)
+        if state is None:
+            return "unreachable" if self._reach.get(self._active) is False else "connecting"
+        return "on" if v.is_on(state) else "off"
 
-            except Exception as e:
-                PIHOME_LOGGER.error(f"Nanoleaf: poll error (ctrl {idx + 1}): {e}")
-                Clock.schedule_once(lambda dt: self._set_status("Connection Error"), 0)
-
-            self._stop_event.wait(self._refresh)
-
-    def _apply_state(self, state, ctrl_idx, layout_already_fetched, per_panel=None):
-        """Push polled state to UI properties (main thread)."""
-        # Don't overwrite if user is actively interacting
-        if ctrl_idx != self.active_controller:
+    def _render(self):
+        if not self.is_open or self._c is None:
             return
+        idx = self._active
+        state = self._states.get(idx)
+        kind = self._kind()
+        text, tone = v.status(self._ctrl(), state, self._reach.get(idx, True) is not False)
+        c = self._c
+        fg = {"good": c["good"], "warn": c["warn"], "danger": c["danger"]}.get(tone, c["muted"])
+        self.status_text, self.status_fg, self.status_fill = text, fg, with_alpha(fg, 0.14)
+        ids = tuple(p.get("panelId") for p in v.panels(state))
+        shape = (kind, idx, ids, self._tab, tuple(c_["name"] for c_ in self._controllers),
+                 tuple(self._effects.get(idx) or ()) if self._tab == TAB_EFFECTS else None)
+        if shape != self._shape:
+            self._shape = shape
+            self._build(kind)
+        self._update(kind)
 
-        locked = (time.monotonic() - self._last_interaction) < _INTERACTION_LOCK_S
+    def _build(self, kind):
+        c = self._c
+        self._ui = {}
+        self._build_header(kind)
+        body = self.ids.body
+        body.clear_widgets()
+        if kind in ("none", "unpaired", "unreachable", "connecting"):
+            body.add_widget(self._empty(kind))
+            return
+        if kind == "off":
+            body.add_widget(self._off_page())
+            return
+        page = BoxLayout(spacing=dp(16), padding=(dp(16), dp(6), dp(16), dp(16)))
+        left = BoxLayout(orientation="vertical", spacing=dp(6))
+        line = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(10))
+        self._ui["sel"] = w._text("", c, 14)
+        self._ui["sel"].pos_hint = {"center_y": 0.5}
+        self._ui["hint"] = w._line("Tap panels to colour just those", c, 13, color="muted")
+        line.add_widget(self._ui["sel"])
+        line.add_widget(self._ui["hint"])
+        self._ui["clear"] = w.pill(c, "Clear", "", self.clear_selection, height=dp(32))
+        line.add_widget(self._ui["clear"])
+        left.add_widget(line)
+        holder = BoxLayout()
+        paint(holder, with_alpha(c["text"], 0.03), dp(22))
+        wall = w.PanelWall(c)
+        wall.on_panel = self.tap_panel
+        holder.add_widget(wall)
+        left.add_widget(holder)
+        self._ui["wall"] = wall
+        page.add_widget(left)
 
-        # Always update layout on first fetch (positions don't change)
-        if not layout_already_fetched:
-            layout = state.get("panelLayout", {}).get("layout", {})
-            positions = layout.get("positionData", [])
-            side = layout.get("sideLength", 0)
-            if positions:
-                # Log shape types and sample positions for debugging
-                shapes = {}
-                for p in positions:
-                    st = p.get("shapeType", -1)
-                    shapes[st] = shapes.get(st, 0) + 1
-                PIHOME_LOGGER.info(f"Nanoleaf: panel shape types: {shapes}")
-                # Log first few panels for layout debugging
-                for p in positions[:3]:
-                    PIHOME_LOGGER.info(
-                        f"Nanoleaf: panel {p.get('panelId')} shape={p.get('shapeType')} "
-                        f"x={p.get('x')} y={p.get('y')} o={p.get('o')}"
-                    )
-
-                if side <= 0:
-                    side = self._estimate_side_length(positions)
-                    PIHOME_LOGGER.info(f"Nanoleaf: sideLength was 0, estimated {side}")
-                self.panels = positions
-                self.side_length = side
-                PIHOME_LOGGER.info(f"Nanoleaf: loaded {len(positions)} panels, sideLength={side}")
-
-        # Power
-        on_state = state.get("state", {}).get("on", {})
-        self.power_on = on_state.get("value", False)
-
-        # Always track the real hardware brightness for per-panel compensation
-        br = state.get("state", {}).get("brightness", {})
-        hw_bri = br.get("value", 100)
-        self._hw_brightness = hw_bri
-
-        if not locked:
-            # Brightness — update slider to match hardware
-            self.current_brightness = hw_bri
-            self.brightness_text = f"{int(hw_bri)}%"
-
-            # Hue / Sat — KV bindings push these to the wheel for display.
-            # on_color_pick only fires from user touch, so no feedback loop.
-            hue_data = state.get("state", {}).get("hue", {})
-            sat_data = state.get("state", {}).get("sat", {})
-            self.current_hue = hue_data.get("value", self.current_hue)
-            self.current_sat = sat_data.get("value", self.current_sat)
-
-            # Per-panel colours — merge API per-panel data with global HSV
-            # so every panel gets a colour even when the API only returns a
-            # subset (common: *Static* animData only has the last-written panel).
-            self._update_panel_colors(state, per_panel)
-
-        # Effect name
-        current_fx = state.get("effects", {}).get("select", "")
-        if current_fx and current_fx != "*Solid*" and current_fx != "*Dynamic*" and current_fx != "*Static*":
-            self.effect_text = f"Effect: {current_fx}"
+        right = BoxLayout(orientation="vertical", spacing=dp(14), size_hint_x=None, width=dp(312))
+        seg, _ = w.segmented(c, ["Colour", "Effects"], self._tab, self._set_tab, width=dp(312))
+        right.add_widget(seg)
+        pill = w.BrightnessPill(c)
+        pill.on_change = lambda level: self.set_brightness(level, False)
+        pill.on_done = lambda level: self.set_brightness(level, True)
+        right.add_widget(pill)
+        self._ui["pill"] = pill
+        if self._tab == TAB_COLOUR:
+            panel = w.ColourPanel(c)
+            panel.on_color = self.pick_color
+            panel.on_white = self.pick_white
+            panel.on_wheel = self.open_wheel
+            self._ui["colour"] = panel
         else:
-            self.effect_text = ""
+            rows = v.effect_rows(self._effects.get(self._active), self._palettes.get(self._active),
+                                 None)
+            panel = w.EffectsPanel(c, rows)
+            panel.on_effect = self.pick_effect
+            self._ui["effects"] = panel
+        right.add_widget(panel)
+        page.add_widget(right)
+        body.add_widget(page)
 
-        # Status
-        self._set_status("Connected")
-        self.status_color = list(_ACCENT)
+    def _build_header(self, kind):
+        c = self._c
+        box = self.ids.head_box
+        box.clear_widgets()
+        if len(self._controllers) > 1:
+            names = [v.short_name(x["name"]) for x in self._controllers]
+            seg, _ = w.segmented(c, names, self._active, self.select_controller)
+            seg.pos_hint = {"center_y": 0.5}
+            box.add_widget(seg)
+        if len(self._controllers) < MAX_CONTROLLERS:
+            box.add_widget(w.circle(c, "add", dp(40), self.open_add))
+        if kind in ("on", "off"):
+            sw = PiHomeSwitch(size=(dp(52), dp(30)))
+            sw.size_hint = (None, None)
+            sw.pos_hint = {"center_y": 0.5}
+            sw.on_change = lambda value: self.set_power(bool(value))
+            box.add_widget(sw)
+            self._ui["switch"] = sw
 
-    @staticmethod
-    def _estimate_side_length(positions):
-        """Estimate side length from panel positions when the API returns 0.
+    def _update(self, kind):
+        state = self._states.get(self._active)
+        sw = self._ui.get("switch")
+        if sw is not None:
+            sw.set_state(v.is_on(state), animate=False)
+        if kind == "off":
+            self._ui["wall"].set(v.panels(state), {}, [], dim=True)
+            self._ui["off"].text = v.off_text(self._ctrl()["name"], state)
+            return
+        if kind != "on":
+            return
+        shown = self._shown()
+        self._selected = [p for p in self._selected if p in shown] if shown else self._selected
+        self._ui["wall"].set(v.panels(state), shown, self._selected)
+        n = len(self._selected)
+        sel = self._ui["sel"]
+        sel.text = v.selection_text(n)
+        self._ui["hint"].opacity = 0 if n else 1
+        self._ui["clear"].opacity = 1 if n else 0
+        self._ui["clear"].disabled = not n
+        self._ui["pill"].set_level(v.brightness(state))
+        fx = v.effect_name(state)
+        if "effects" in self._ui:
+            self._ui["effects"].set_playing(fx)
+        if "colour" in self._ui:
+            hs = kelvin = None
+            mode = state.get("state", {}).get("colorMode")
+            if not fx and self._chosen and (n or state.get("effects", {}).get("select") == "*Static*"):
+                hs, kelvin = (self._chosen[1], None) if self._chosen[0] == "hs" else (None, self._chosen[1])
+            elif not fx and mode == "hs":
+                hs = (state["state"]["hue"]["value"], state["state"]["sat"]["value"])
+            elif not fx and mode == "ct":
+                kelvin = state["state"]["ct"]["value"]
+            self._ui["colour"].mark(hs, kelvin)
 
-        Computes the minimum distance between any two panel centres, then
-        derives the side length.  The conversion factor depends on the
-        dominant shape type:
-        - Triangles: min centroid distance ≈ sideLength × 2/√3
-        - Hexagons:  min centroid distance ≈ sideLength × √3
-        """
-        import math
-        skip = {1, 3, 12}  # controller shapes
-        renderable = [p for p in positions if p.get("shapeType") not in skip]
-        if len(renderable) < 2:
-            return 100  # fallback
+    def _shown(self):
+        idx = self._active
+        return v.wall_colors(self._states.get(idx), self._palettes.get(idx),
+                             self._per_panel.get(idx))
 
-        min_dist = float("inf")
-        for i in range(len(renderable)):
-            for j in range(i + 1, len(renderable)):
-                dx = renderable[i]["x"] - renderable[j]["x"]
-                dy = renderable[i]["y"] - renderable[j]["y"]
-                d = math.sqrt(dx * dx + dy * dy)
-                if d > 0:
-                    min_dist = min(min_dist, d)
-
-        if min_dist == float("inf"):
-            return 100
-
-        # Determine dominant shape to pick the right conversion factor
-        hex_shapes = {4, 7}
-        tri_shapes = {0, 8, 9}
-        n_hex = sum(1 for p in renderable if p.get("shapeType") in hex_shapes)
-        n_tri = sum(1 for p in renderable if p.get("shapeType") in tri_shapes)
-
-        if n_hex >= n_tri:
-            # Hexagons: min centroid distance ≈ side * √3
-            estimated = min_dist / math.sqrt(3)
+    def _empty(self, kind):
+        c = self._c
+        ctrl = self._ctrl()
+        holder = AnchorLayout(padding=(0, dp(30), 0, dp(40)))
+        box = BoxLayout(orientation="vertical", spacing=dp(10), size_hint=(None, None),
+                        size=(dp(460), dp(196)), padding=(dp(24), dp(20)),
+                        pos_hint={"center_x": 0.5, "center_y": 0.5})
+        paint(box, c["card"], dp(22))
+        btn = None
+        if kind == "none":
+            title = "No controllers yet"
+            hint = "Add the Nanoleaf controllers on this network to colour their panels here."
+            btn = w.pill(c, "Add a controller", "add", self.open_add, kind="accent")
+        elif kind == "unpaired":
+            title = "%s isn't paired" % ctrl["name"]
+            hint = "Pair it once and PiHome remembers it. It takes a press on the controller."
+            btn = w.pill(c, "Pair", "link", lambda: self.start_pairing(self._active), kind="accent")
+        elif kind == "unreachable":
+            title = "Can't reach %s" % ctrl["name"]
+            hint = "Check it is powered and on this network (%s)." % ctrl["ip"]
+            btn = w.pill(c, "Try again", "refresh", self.retry, kind="accent")
         else:
-            # Triangles: min centroid distance ≈ side * 2/√3
-            estimated = min_dist * math.sqrt(3) / 2.0
+            title = "Connecting to %s" % ctrl["name"]
+            hint = "Reading its panels and effects."
+        box.add_widget(label(title, c, size=20, extra=True, halign="center",
+                             size_hint_y=None, height=dp(30)))
+        box.add_widget(label(hint, c, size=14, color="muted", bold=True, halign="center",
+                             valign="top"))
+        if btn is not None:
+            btn.pos_hint = {"center_x": 0.5}
+            box.add_widget(btn)
+        holder.add_widget(box)
+        return holder
 
-        return max(10, estimated)
+    def _off_page(self):
+        c = self._c
+        page = BoxLayout(orientation="vertical", spacing=dp(12), padding=(dp(16), dp(6), dp(16), dp(16)))
+        holder = BoxLayout()
+        paint(holder, with_alpha(c["text"], 0.03), dp(22))
+        wall = w.PanelWall(c)
+        holder.add_widget(wall)
+        page.add_widget(holder)
+        self._ui["wall"] = wall
+        off = label("", c, size=15, color="muted", bold=True, halign="center",
+                    size_hint_y=None, height=dp(24))
+        self._ui["off"] = off
+        page.add_widget(off)
+        row = BoxLayout(size_hint_y=None, height=dp(48))
+        row.add_widget(Widget())
+        row.add_widget(w.pill(c, "Turn on", "power_settings_new", lambda: self.set_power(True),
+                              kind="accent", height=dp(48)))
+        row.add_widget(Widget())
+        page.add_widget(row)
+        return page
 
-    def _update_panel_colors(self, state, per_panel=None):
-        """Build a complete panel colour map.
+    # ── Intent ──
 
-        Priority (highest → lowest):
-        1. ``per_panel`` — real colours read from the effect's animData
-        2. Global HSV from the API state (solid/static mode only)
-        3. Dim placeholder colour (when a named effect is running)
+    def select_controller(self, i):
+        if i == self._active:
+            return
+        self._flush()
+        self._active = i
+        self._selected = []
+        self._chosen = None
+        self._shape = None
+        self._render()
+        self._wake_ev.set()
 
-        The Nanoleaf ``write/request`` API often returns only a subset of
-        panels (e.g. the last one written), so we fill in the gaps with
-        the global HSV to ensure every panel has a colour.
-        """
-        skip_shapes = {1, 3, 12}
-        current_fx = state.get("effects", {}).get("select", "")
-        is_effect = current_fx and current_fx not in ("*Solid*", "*Static*")
+    def retry(self):
+        self._reach.pop(self._active, None)
+        self._shape = None
+        self._render()
+        self._wake_ev.set()
 
-        # Compute the global HSV fallback colour
-        if not is_effect:
-            hue = state.get("state", {}).get("hue", {}).get("value", 0)
-            sat = state.get("state", {}).get("sat", {}).get("value", 100)
-            bri = state.get("state", {}).get("brightness", {}).get("value", 100)
-            r, g, b = colorsys.hsv_to_rgb(hue / 360.0, sat / 100.0, bri / 100.0)
-            fallback_rgb = (int(r * 255), int(g * 255), int(b * 255))
+    def _set_tab(self, i):
+        self._tab = i
+        self._render()
+
+    def tap_panel(self, pid):
+        self._selected = v.toggle(self._selected, pid)
+        self._render()
+
+    def clear_selection(self):
+        self._selected = []
+        self._render()
+
+    def _local(self, fn):
+        """Change the local copy of the state, then redraw."""
+        state = self._states.get(self._active)
+        if state is None:
+            return None
+        self._last_change = time.monotonic()
+        fn(state.setdefault("state", {}), state)
+        self._render()
+        return state
+
+    def _wake(self, api):
+        state = self._states.get(self._active)
+        if state is not None and not v.is_on(state):
+            self._local(lambda s, st: s.__setitem__("on", {"value": True}))
+            self._jobs.put(lambda: api.set_power(True))
+
+    def _plain(self, st):
+        st.setdefault("effects", {})["select"] = "*Solid*"
+        self._per_panel[self._active] = {}
+
+    def pick_color(self, hue_, sat):
+        self._apply_rgb(v.hsv_rgb(hue_, sat), ("hs", (hue_, sat)),
+                        lambda api: api.set_hs(hue_, sat),
+                        lambda s: (s.__setitem__("colorMode", "hs"),
+                                   s.__setitem__("hue", {"value": int(round(hue_)) % 360}),
+                                   s.__setitem__("sat", {"value": int(round(sat))})))
+
+    def pick_white(self, kelvin):
+        self._apply_rgb(v.kelvin_rgb(kelvin), ("ct", kelvin),
+                        lambda api: api.set_ct(kelvin),
+                        lambda s: (s.__setitem__("colorMode", "ct"),
+                                   s.__setitem__("ct", {"value": int(kelvin)})))
+
+    def _apply_rgb(self, rgb, chosen, send_all, local_all, final=True):
+        ctrl = self._ctrl()
+        api = ctrl and ctrl["api"]
+        if not api:
+            return
+        self._wake(api)
+        self._chosen = chosen
+        kind, data = v.send_plan(self._selected, self._shown(), rgb)
+        if kind == "all":
+            def change(s, st):
+                local_all(s)
+                self._plain(st)
+            self._local(change)
+            self._queue("color", lambda: send_all(api), final)
         else:
-            fallback_rgb = (56, 56, 64)  # dim placeholder
+            def change(s, st):
+                s["colorMode"] = "effect"
+                st.setdefault("effects", {})["select"] = "*Static*"
+                self._per_panel[self._active] = dict(data)
+            self._local(change)
+            self._queue("color", lambda: api.set_panel_colors(data), final)
 
-        if not per_panel:
-            per_panel = {}
+    def pick_effect(self, name):
+        ctrl = self._ctrl()
+        api = ctrl and ctrl["api"]
+        if not api:
+            return
+        self._wake(api)
+        self._selected = []
 
-        colors = {}
-        for p in self.panels:
-            pid = p.get("panelId", 0)
-            shape = p.get("shapeType", 8)
-            if shape in skip_shapes:
+        def change(s, st):
+            s["colorMode"] = "effect"
+            st.setdefault("effects", {})["select"] = name
+            self._per_panel[self._active] = {}
+        self._local(change)
+        self._queue("effect", lambda: api.set_effect(name), True)
+
+    def set_brightness(self, level, final):
+        ctrl = self._ctrl()
+        api = ctrl and ctrl["api"]
+        if not api:
+            return
+        level = int(max(1, min(100, round(level))))
+        self._wake(api)
+        self._local(lambda s, st: s.__setitem__("brightness", {"value": level}))
+        self._queue("bri", lambda: api.set_brightness(level), final)
+
+    def set_power(self, on):
+        ctrl = self._ctrl()
+        api = ctrl and ctrl["api"]
+        if not api:
+            return
+        self._local(lambda s, st: s.__setitem__("on", {"value": bool(on)}))
+        self._queue("power", lambda: api.set_power(bool(on)), True)
+
+    # ── Sending: one thread, coalesced while dragging ──
+
+    def _queue(self, kind, job, final):
+        self._pending[kind] = job
+        if final:
+            self._flush()
+            return
+        if self._tick is None:
+            self._flush_pending()
+            self._tick = Clock.schedule_interval(lambda dt: self._flush_pending(), SEND_EVERY)
+
+    def _flush_pending(self):
+        pending, self._pending = self._pending, {}
+        for job in pending.values():
+            self._jobs.put(job)
+        if not pending and self._tick is not None:
+            self._tick.cancel()
+            self._tick = None
+
+    def _flush(self):
+        if self._tick is not None:
+            self._tick.cancel()
+            self._tick = None
+        self._flush_pending()
+
+    def _send_loop(self):
+        while True:
+            try:
+                job = self._jobs.get(timeout=1.0)
+            except queue.Empty:
+                if self._stop.is_set():
+                    return
                 continue
-            if pid in per_panel:
-                colors[pid] = per_panel[pid]
-            elif is_effect and pid in self.panel_colors:
-                # Effect running — keep existing colour if we have one
-                colors[pid] = self.panel_colors[pid]
-            else:
-                colors[pid] = fallback_rgb
+            try:
+                job()
+            except Exception as exc:
+                PIHOME_LOGGER.error("Nanoleaf: send failed: %s" % exc)
+                Clock.schedule_once(lambda dt: toast("The Nanoleaf didn't take that", "warning", 3), 0)
 
-        if colors:
-            self.panel_colors = colors
+    # ── Sheets ──
 
-    def _set_status(self, text):
-        self.status_text = text
-        if "Error" in text or "Not" in text:
-            self.status_color = [0.85, 0.25, 0.25, 1]
-        elif text == "Connected":
-            self.status_color = list(_ACCENT)
-        else:
-            self.status_color = [0.45, 0.45, 0.45, 1]
+    def _show_sheet(self, sheet):
+        self._close_sheet()
+        self._sheet = sheet
+        sheet.on_close = self._close_sheet
+        self.ids.root_layer.add_widget(sheet)
+        self._nav_button(False)
 
-    # ── Touch handling ───────────────────────────────────────────────────────
-    #
-    # Kivy's touch dispatch through nested RelativeLayouts (ScreenManager →
-    # Screen → inner RelativeLayout) can silently drop touches due to
-    # coordinate-transform issues.  To avoid this we handle PanelCanvas and
-    # ColorWheel hits directly using `self.to_local()` — the same mechanism
-    # that already works for all the sidebar buttons.  The Slider is left to
-    # Kivy's standard dispatch via super().
+    def _close_sheet(self, *_):
+        sheet, self._sheet = self._sheet, None
+        if self._discovery is not None:
+            self._discovery.stop()
+            self._discovery = None
+        if self._pair_stop is not None:
+            self._pair_stop.set()
+            self._pair_stop = None
+        if sheet is None:
+            return
+        self._flush()
+        if sheet.parent is not None:
+            sheet.parent.remove_widget(sheet)
+        self._nav_button(True)
 
-    def _try_panel_touch(self, lx, ly):
-        """Hit-test panels using NanoleafScreen-local coords (lx, ly)."""
-        if self.show_empty_state:
-            return False
-        pc = self.ids.get("panel_canvas")
-        if not pc or not pc._panel_verts:
-            return False
-        # PanelCanvas lives inside a RelativeLayout — its _panel_verts are
-        # computed relative to (self.x=0, self.y=0) inside that RL.
-        # Convert screen-local coords to RelativeLayout-local coords.
-        rl = pc.parent
-        if not rl or not rl.collide_point(lx, ly):
-            return False
-        pc_x = lx - rl.x
-        pc_y = ly - rl.y
-        for pid, verts in pc._panel_verts.items():
-            if pc._point_in_polygon(pc_x, pc_y, verts):
-                PIHOME_LOGGER.info(f"Nanoleaf: direct panel hit {pid}")
-                self.selected_panel = pid
-                self.on_panel_tapped(None, pid)
-                return True
+    def handle_back(self):
+        if self._sheet is not None:
+            self._close_sheet()
+            return True
         return False
 
-    def _wheel_hs_from_local(self, lx, ly):
-        """Compute (hue, sat, hit) from NanoleafScreen-local coords."""
-        wheel = self.ids.get("color_wheel")
-        if not wheel or not wheel.collide_point(lx, ly):
-            return 0, 0, False
-        cx = wheel.x + wheel.width / 2.0
-        cy = wheel.y + wheel.height / 2.0
-        s = min(wheel.width, wheel.height)
-        radius = s / 2.0
-        dx = lx - cx
-        dy = ly - cy
-        dist = math.sqrt(dx * dx + dy * dy)
-        if dist > radius:
-            return 0, 0, False
-        hue = (math.degrees(math.atan2(dy, dx)) + 360) % 360
-        sat = min(100.0, (dist / radius) * 100.0)
-        return hue, sat, True
+    @staticmethod
+    def _nav_button(show):
+        try:
+            from util.helpers import get_app
+            btn = get_app().menu_button
+            btn.enable() if show else btn.disable()
+        except Exception:
+            pass
 
-    def on_touch_down(self, touch):
-        lx, ly = self.to_local(*touch.pos)
-
-        # ── 1. Panel hit-test ──
-        if self._try_panel_touch(lx, ly):
-            return True
-
-        # ── 2. Colour wheel ──
-        hue, sat, hit = self._wheel_hs_from_local(lx, ly)
-        if hit:
-            touch.grab(self)
-            self._wheel_active = True
-            self.on_color_pick(None, hue, sat)
-            return True
-
-        # ── 3. Kivy dispatch for Slider / standard widgets ──
-        ret = super().on_touch_down(touch)
-        if ret:
-            return True
-
-        # ── 4. Manual button checks (same coord space as above) ──
-        # Controller tabs
-        for i, tab in enumerate(self._tab_widgets):
-            if tab.collide_point(lx, ly):
-                if i != self.active_controller:
-                    self._switch_controller(i)
-                return True
-
-        # Power button
-        power = self.ids.get("power_btn")
-        if power and power.collide_point(lx, ly):
-            self._toggle_power()
-            return True
-
-        # Set All button
-        sa = self.ids.get("set_all_btn")
-        if sa and sa.collide_point(lx, ly):
-            self.set_all_mode = not self.set_all_mode
-            return True
-
-        # Effects button
-        fx = self.ids.get("effects_btn")
-        if fx and fx.collide_point(lx, ly):
-            self._show_effects_popup()
-            return True
-
-        # Pair button
-        pair = self.ids.get("pair_btn")
-        if self.show_pair_btn and pair and pair.collide_point(lx, ly):
-            self._start_pairing()
-            return True
-
-        # Add controller — empty state button
-        add_btn = self.ids.get("add_ctrl_btn")
-        if self.show_empty_state and add_btn and add_btn.collide_point(lx, ly):
-            self._show_discovery_modal()
-            return True
-
-        # Add controller — header "+" button
-        add_hdr = self.ids.get("add_btn_header")
-        if not self.show_empty_state and add_hdr and add_hdr.collide_point(lx, ly):
-            self._show_discovery_modal()
-            return True
-
-        return False
-
-    def on_touch_move(self, touch):
-        if touch.grab_current is self and self._wheel_active:
-            lx, ly = self.to_local(*touch.pos)
-            hue, sat, hit = self._wheel_hs_from_local(lx, ly)
-            if not hit:
-                # Dragged outside wheel — clamp to edge
-                wheel = self.ids.get("color_wheel")
-                if wheel:
-                    cx = wheel.x + wheel.width / 2.0
-                    cy = wheel.y + wheel.height / 2.0
-                    dx = lx - cx
-                    dy = ly - cy
-                    hue = (math.degrees(math.atan2(dy, dx)) + 360) % 360
-                    sat = 100.0
-                    hit = True
-            if hit:
-                self.on_color_pick(None, hue, sat)
-            return True
-        return super().on_touch_move(touch)
-
-    def on_touch_up(self, touch):
-        if touch.grab_current is self and self._wheel_active:
-            touch.ungrab(self)
-            self._wheel_active = False
-            lx, ly = self.to_local(*touch.pos)
-            hue, sat, hit = self._wheel_hs_from_local(lx, ly)
-            if hit:
-                self.on_color_pick(None, hue, sat)
-            return True
-        return super().on_touch_up(touch)
-
-    # ── Controller switching ──────────────────────────────────────────────────
-
-    def _switch_controller(self, idx):
-        self.active_controller = idx
-        self.panels = []
-        self.panel_colors = {}
-        self.selected_panel = -1
-        self.effect_text = ""
-        self._layout_fetched.discard(idx)  # force layout re-fetch for this controller
-        self._update_pair_btn()
-
-        ctrl = self._active_ctrl()
-        if ctrl is None or ctrl["api"] is None:
-            msg = "Not Configured"
-            if ctrl and ctrl["ip"] and not ctrl["token"]:
-                msg = "No Token — Tap Pair"
-            self._set_status(msg)
+    def open_wheel(self):
+        state = self._states.get(self._active) or {}
+        if self._chosen and self._chosen[0] == "hs":
+            h, s = self._chosen[1]
         else:
-            self._set_status("Switching...")
+            h = state.get("state", {}).get("hue", {}).get("value", 0)
+            s = state.get("state", {}).get("sat", {}).get("value", 100) or 100
+        sheet = w.WheelSheet(self._c, v.selection_text(len(self._selected)), h, s)
+        sheet.on_color = self._wheel_color
+        self._show_sheet(sheet)
 
-    # ── Panel tap ─────────────────────────────────────────────────────────────
-
-    def on_panel_tapped(self, widget, panel_id):
-        """Called when user taps a panel on the canvas."""
-        PIHOME_LOGGER.info(f"Nanoleaf: panel tapped: {panel_id}")
-        self.selected_panel = panel_id
-        self._mark_interaction()
-
-        # Read selected panel's current colour into the wheel.
-        # Only update hue and saturation — keep the current brightness
-        # unchanged so tapping a panel doesn't reset the slider.
-        # The stored RGB already has brightness baked in, so we extract
-        # H and S at V=1 by normalising the RGB values.
-        rgb = self.panel_colors.get(panel_id)
-        if rgb:
-            h, s, v = colorsys.rgb_to_hsv(rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0)
-            self.current_hue = h * 360
-            self.current_sat = s * 100
-
-    # ── Colour changes ────────────────────────────────────────────────────────
-
-    def on_color_pick(self, widget, hue, saturation):
-        """Called when user touches/drags the colour wheel (on_color_pick event).
-
-        This is dispatched directly from user touch — NOT from KV binding
-        changes — so it always represents a real user action.
-        """
-        self.current_hue = hue
-        self.current_sat = saturation
-        self._mark_interaction()
-        self._schedule_color_send()
-
-    def on_brightness_slider(self, value):
-        """Called when brightness slider moves."""
-        self.current_brightness = value
-        self.brightness_text = f"{int(value)}%"
-        self._mark_interaction()
-        self._schedule_brightness_send()
-
-    def _schedule_color_send(self):
-        """Throttle colour sends to avoid flooding the API."""
-        if self._color_send_scheduled:
+    def _wheel_color(self, hue_, sat):
+        ctrl = self._ctrl()
+        api = ctrl and ctrl["api"]
+        if not api:
             return
-        self._color_send_scheduled = True
-        Clock.schedule_once(lambda dt: self._send_color(), 0.15)
+        self._apply_rgb(v.hsv_rgb(hue_, sat), ("hs", (hue_, sat)),
+                        lambda a: a.set_hs(hue_, sat),
+                        lambda s: (s.__setitem__("colorMode", "hs"),
+                                   s.__setitem__("hue", {"value": int(round(hue_)) % 360}),
+                                   s.__setitem__("sat", {"value": int(round(sat))})),
+                        final=False)
 
-    def _send_color(self):
-        self._color_send_scheduled = False
-        api = self._active_api()
-        if api is None:
-            PIHOME_LOGGER.info("Nanoleaf: _send_color skipped — no API")
+    # ── Adding and pairing ──
+
+    def open_add(self):
+        sheet = w.AddSheet(self._c)
+        sheet.on_add = self._add_found
+        sheet.on_typed = sheet.show_ip
+        sheet.on_ip = self._add_typed
+        self._show_sheet(sheet)
+        if not NanoleafDiscovery.is_available():
+            sheet.show_ip()
             return
+        self._found = []
+        sheet.show_find("Looking on this network...", [])
+        disc = NanoleafDiscovery(
+            on_found=lambda d: Clock.schedule_once(lambda dt: self._on_found(d), 0),
+            on_complete=lambda ds: Clock.schedule_once(lambda dt: self._on_found(None, True), 0))
+        self._discovery = disc
+        disc.start()
 
-        # Compute RGB from our own properties
-        r_f, g_f, b_f = colorsys.hsv_to_rgb(
-            self.current_hue / 360.0,
-            self.current_sat / 100.0,
-            self.current_brightness / 100.0,
-        )
-        r, g, b = int(r_f * 255), int(g_f * 255), int(b_f * 255)
-        PIHOME_LOGGER.info(
-            f"Nanoleaf: _send_color rgb=({r},{g},{b}) "
-            f"selected={self.selected_panel} set_all={self.set_all_mode}"
-        )
-
-        if self.selected_panel >= 0 and not self.set_all_mode:
-            # Single panel mode — update local colour immediately
-            pid = self.selected_panel
-            colors = dict(self.panel_colors)
-            colors[pid] = (r, g, b)
-            self.panel_colors = colors
-            # Send ALL panel colours so the *Static* animData always has
-            # the full set — this lets future get_panel_colors() reads
-            # return complete per-panel data instead of only the last panel.
-            all_colors = {k: v for k, v in colors.items()}
-            threading.Thread(
-                target=self._do_set_panel_colors, args=(api, all_colors),
-                daemon=True, name="nanoleaf-setpanel",
-            ).start()
+    def _on_found(self, device, done=False):
+        sheet = self._sheet
+        if not isinstance(sheet, w.AddSheet) or sheet.mode != "find":
+            return
+        if device is not None and device.get("ip") not in [d.get("ip") for d in self._found]:
+            self._found.append(device)
+        n = len(self._found)
+        if done:
+            sub = "None found. Type its address instead." if not n else \
+                ("Found 1" if n == 1 else "Found %d" % n)
         else:
-            # Set all mode (explicit toggle or no panel selected)
-            threading.Thread(
-                target=self._do_set_all_color, args=(api, r, g, b),
-                daemon=True, name="nanoleaf-setall",
-            ).start()
-            # Update local panel colours immediately for visual feedback
-            colors = {}
-            for pid in self.panel_colors:
-                colors[pid] = (r, g, b)
-            self.panel_colors = colors
+            sub = "Looking on this network... %d found" % n
+        sheet.show_find(sub, v.found_rows(self._found, self._controllers))
 
-    @staticmethod
-    def _do_set_panel_colors(api, panel_colors):
-        """Send all panel colours in one shot so animData is complete."""
-        try:
-            api.set_panel_colors(panel_colors)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Nanoleaf: set panel colours error: {e}")
+    def _add_found(self, row):
+        self._add(row["ip"], row["name"])
 
-    @staticmethod
-    def _do_set_all_color(api, r, g, b):
-        try:
-            api.set_all_color(r, g, b)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Nanoleaf: set all colour error: {e}")
-
-    # ── Power toggle ──────────────────────────────────────────────────────────
-
-    def _toggle_power(self):
-        api = self._active_api()
-        if api is None:
-            toast("No controller configured", "warning", 2)
+    def _add_typed(self, text):
+        ip = (text or "").strip()
+        if not _IP.match(ip):
+            toast("That doesn't look like an IP address", "warning", 3)
             return
-        new_state = not self.power_on
-        self.power_on = new_state
-        self._mark_interaction()
-        threading.Thread(
-            target=self._do_set_power, args=(api, new_state),
-            daemon=True, name="nanoleaf-power",
-        ).start()
-
-    @staticmethod
-    def _do_set_power(api, on):
-        try:
-            api.set_power(on)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Nanoleaf: power toggle error: {e}")
-
-    # ── Pairing ───────────────────────────────────────────────────────────────
-
-    def _start_pairing(self):
-        ctrl = self._active_ctrl()
-        if ctrl is None or not ctrl["ip"]:
-            toast("Set the controller IP in Settings first", "warning", 3)
+        if ip in [c["ip"] for c in self._controllers]:
+            toast("That controller is already added", "info", 3)
             return
-        toast("Hold the power button on your Nanoleaf for 5-7 seconds, then wait...", "info", 5)
-        threading.Thread(
-            target=self._do_pair, args=(self.active_controller, ctrl["ip"], ctrl["slot"]),
-            daemon=True, name="nanoleaf-pair",
-        ).start()
+        self._add(ip, "Nanoleaf %s" % ip.split(".")[-1])
 
-    def _do_pair(self, ctrl_idx, ip, slot):
-        # Give the user time to press the button
-        self._stop_event.wait(2)
-        if self._stop_event.is_set():
+    def _add(self, ip, name):
+        slot = v.next_slot(self._controllers, MAX_CONTROLLERS)
+        if slot is None:
+            toast("PiHome holds 4 controllers. Remove one in Settings first.", "warning", 4)
             return
+        if self._discovery is not None:
+            self._discovery.stop()
+            self._discovery = None
+        CONFIG.set("nanoleaf", "ip_%d" % slot, ip)
+        CONFIG.set("nanoleaf", "name_%d" % slot, name)
+        self._load_config()
+        idx = next(i for i, c in enumerate(self._controllers) if c["slot"] == slot)
+        self.select_controller(idx)
+        self.start_pairing(idx)
+
+    def start_pairing(self, idx):
+        ctrl = self._ctrl(idx)
+        if ctrl is None:
+            return
+        sheet = self._sheet if isinstance(self._sheet, w.AddSheet) else None
+        if sheet is None:
+            sheet = w.AddSheet(self._c)
+            self._show_sheet(sheet)
+        if self._pair_stop is not None:
+            self._pair_stop.set()
+        stop = threading.Event()
+        self._pair_stop = stop
+        sheet.on_retry = lambda: self.start_pairing(idx)
+        sheet.mode = None
+        sheet.show_pair(ctrl["name"], PAIR_SECONDS)
+        threading.Thread(target=self._pair, args=(stop, ctrl["ip"], ctrl["slot"], ctrl["name"]),
+                         daemon=True, name="nanoleaf-pair").start()
+
+    def _pair(self, stop, ip, slot, name):
         api = NanoleafAPI(ip)
-        attempts = 0
-        while attempts < 15 and not self._stop_event.is_set():
+        end = time.monotonic() + PAIR_SECONDS
+        while not stop.is_set() and time.monotonic() < end:
+            left = int(end - time.monotonic())
+            Clock.schedule_once(lambda dt, l=left: self._pair_tick(stop, name, l), 0)
             try:
                 token = api.pair()
-                if token:
-                    CONFIG.set("nanoleaf", f"token_{slot}", token)
-                    Clock.schedule_once(lambda dt, t=token, i=ctrl_idx: self._on_paired(i, t), 0)
-                    return
             except Exception:
-                pass
-            attempts += 1
-            self._stop_event.wait(2)
+                token = None
+            if token:
+                Clock.schedule_once(lambda dt, t=token: self._paired(stop, slot, name, t), 0)
+                return
+            stop.wait(2)
+        if not stop.is_set():
+            Clock.schedule_once(lambda dt: self._pair_tick(stop, name, 0, failed=True), 0)
 
-        Clock.schedule_once(lambda dt: toast("Pairing failed — try again", "error", 3), 0)
-
-    def _on_paired(self, ctrl_idx, token):
-        if ctrl_idx < len(self._controllers):
-            ctrl = self._controllers[ctrl_idx]
-            ctrl["token"] = token
-            ctrl["api"] = NanoleafAPI(ctrl["ip"], token)
-        self._update_pair_btn()
-        toast("Paired successfully!", "success", 3)
-
-    # ── Controller discovery ────────────────────────────────────────────────
-
-    def _show_discovery_modal(self):
-        """Open a modal that scans for Nanoleaf devices on the network."""
-        if not NanoleafDiscovery.is_available():
-            toast("Install zeroconf: pip install zeroconf", "error", 3)
-            self._show_manual_ip_modal()
+    def _pair_tick(self, stop, name, left, failed=False):
+        if stop is not self._pair_stop or not isinstance(self._sheet, w.AddSheet):
             return
+        self._sheet.show_pair(name, left, failed=failed)
 
-        modal = ModalView(
-            size_hint=(0.65, 0.7),
-            background_color=(0, 0, 0, 0),
-            overlay_color=(0, 0, 0, 0.6),
-        )
-        self._discovery_modal = modal
-
-        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(8))
-        root.canvas.before.clear()
-        with root.canvas.before:
-            GColor(*(self.header_color[:3] + [0.95]))
-            RoundedRectangle(size=root.size, pos=root.pos, radius=[dp(10)])
-        root.bind(size=lambda w, v: self._redraw_modal_bg(root),
-                  pos=lambda w, v: self._redraw_modal_bg(root))
-
-        # Title row
-        title_row = BoxLayout(size_hint_y=None, height=dp(32), spacing=dp(8))
-        title_row.add_widget(Label(
-            text="\ue1ff", font_name="MaterialIcons", font_size=sp(20),
-            color=self.accent_color, size_hint_x=None, width=dp(28),
-        ))
-        title_row.add_widget(Label(
-            text="Discover Controllers", font_name="Nunito",
-            font_size=sp(14), bold=True, color=self.text_color,
-            halign="left", valign="middle",
-        ))
-        root.add_widget(title_row)
-
-        # Scanning status label
-        scan_label = Label(
-            text="Scanning your network...", font_name="Nunito",
-            font_size=sp(11), color=self.muted_color,
-            size_hint_y=None, height=dp(22),
-            halign="center", valign="middle",
-        )
-        scan_label.text_size = (None, dp(22))
-        root.add_widget(scan_label)
-
-        # Device list (scrollable)
-        sv = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        device_list = BoxLayout(
-            orientation="vertical", size_hint_y=None, spacing=dp(4),
-        )
-        device_list.bind(minimum_height=device_list.setter("height"))
-        sv.add_widget(device_list)
-        root.add_widget(sv)
-
-        # Manual IP button at bottom
-        manual_row = BoxLayout(size_hint_y=None, height=dp(36))
-        manual_lbl = Label(
-            text="Enter IP address manually", font_name="Nunito",
-            font_size=sp(10), color=self.accent_color,
-            halign="center", valign="middle",
-        )
-        manual_lbl.text_size = (None, dp(36))
-        manual_row.add_widget(manual_lbl)
-        root.add_widget(manual_row)
-
-        modal.add_widget(root)
-        modal.open()
-
-        # Store references for callbacks
-        self._disc_device_list = device_list
-        self._disc_scan_label = scan_label
-        self._disc_manual_row = manual_row
-        self._disc_found_ips = set()
-
-        # Bind manual IP tap
-        manual_row.bind(on_touch_down=lambda w, t: self._on_manual_ip_tap(w, t, modal))
-
-        # Start mDNS scan
-        self._discovery = NanoleafDiscovery(
-            on_found=lambda dev: Clock.schedule_once(lambda dt, d=dev: self._on_device_found(d), 0),
-            on_complete=lambda devs: Clock.schedule_once(lambda dt, ds=devs: self._on_scan_complete(ds), 0),
-        )
-        self._discovery.start()
-
-    def _redraw_modal_bg(self, root):
-        root.canvas.before.clear()
-        with root.canvas.before:
-            GColor(*(self.header_color[:3] + [0.95]))
-            RoundedRectangle(size=root.size, pos=root.pos, radius=[dp(10)])
-
-    def _on_device_found(self, device):
-        """Called on main thread when a Nanoleaf is discovered."""
-        if device["ip"] in self._disc_found_ips:
+    def _paired(self, stop, slot, name, token):
+        if stop.is_set():
             return
-        self._disc_found_ips.add(device["ip"])
-
-        # Check if this device is already configured
-        existing_ips = {c["ip"] for c in self._controllers}
-        already_added = device["ip"] in existing_ips
-
-        row = BoxLayout(size_hint_y=None, height=dp(52), spacing=dp(8), padding=(dp(8), 0))
-        row.canvas.before.clear()
-        with row.canvas.before:
-            GColor(*(self.card_color[:3] + [0.9]))
-            RoundedRectangle(size=row.size, pos=row.pos, radius=[dp(6)])
-        row.bind(
-            size=lambda w, v: self._redraw_row_bg(w),
-            pos=lambda w, v: self._redraw_row_bg(w),
-        )
-
-        # Info column
-        info = BoxLayout(orientation="vertical", spacing=dp(2))
-        name_text = device.get("name", "Nanoleaf")
-        if device.get("model"):
-            name_text = f"{device['name']}  ({device['model']})"
-        name_lbl = Label(
-            text=name_text, font_name="Nunito", font_size=sp(11),
-            bold=True, color=self.text_color,
-            halign="left", valign="bottom",
-        )
-        name_lbl.bind(size=lambda w, v: setattr(w, 'text_size', w.size))
-        info.add_widget(name_lbl)
-
-        ip_lbl = Label(
-            text=device["ip"], font_name="Nunito", font_size=sp(9),
-            color=self.muted_color, halign="left", valign="top",
-        )
-        ip_lbl.bind(size=lambda w, v: setattr(w, 'text_size', w.size))
-        info.add_widget(ip_lbl)
-        row.add_widget(info)
-
-        # Action label
-        if already_added:
-            action = Label(
-                text="Added", font_name="Nunito", font_size=sp(10),
-                color=self.muted_color, size_hint_x=None, width=dp(60),
-                halign="center", valign="middle",
-            )
-        else:
-            action = Label(
-                text="ADD", font_name="Nunito", font_size=sp(10),
-                bold=True, color=self.accent_color,
-                size_hint_x=None, width=dp(60),
-                halign="center", valign="middle",
-            )
-            row.bind(on_touch_down=lambda w, t, d=device:
-                     self._on_discovery_device_tap(w, t, d))
-        row.add_widget(action)
-
-        self._disc_device_list.add_widget(row)
-        self._disc_scan_label.text = f"Found {len(self._disc_found_ips)} controller(s)..."
-
-    def _redraw_row_bg(self, widget):
-        widget.canvas.before.clear()
-        with widget.canvas.before:
-            GColor(*(self.card_color[:3] + [0.9]))
-            RoundedRectangle(size=widget.size, pos=widget.pos, radius=[dp(6)])
-
-    def _on_scan_complete(self, devices):
-        """Called when the mDNS scan finishes."""
-        if hasattr(self, '_disc_scan_label') and self._disc_scan_label:
-            n = len(devices)
-            if n == 0:
-                self._disc_scan_label.text = "No controllers found — try manual entry below"
-            else:
-                self._disc_scan_label.text = f"Found {n} controller(s)"
-
-    def _on_discovery_device_tap(self, widget, touch, device):
-        """User tapped a discovered device to add it."""
-        if not widget.collide_point(*touch.pos):
-            return False
-
-        # Find the next available slot
-        slot = self._next_available_slot()
-        if slot is None:
-            toast("Maximum 4 controllers — remove one in Settings first", "warning", 3)
-            return True
-
-        ip = device["ip"]
-        name = device.get("name", f"Controller {slot}")
-
-        # Save IP and name to config
-        CONFIG.set("nanoleaf", f"ip_{slot}", ip)
-        CONFIG.set("nanoleaf", f"name_{slot}", name)
-
-        # Dismiss modal
-        if self._discovery_modal:
-            self._discovery_modal.dismiss()
-            self._discovery_modal = None
-        if self._discovery:
-            self._discovery.stop()
-            self._discovery = None
-
-        # Reload config to pick up the new controller
+        CONFIG.set("nanoleaf", "token_%d" % slot, token)
+        self._close_sheet()
         self._load_config()
-        if self.is_open:
-            self._stop_work()
-            Clock.schedule_once(lambda dt: self._start_work(), 0.3)
+        self._shape = None
+        self._render()
+        self._wake_ev.set()
+        toast("Paired with %s" % name, "success", 3)
 
-        # Auto-start pairing for the newly added controller
-        new_idx = None
-        for i, ctrl in enumerate(self._controllers):
-            if ctrl["ip"] == ip:
-                new_idx = i
-                break
-        if new_idx is not None:
-            self.active_controller = new_idx
-            toast("Hold the power button on your Nanoleaf for 5-7 seconds...", "info", 5)
-            ctrl = self._controllers[new_idx]
-            threading.Thread(
-                target=self._do_pair, args=(new_idx, ip, ctrl["slot"]),
-                daemon=True, name="nanoleaf-pair",
-            ).start()
-        return True
-
-    def _on_manual_ip_tap(self, widget, touch, modal):
-        """User tapped 'Enter IP manually'."""
-        if not widget.collide_point(*touch.pos):
-            return False
-        modal.dismiss()
-        if self._discovery:
-            self._discovery.stop()
-            self._discovery = None
-        self._show_manual_ip_modal()
-        return True
-
-    def _show_manual_ip_modal(self):
-        """Show a simple modal with a text input for manual IP entry."""
-        from components.Keyboard.keyboard import PiTextInput
-
-        modal = ModalView(
-            size_hint=(0.55, 0.35),
-            background_color=(0, 0, 0, 0),
-            overlay_color=(0, 0, 0, 0.6),
-        )
-
-        root = BoxLayout(orientation="vertical", padding=dp(16), spacing=dp(12))
-        with root.canvas.before:
-            GColor(*(self.header_color[:3] + [0.95]))
-            RoundedRectangle(size=root.size, pos=root.pos, radius=[dp(10)])
-        root.bind(size=lambda w, v: self._redraw_modal_bg(root),
-                  pos=lambda w, v: self._redraw_modal_bg(root))
-
-        root.add_widget(Label(
-            text="Enter Controller IP", font_name="Nunito",
-            font_size=sp(14), bold=True, color=self.text_color,
-            size_hint_y=None, height=dp(28),
-        ))
-
-        ip_input = PiTextInput(
-            hint_text="192.168.1.50", kb_label="IP address",
-            font_size=sp(14),
-            size_hint_y=None, height=dp(40),
-            multiline=False,
-        )
-        root.add_widget(ip_input)
-
-        btn_row = BoxLayout(size_hint_y=None, height=dp(40), spacing=dp(8))
-
-        cancel_box = BoxLayout()
-        with cancel_box.canvas.before:
-            GColor(0.3, 0.3, 0.3, 1)
-            RoundedRectangle(size=cancel_box.size, pos=cancel_box.pos, radius=[dp(4)])
-        cancel_box.bind(size=lambda w, v: self._redraw_btn_bg(w, [0.3, 0.3, 0.3, 1]),
-                        pos=lambda w, v: self._redraw_btn_bg(w, [0.3, 0.3, 0.3, 1]))
-        cancel_lbl = Label(text="Cancel", font_name="Nunito", font_size=sp(11),
-                           bold=True, color=self.text_color)
-        cancel_box.add_widget(cancel_lbl)
-        cancel_box.bind(on_touch_down=lambda w, t: modal.dismiss() if w.collide_point(*t.pos) else None)
-        btn_row.add_widget(cancel_box)
-
-        add_box = BoxLayout()
-        with add_box.canvas.before:
-            GColor(*self.accent_color)
-            RoundedRectangle(size=add_box.size, pos=add_box.pos, radius=[dp(4)])
-        add_box.bind(size=lambda w, v: self._redraw_btn_bg(w, self.accent_color),
-                     pos=lambda w, v: self._redraw_btn_bg(w, self.accent_color))
-        add_lbl = Label(text="Add & Pair", font_name="Nunito", font_size=sp(11),
-                        bold=True, color=[1, 1, 1, 1])
-        add_box.add_widget(add_lbl)
-        add_box.bind(on_touch_down=lambda w, t, inp=ip_input, m=modal:
-                     self._on_manual_ip_submit(w, t, inp, m))
-        btn_row.add_widget(add_box)
-
-        root.add_widget(btn_row)
-        modal.add_widget(root)
-        modal.open()
-
-    def _redraw_btn_bg(self, widget, color):
-        widget.canvas.before.clear()
-        with widget.canvas.before:
-            GColor(*color)
-            RoundedRectangle(size=widget.size, pos=widget.pos, radius=[dp(4)])
-
-    def _on_manual_ip_submit(self, widget, touch, ip_input, modal):
-        if not widget.collide_point(*touch.pos):
-            return False
-        ip = ip_input.text.strip()
-        if not ip:
-            toast("Enter an IP address", "warning", 2)
-            return True
-
-        slot = self._next_available_slot()
-        if slot is None:
-            toast("Maximum 4 controllers — remove one in Settings first", "warning", 3)
-            return True
-
-        CONFIG.set("nanoleaf", f"ip_{slot}", ip)
-        CONFIG.set("nanoleaf", f"name_{slot}", f"Controller {slot}")
-        modal.dismiss()
-
-        self._load_config()
-        if self.is_open:
-            self._stop_work()
-            Clock.schedule_once(lambda dt: self._start_work(), 0.3)
-
-        # Find and switch to the new controller, start pairing
-        for i, ctrl in enumerate(self._controllers):
-            if ctrl["ip"] == ip:
-                self.active_controller = i
-                toast("Hold the power button on your Nanoleaf for 5-7 seconds...", "info", 5)
-                threading.Thread(
-                    target=self._do_pair, args=(i, ip, ctrl["slot"]),
-                    daemon=True, name="nanoleaf-pair",
-                ).start()
-                break
-        return True
-
-    def _next_available_slot(self):
-        """Find the next unused config slot (1-4), or None if all full."""
-        used_slots = {c["slot"] for c in self._controllers}
-        for s in range(1, _MAX_CONTROLLERS + 1):
-            if s not in used_slots:
-                return s
-        return None
-
-    # ── Effects popup ─────────────────────────────────────────────────────────
-
-    def _show_effects_popup(self):
-        idx = self.active_controller
-        effects = self._effects_cache.get(idx, [])
-        if not effects:
-            api = self._active_api()
-            if api:
-                threading.Thread(
-                    target=self._fetch_and_show_effects, args=(api, idx),
-                    daemon=True, name="nanoleaf-fx",
-                ).start()
-            else:
-                toast("No controller connected", "warning", 2)
-            return
-        self._build_effects_modal(effects)
-
-    def _fetch_and_show_effects(self, api, idx):
-        try:
-            effects = api.get_effects_list()
-            if isinstance(effects, list):
-                self._effects_cache[idx] = effects
-                Clock.schedule_once(lambda dt, e=effects: self._build_effects_modal(e), 0)
-            else:
-                Clock.schedule_once(lambda dt: toast("No effects found", "info", 2), 0)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Nanoleaf: effects fetch error: {e}")
-            Clock.schedule_once(lambda dt: toast("Failed to load effects", "error", 2), 0)
-
-    def _build_effects_modal(self, effects):
-        modal = ModalView(
-            size_hint=(0.5, 0.75),
-            background_color=(0, 0, 0, 0.85),
-            overlay_color=(0, 0, 0, 0.5),
-        )
-
-        root = BoxLayout(orientation="vertical", padding=dp(12), spacing=dp(6))
-
-        # Title
-        title = Label(
-            text="Effects", font_name="Nunito", font_size=sp(14),
-            bold=True, color=self.text_color,
-            size_hint_y=None, height=dp(30),
-        )
-        root.add_widget(title)
-
-        # Scrollable list
-        sv = ScrollView(do_scroll_x=False, bar_width=dp(3))
-        content = BoxLayout(
-            orientation="vertical", size_hint_y=None, spacing=dp(4),
-        )
-        content.bind(minimum_height=content.setter("height"))
-
-        for name in sorted(effects):
-            btn = Label(
-                text=name, font_name="Nunito", font_size=sp(12),
-                color=self.text_color, size_hint_y=None, height=dp(36),
-                halign="left", valign="middle",
-            )
-            btn.text_size = (None, dp(36))
-            btn.bind(
-                on_touch_down=lambda inst, touch, n=name, m=modal:
-                    self._on_effect_tap(inst, touch, n, m)
-            )
-            content.add_widget(btn)
-
-        sv.add_widget(content)
-        root.add_widget(sv)
-        modal.add_widget(root)
-        modal.open()
-
-    def _on_effect_tap(self, inst, touch, name, modal):
-        if not inst.collide_point(*touch.pos):
-            return False
-        modal.dismiss()
-        self.effect_text = f"Effect: {name}"
-        self._mark_interaction()
-        api = self._active_api()
-        if api:
-            threading.Thread(
-                target=self._do_set_effect, args=(api, name),
-                daemon=True, name="nanoleaf-fx-set",
-            ).start()
-        return True
-
-    @staticmethod
-    def _do_set_effect(api, name):
-        try:
-            api.set_effect(name)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Nanoleaf: set effect error: {e}")
-
-    # ── Rotary encoder ────────────────────────────────────────────────────────
+    # ── Knob: turn for brightness, press for on/off ──
 
     def on_rotary_turn(self, direction, button_pressed):
-        self._mark_interaction()
-        if self.rotary_mode == "brightness":
-            new_val = max(1, min(100, self.current_brightness + direction * 5))
-            self.current_brightness = new_val
-            self.brightness_text = f"{int(new_val)}%"
-            self._schedule_brightness_send()
-        else:
-            new_hue = (self.current_hue + direction * 10) % 360
-            self.current_hue = new_hue
-            self._schedule_color_send()
+        state = self._states.get(self._active)
+        if state is None or self._sheet is not None or not (self._ctrl() or {}).get("api"):
+            return False
+        level = v.brightness(state) if v.is_on(state) else 0
+        self.set_brightness(level + direction * KNOB_STEP, False)
         return True
 
     def on_rotary_pressed(self):
-        if self.rotary_mode == "brightness":
-            self.rotary_mode = "hue"
-            self.rotary_mode_text = "KNOB: HUE"
-        else:
-            self.rotary_mode = "brightness"
-            self.rotary_mode_text = "KNOB: BRIGHTNESS"
+        state = self._states.get(self._active)
+        if state is None or self._sheet is not None or not (self._ctrl() or {}).get("api"):
+            return False
+        self.set_power(not v.is_on(state))
         return True
 
     def on_rotary_long_pressed(self):
+        if self.handle_back():
+            return True
         self.go_back()
         return True
 
-    def _schedule_brightness_send(self):
-        """Send brightness to controller (throttled)."""
-        if self._brightness_send_scheduled:
-            return
-        self._brightness_send_scheduled = True
-        Clock.schedule_once(lambda dt: self._send_brightness(), 0.15)
 
-    def _send_brightness(self):
-        self._brightness_send_scheduled = False
-        api = self._active_api()
-        if api is None:
-            return
-
-        if self.selected_panel >= 0 and not self.set_all_mode:
-            # Per-panel brightness: bake the desired brightness into the
-            # selected panel's RGB via _send_color().  Also set global
-            # brightness to 100% so the full RGB range is available on
-            # the hardware (the Nanoleaf multiplies per-panel RGB by
-            # global brightness, so anything < 100% caps our range).
-            PIHOME_LOGGER.info(
-                f"Nanoleaf: _send_brightness per-panel val={int(self.current_brightness)}"
-            )
-            self._hw_brightness = 100
-            threading.Thread(
-                target=self._do_set_brightness, args=(api, 100),
-                daemon=True, name="nanoleaf-bri-global",
-            ).start()
-            self._send_color()
-        else:
-            # SET ALL / no panel selected: global brightness endpoint
-            val = int(self.current_brightness)
-            PIHOME_LOGGER.info(f"Nanoleaf: _send_brightness global val={val}")
-            threading.Thread(
-                target=self._do_set_brightness, args=(api, val),
-                daemon=True, name="nanoleaf-bri",
-            ).start()
-
-    @staticmethod
-    def _do_set_brightness(api, value):
-        try:
-            api.set_brightness(value)
-        except Exception as e:
-            PIHOME_LOGGER.error(f"Nanoleaf: brightness error: {e}")
-
-    # ── Helpers ───────────────────────────────────────────────────────────────
-
-    def _mark_interaction(self):
-        """Record that the user just interacted — suppresses poll overwrite."""
-        self._last_interaction = time.monotonic()
-
-    def on_current_brightness(self, inst, val):
-        self.brightness_text = f"{int(val)}%"
+PIHOME_LOGGER.info("Nanoleaf screen module loaded")
