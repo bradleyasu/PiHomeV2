@@ -66,8 +66,10 @@ class ColorWheel(Widget):
         if cls._shared_tex is None:
             buf = cls._build_buffer_numpy() if _NUMPY else cls._build_buffer_python()
             tex = Texture.create(size=(_TEX_SIZE, _TEX_SIZE), colorfmt="rgba")
+            # Rows are built bottom-up (dy = y - centre, y up), which is how an
+            # Ellipse reads them: no flip, or the colours sit mirrored top to
+            # bottom against the touch maths (a tap on blue picked green).
             tex.blit_buffer(buf, colorfmt="rgba", bufferfmt="ubyte")
-            tex.flip_vertical()
             cls._shared_tex = tex
         return cls._shared_tex
 

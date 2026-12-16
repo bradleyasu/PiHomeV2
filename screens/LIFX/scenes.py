@@ -373,7 +373,10 @@ def _match_field(registry, field, value):
 
 
 def scene_swatches(scene, limit=4):
-    """A few representative RGB colours for a scene card.  -> [(r, g, b), ...]"""
+    """A few representative RGB colours for a scene card.  -> [(r, g, b), ...]
+
+    Drawn at full brightness: a scene's colour is its hue and white, and a dim
+    one drawn dim came out black."""
     from screens.LIFX.protocol import hsbk_to_rgb
 
     swatches = []
@@ -383,7 +386,7 @@ def scene_swatches(scene, limit=4):
         hsbk = hsbk_from_pct(
             state.get("hue", 0.0) or 0.0,
             state.get("saturation", 0.0) or 0.0,
-            state.get("brightness", 100.0) if state.get("brightness") is not None else 100.0,
+            100.0,
             state.get("kelvin", 3500) or 3500,
         )
         swatches.append(hsbk_to_rgb(*hsbk))

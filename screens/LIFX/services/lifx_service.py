@@ -470,42 +470,60 @@ class LifxService(object):
             "duration_ms": self.transition_ms if duration_ms is None else duration_ms,
             "final": final,
         })
+        if not getattr(self, "_batching", False):
+            self._notify()
+
+    def _batched(self, fn):
+        """Run fn with one listener update at the end, not one per bulb: a
+        drag over All lights otherwise redrew the screen nine times a step."""
+        self._batching = True
+        try:
+            fn()
+        finally:
+            self._batching = False
         self._notify()
 
     def set_color(self, serials, hue, saturation, duration_ms=None, final=True):
         """Hue 0-360 and saturation 0-100, keeping each bulb's own brightness."""
         serials = list(serials)
-        for serial in serials:
-            entry = self.get_bulb(serial)
-            if entry is None:
-                continue
-            brightness = entry.get("brightness", p.U16) / float(p.U16) * 100.0
-            hsbk = p.hsbk_from_pct(hue, saturation, brightness,
-                                   entry.get("kelvin", 3500))
-            self.set_hsbk([serial], hsbk, duration_ms, final=final, kind="color")
+
+        def run():
+            for serial in serials:
+                entry = self.get_bulb(serial)
+                if entry is None:
+                    continue
+                brightness = entry.get("brightness", p.U16) / float(p.U16) * 100.0
+                hsbk = p.hsbk_from_pct(hue, saturation, brightness,
+                                       entry.get("kelvin", 3500))
+                self.set_hsbk([serial], hsbk, duration_ms, final=final, kind="color")
+        self._batched(run)
 
     def set_brightness(self, serials, pct, duration_ms=None, final=True):
-        for serial in list(serials):
-            entry = self.get_bulb(serial)
-            if entry is None:
-                continue
-            hue, saturation, _bri, kelvin = p.hsbk_to_pct(
-                entry.get("hue", 0), entry.get("saturation", 0),
-                entry.get("brightness", 0), entry.get("kelvin", 3500))
-            hsbk = p.hsbk_from_pct(hue, saturation, pct, kelvin)
-            self.set_hsbk([serial], hsbk, duration_ms, final=final, kind="bri")
+        def run():
+            for serial in list(serials):
+                entry = self.get_bulb(serial)
+                if entry is None:
+                    continue
+                hue, saturation, _bri, kelvin = p.hsbk_to_pct(
+                    entry.get("hue", 0), entry.get("saturation", 0),
+                    entry.get("brightness", 0), entry.get("kelvin", 3500))
+                hsbk = p.hsbk_from_pct(hue, saturation, pct, kelvin)
+                self.set_hsbk([serial], hsbk, duration_ms, final=final, kind="bri")
+        self._batched(run)
 
     def set_kelvin(self, serials, kelvin, duration_ms=None, final=True):
         """White mode: zero the saturation so the temperature is actually visible."""
-        for serial in list(serials):
-            entry = self.get_bulb(serial)
-            if entry is None:
-                continue
-            low, high = entry.get("kelvin_range") or (p.KELVIN_MIN, p.KELVIN_MAX)
-            clamped = p.clamp_kelvin(kelvin, low, high)
-            brightness = entry.get("brightness", p.U16) / float(p.U16) * 100.0
-            hsbk = p.hsbk_from_pct(0, 0, brightness, clamped)
-            self.set_hsbk([serial], hsbk, duration_ms, final=final, kind="bri")
+        def run():
+            for serial in list(serials):
+                entry = self.get_bulb(serial)
+                if entry is None:
+                    continue
+                low, high = entry.get("kelvin_range") or (p.KELVIN_MIN, p.KELVIN_MAX)
+                clamped = p.clamp_kelvin(kelvin, low, high)
+                brightness = entry.get("brightness", p.U16) / float(p.U16) * 100.0
+                hsbk = p.hsbk_from_pct(0, 0, brightness, clamped)
+                self.set_hsbk([serial], hsbk, duration_ms, final=final, kind="bri")
+        self._batched(run)
 
     # ── Blocking write API (events, which need a result) ──────────────────
 
