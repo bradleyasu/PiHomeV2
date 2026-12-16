@@ -9,14 +9,22 @@
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="PiHome" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <script>
+      // iPhones with a Home button (no notch, screen <= 736pt): with a see-through
+      // status bar iOS sizes the installed app a status bar short, leaving a band
+      // under the tab bar. A plain status bar gives the app the whole screen below it.
+      if (/iPhone|iPod/.test(navigator.userAgent) && Math.max(screen.width, screen.height) <= 736) {
+        document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').setAttribute('content', 'black')
+      }
+    </script>
     <meta name="format-detection" content="telephone=no" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon.png" />
     <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
     <link rel="preload" href="/fonts/Nunito-ExtraBold.ttf" as="font" type="font/ttf" crossorigin />
     <link rel="preload" href="/fonts/MaterialIcons-Regular.ttf" as="font" type="font/ttf" crossorigin />
     <title>PiHome</title>
-    <script type="module" crossorigin src="/assets/index-bbrB4peX.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-M90CC5Mr.css">
+    <script type="module" crossorigin src="/assets/index-DZ-NXm-l.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-DmZixKpj.css">
   <link rel="manifest" href="/manifest.webmanifest"><script id="vite-plugin-pwa:register-sw" src="/registerSW.js"></script></head>
   <body>
     <div id="root"></div>
