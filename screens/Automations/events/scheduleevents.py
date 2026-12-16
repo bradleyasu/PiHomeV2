@@ -12,11 +12,11 @@ def _store():
 
 def _fields(td):
     return {
-        "at": td("option", True, "A set time, or the sun", sm.AT, label="At"),
-        "time": td("string", False, "For a set time: like 22:00 or 7:30 am", label="Time"),
-        "offset": td("option", False, "For sunrise or sunset: how long before or after", sm.OFFSETS,
-                     label="Sunrise or sunset"),
-        "days": td("option", True, "Which days it runs", sm.DAYS, label="Days"),
+        "at": td("option", True, "A set time, or the sun", sm.AT, label="At", default="time"),
+        "time": td("string", True, "Like 22:00 or 7:30 am", label="Time", show_if={"at": ["time"]}),
+        "offset": td("option", True, "How long before or after", sm.OFFSETS,
+                     label="Before or after", default="0", show_if={"at": ["sunrise", "sunset"]}),
+        "days": td("option", True, "Which days it runs", sm.DAYS, label="Days", default="daily"),
     }
 
 

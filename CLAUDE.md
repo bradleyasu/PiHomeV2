@@ -605,7 +605,10 @@ Reference implementations: `screens/BambuLab/services/bambu_service.py` (simple 
     entities); fall back to `string` when there is no data yet.
   - `type_def(..., label="Circuit", unit="W", hidden=True)`: a short heading, a unit after
     numbers, and `hidden` for fields the form shouldn't ask (Bluetooth's `description`).
-    All three are optional and dropped from the output when unset.
+    `default="daily"` is the value a new form starts with (give every required option one
+    when there's a sensible choice, so Next isn't waiting on a field below the fold), and
+    `show_if={"at": ["time"]}` asks a field only while another holds one of those values
+    (hidden fields are neither required nor sent). All are optional and dropped when unset.
   - An option with value `""` is an explicit "none of these" (Bluetooth's "Any device").
   - Option labels read after the field label: "The printer" / "Finishes a print".
 - **Offer ideas with `examples=[...]`**: create payloads without `type` (e.g.

@@ -41,13 +41,16 @@ class PihomeEvent():
         None
     
     def type_def(self, type, required = True, description = None, options = [],
-                 label = None, unit = None, hidden = False):
+                 label = None, unit = None, hidden = False, default = None, show_if = None):
         """One field of to_definition().
 
         The web event builder and the Automations create flow both draw their
         forms from these. Optional extras, left out of the output when unset:
         ``label`` a short heading for the field ("Circuit"), ``unit`` shown after
-        a number ("W"), ``hidden`` True to leave the field off on-screen forms.
+        a number ("W"), ``hidden`` True to leave the field off on-screen forms,
+        ``default`` the value a new form starts with, ``show_if`` a
+        {field: [values]} the form must hold for this field to be asked
+        ({"at": ["time"]}: Time only for a set time).
         """
         out = {
             "type": type,
@@ -61,6 +64,10 @@ class PihomeEvent():
             out["unit"] = unit
         if hidden:
             out["hidden"] = True
+        if default is not None:
+            out["default"] = default
+        if show_if:
+            out["show_if"] = show_if
         return out
 
     def to_webhook(self):

@@ -208,5 +208,40 @@ class OverviewTest(unittest.TestCase):
         self.assertEqual(m.ideas([(self.SRC, [example], [existing], describe)]), [])
 
 
+
+class ShowIfTest(unittest.TestCase):
+    DEF = {
+        "at": {"type": "option", "required": True, "options": {"time": "A set time", "sunset": "Sunset"},
+               "default": "time"},
+        "time": {"type": "string", "required": True, "show_if": {"at": ["time"]}},
+        "offset": {"type": "option", "required": False, "options": {"0": "Right at it", "-15": "15 min before"},
+                   "default": "0", "show_if": {"at": "sunset"}},
+        "days": {"type": "option", "required": True, "options": {"daily": "Every day"}, "default": "daily"},
+        "event": {"type": "event", "required": True},
+    }
+
+    def test_defaults_and_hidden_fields(self):
+        fields = m.form_fields(self.DEF)
+        values = m.initial_values(fields)
+        self.assertEqual(values, {"at": "time", "offset": "0", "days": "daily"})
+        self.assertEqual([f["name"] for f in m.visible_fields(fields, values)], ["at", "time", "days"])
+        self.assertEqual(m.missing(fields, values), ["Time"])
+        values["at"] = "sunset"
+        self.assertEqual([f["name"] for f in m.visible_fields(fields, values)], ["at", "offset", "days"])
+        self.assertEqual(m.missing(fields, values), [])
+
+    def test_payload_drops_hidden_values(self):
+        fields = m.form_fields(self.DEF)
+        values = {"at": "sunset", "time": "22:00", "offset": "-15", "days": "daily"}
+        p = m.build_payload("schedule_alert", self.DEF, fields, values, {"type": "sfx"})
+        self.assertNotIn("time", p)
+        self.assertEqual(p["offset"], "-15")
+
+    def test_editing_keeps_the_rules_values(self):
+        fields = m.form_fields(self.DEF)
+        values = m.initial_values(fields, {"at": "sunset", "days": "daily"})
+        self.assertNotIn("offset", values)   # no default poured into an existing rule
+
+
 if __name__ == "__main__":
     unittest.main()

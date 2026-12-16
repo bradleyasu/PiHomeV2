@@ -85,13 +85,19 @@
                     disabled: not root.show_new
 
             # Filter chips, one per source that has automations.
-            BoxLayout:
-                id: chip_row
-                orientation: "horizontal"
+            ScrollView:
+                id: chip_scroll
                 size_hint_y: None
                 height: 0
-                padding: dp(16), dp(2), dp(16), dp(10)
-                spacing: dp(8)
+                do_scroll_y: False
+                bar_width: 0
+                BoxLayout:
+                    id: chip_row
+                    orientation: "horizontal"
+                    size_hint: None, 1
+                    width: max(self.minimum_width, chip_scroll.width)
+                    padding: dp(16), dp(2), dp(16), dp(10)
+                    spacing: dp(8)
 
             # Cards, or the first-run view. Built in Python.
             FloatLayout:

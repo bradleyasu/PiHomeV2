@@ -100,6 +100,11 @@ def form_fields(definition):
             "unit": ascii_text(spec.get("unit") or ""),
             "options": [],
         }
+        if spec.get("default") is not None:
+            field["default"] = spec["default"]
+        if isinstance(spec.get("show_if"), dict):
+            field["show_if"] = {str(k): [str(v) for v in (vs if isinstance(vs, (list, tuple)) else [vs])]
+                                for k, vs in spec["show_if"].items()}
         if name == "cooldown":
             field["kind"] = FIELD_WAIT
         elif ftype == "event":
@@ -142,6 +147,8 @@ def initial_values(fields, rule=None):
     values = {}
     for f in trigger_fields(fields):
         value = (rule or {}).get(f["name"])
+        if value is None and rule is None:
+            value = f.get("default")
         if value is None and f["kind"] == FIELD_OPTION and f["required"] \
                 and len(f["options"]) == 1:
             value = f["options"][0][0]
@@ -153,9 +160,22 @@ def initial_values(fields, rule=None):
     return values
 
 
+def shown(field, values):
+    """Whether the form asks this field now: its ``show_if`` holds."""
+    for name, allowed in (field.get("show_if") or {}).items():
+        if str(values.get(name, "")) not in allowed:
+            return False
+    return True
+
+
+def visible_fields(fields, values):
+    """The trigger fields to draw for these values."""
+    return [f for f in trigger_fields(fields) if shown(f, values)]
+
+
 def missing(fields, values):
-    """Labels of required trigger fields still empty."""
-    return [f["label"] for f in trigger_fields(fields)
+    """Labels of required trigger fields, asked now, still empty."""
+    return [f["label"] for f in visible_fields(fields, values)
             if f["required"] and values.get(f["name"]) in (None, "")]
 
 
@@ -219,7 +239,7 @@ def wait_text(seconds):
 def build_payload(create_event, definition, fields, values, event, wait=None, rule_id=None):
     """The create event to send, exactly as the HTTP API would receive it."""
     payload = {"type": create_event}
-    for f in trigger_fields(fields):
+    for f in visible_fields(fields, values):
         value = values.get(f["name"])
         if value in (None, ""):
             continue

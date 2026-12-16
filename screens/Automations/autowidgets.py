@@ -429,6 +429,7 @@ class CreateSheet(KitSheet):
             word.color = c["text"] if (on or done) else c["muted"]
         self._body.clear_widgets()
         self._picker = None
+        self._field_box = None
         if self.step == STEP_WHEN:
             self._body.add_widget(self._when_view())
         elif self.step == STEP_THEN:
@@ -448,7 +449,14 @@ class CreateSheet(KitSheet):
         self.source_key = key
         self._definition = None
         self._fields = []
-        self._show_step()
+        if self.step == STEP_WHEN and getattr(self, "_field_box", None) is not None \
+                and self._field_box.parent is not None:
+            for k, r in self._source_rows:
+                r.selected = k == key
+            self._render_fields()
+            self._refresh_footer()
+        else:
+            self._show_step()
 
         def loaded(definition, k=key):
             if k != self.source_key or self.parent is None:
@@ -457,59 +465,84 @@ class CreateSheet(KitSheet):
             self._fields = am.form_fields(self._definition)
             self._values = am.initial_values(self._fields, self._rule if keep_values else None)
             if self.step == STEP_WHEN:
-                self._show_step()
-            else:
-                self._refresh_footer()
+                self._render_fields()
+            self._refresh_footer()
         self._load(key, loaded)
 
     def _source(self):
         return next((s for s in self._sources if s["key"] == self.source_key), None)
 
+    def _scroller(self):
+        return ScrollView(do_scroll_x=False, bar_width=dp(3),
+                          bar_color=with_alpha(self.colors["accent"], 0.6),
+                          scroll_type=["bars", "content"])
+
     def _when_view(self):
+        """The source list (built once per step) and the field panel beside it,
+        which _render_fields redraws on its own."""
         c = self.colors
         row = BoxLayout(orientation="horizontal")
+        self._source_rows = []
         if not self._editing:
-            col = BoxLayout(orientation="vertical", size_hint_x=None, width=dp(232),
+            rail = self._scroller()
+            rail.size_hint_x = None
+            rail.width = dp(232)
+            col = BoxLayout(orientation="vertical", size_hint_y=None,
                             padding=(dp(10), dp(8)), spacing=dp(2))
+            col.bind(minimum_height=col.setter("height"))
             col.add_widget(kicker("   WHEN", c))
-            self._source_rows = []
             for s in self._sources:
                 r = KitKindRow(label=s["label"], glyph=glyph(s["icon"]),
                                selected=s["key"] == self.source_key,
                                accent_color=c["accent"], sel_fill=with_alpha(c["accent"], 0.16),
                                tile_color=with_alpha(hue(s["category"]), 0.17),
                                hue_color=hue(s["category"], c, fg=True),
-                               text_color=c["text"], height=dp(44))
+                               text_color=c["text"], size_hint_y=None, height=dp(44))
                 r.tap_callback = lambda k=s["key"]: self._pick_source(k)
-                self._source_rows.append(r)
+                self._source_rows.append((s["key"], r))
                 col.add_widget(r)
-            col.add_widget(Widget())
-            row.add_widget(col)
+            rail.add_widget(col)
+            row.add_widget(rail)
             divider = Widget(size_hint_x=None, width=1)
             paint(divider, c["line"])
             row.add_widget(divider)
+            Clock.schedule_once(lambda dt: self._show_selected_source(rail), 0)
 
-        scroll = ScrollView(do_scroll_x=False, bar_width=dp(3),
-                            bar_color=with_alpha(c["accent"], 0.6),
-                            scroll_type=["bars", "content"])
+        scroll = self._scroller()
         box = BoxLayout(orientation="vertical", size_hint_y=None, spacing=dp(8),
                         padding=(dp(14), dp(10), dp(14), dp(12)))
         box.bind(minimum_height=box.setter("height"))
         scroll.add_widget(box)
         row.add_widget(scroll)
+        self._field_scroll, self._field_box = scroll, box
+        self._render_fields()
+        return row
 
-        source = self._source()
+    def _show_selected_source(self, rail):
+        for k, r in self._source_rows:
+            if k == self.source_key:
+                rail.scroll_to(r, padding=dp(8), animate=False)
+                return
+
+    def _render_fields(self):
+        """Redraw the field panel: one section per field asked now."""
+        c = self.colors
+        box = self._field_box
+        box.clear_widgets()
+        self._tiles = {}
         if self._definition is None:
+            self._shown_names = None
             box.add_widget(label("Loading...", c, size=14, color="muted",
                                  size_hint_y=None, height=dp(40)))
-            return row
-        fields = am.trigger_fields(self._fields)
+            return
+        source = self._source() or {"icon": "autorenew", "category": "devices"}
+        fields = am.visible_fields(self._fields, self._values)
+        self._shown_names = [f["name"] for f in fields]
         if not fields:
             box.add_widget(label("This one needs no choices. Press Next.", c, size=14,
                                  color="muted", size_hint_y=None, height=dp(40)))
         for field in fields:
             box.add_widget(self._field_section(field, source))
-        return row
 
     def _field_section(self, field, source):
         c = self.colors
@@ -525,12 +558,15 @@ class CreateSheet(KitSheet):
                          tile_color=with_alpha(hue(source["category"]), 0.17),
                          hue_color=hue(source["category"], c, fg=True),
                          text_color=c["text"], muted_color=c["muted"])
+        tiles = self._tiles.setdefault(field["name"], [])
         if field["kind"] == am.FIELD_OPTION and len(field["options"]) <= am.TILE_LIMIT:
             for value, text in field["options"]:
                 tile = KitChoiceTile(label=text, verb="", glyph=glyph(source["icon"]),
                                      selected=current is not None and str(current) == value,
                                      **tile_args)
                 tile.tap_callback = lambda v=value, f=field: self._set_value(f, v)
+                tile.choice_value = value
+                tiles.append(tile)
                 grid.add_widget(tile)
         else:
             shown = am.value_label(field, current)
@@ -544,23 +580,33 @@ class CreateSheet(KitSheet):
                                  glyph=glyph(icon), selected=bool(shown), **tile_args)
             tile.tap_callback = lambda f=field: self._ask(
                 f, self._values.get(f["name"]), lambda v, f=f: self._set_value(f, v))
+            tile.prompt = prompt
+            tiles.append(tile)
             grid.add_widget(tile)
         sec.add_widget(grid)
         return sec
 
     def _set_value(self, field, value):
+        """Mark the choice in place; redraw the panel only when the fields
+        asked change (Sunset hides Time), keeping the scroll position."""
         self._values[field["name"]] = value
-        scroll_y = None
-        for child in self._body.walk(restrict=True):
-            if isinstance(child, ScrollView):
-                scroll_y = child.scroll_y
-                break
-        self._show_step()
-        if scroll_y is not None:
-            for child in self._body.walk(restrict=True):
-                if isinstance(child, ScrollView):
-                    child.scroll_y = scroll_y
-                    break
+        if self.step != STEP_WHEN or getattr(self, "_field_box", None) is None:
+            self._refresh_footer()
+            return
+        names = [f["name"] for f in am.visible_fields(self._fields, self._values)]
+        if names != self._shown_names:
+            scroll_y = self._field_scroll.scroll_y
+            self._render_fields()
+            self._field_scroll.scroll_y = scroll_y
+        else:
+            for tile in self._tiles.get(field["name"], []):
+                if hasattr(tile, "choice_value"):
+                    tile.selected = value is not None and str(value) == tile.choice_value
+                else:
+                    shown = am.value_label(field, value)
+                    tile.label = shown or tile.prompt
+                    tile.selected = bool(shown)
+        self._refresh_footer()
 
     # Step 2: Then
 

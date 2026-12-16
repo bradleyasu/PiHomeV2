@@ -219,6 +219,7 @@ class AutomationsScreen(PiHomeScreen):
 
         self._render_chips([s for s, _ in sources])
         body.clear_widgets()
+        self._grid, self._card_cache = None, {}
         self._card_widgets = []
         self._focus = -1
         if self._cards:
@@ -231,9 +232,9 @@ class AutomationsScreen(PiHomeScreen):
         row.clear_widgets()
         chips = am.chips(sources, self._cards)
         if len(chips) <= 2:          # All + one source: nothing to filter
-            row.height = 0
+            self.ids.chip_scroll.height = 0
             return
-        row.height = dp(48)
+        self.ids.chip_scroll.height = dp(48)
         c = self._colors
         for key, text, count in chips:
             on = key == self._filter
@@ -242,11 +243,26 @@ class AutomationsScreen(PiHomeScreen):
                             label_color=c["on_accent"] if on else c["text"])
             btn.tap_callback = lambda k=key: self._set_filter(k)
             row.add_widget(btn)
-        row.add_widget(Widget())
 
     def _set_filter(self, key):
+        """Show one source's cards, reusing the cards already built."""
         self._filter = key
-        self._render()
+        grid = getattr(self, "_grid", None)
+        if grid is None or not self._cards:
+            self._render()
+            return
+        self._render_chips([s for s, _ in self._sources()])
+        grid.clear_widgets()
+        self._card_widgets = []
+        self._focus = -1
+        for card in am.filter_cards(self._cards, self._filter):
+            w = self._card_cache.get((card["source"], card["id"]))
+            if w is None:
+                w = self._card_widget(card)
+            else:
+                self._card_widgets.append(w)
+            grid.add_widget(w)
+        self._scroll.scroll_y = 1
 
     def _overview(self):
         c = self._colors
@@ -256,10 +272,11 @@ class AutomationsScreen(PiHomeScreen):
         grid = GridLayout(cols=2, spacing=dp(10), size_hint_y=None,
                           padding=(dp(16), 0, dp(16), dp(16)))
         grid.bind(minimum_height=grid.setter("height"))
+        self._card_cache = {}
         for card in am.filter_cards(self._cards, self._filter):
             grid.add_widget(self._card_widget(card))
         scroll.add_widget(grid)
-        self._scroll = scroll
+        self._scroll, self._grid = scroll, grid
         return scroll
 
     def _card_widget(self, card):
@@ -274,6 +291,7 @@ class AutomationsScreen(PiHomeScreen):
                      meta_color=c["accent"] if fresh else c["muted"],
                      accent_color=c["accent"])
         w.tap_callback = lambda k=(card["source"], card["id"]): self.open_detail(*k)
+        self._card_cache[(card["source"], card["id"])] = w
         if card["can_toggle"]:
             w.add_switch(self._switch(card["enabled"],
                                       lambda v, k=(card["source"], card["id"]): self._toggle(*k, v)))
@@ -368,7 +386,31 @@ class AutomationsScreen(PiHomeScreen):
         response = found[1].set_enabled(rid, value)
         if response.get("code") != 200:
             toast(response["body"].get("message", "Could not update"), "warning", 3)
-        Clock.schedule_once(lambda dt: self._refresh(), 0.25)
+            Clock.schedule_once(lambda dt: self._refresh(), 0.25)
+            return
+        if getattr(self, "_detail_key", None) or self._sheet is not None:
+            Clock.schedule_once(lambda dt: self._refresh(), 0.25)
+            return
+        # From a card's own switch: update that card and the header, no rebuild.
+        info, store, rule = found
+        rule = store.get(rid) or dict(rule, enabled=value)
+        self._rule_index[(source_key, rid)] = (info, store, rule)
+        for i, card in enumerate(self._cards):
+            if card["source"] == source_key and card["id"] == rid:
+                fresh = am.card(info, rule, store.describe(rule), self._action_text(rule))
+                fresh["id"] = card["id"]
+                self._cards[i] = card = fresh
+                w = getattr(self, "_card_cache", {}).get((source_key, rid))
+                if w is not None:
+                    c = self._colors
+                    w.enabled = card["enabled"]
+                    w.meta = card["meta"]
+                    w.meta_color = c["accent"] if card["fresh"] else c["muted"]
+                    w.card_color = with_alpha(c["accent"], 0.10) if card["fresh"] else c["card"]
+        self.pill_text = am.header_pill(self._cards)
+        on = any(c["enabled"] for c in self._cards)
+        self.pill_color = self._colors["good"] if on else self._colors["muted"]
+        self.pill_fill = with_alpha(self.pill_color, 0.12)
 
     def _refresh(self):
         """Re-render, reopening the detail sheet that was showing."""
