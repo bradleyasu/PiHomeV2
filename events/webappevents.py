@@ -293,11 +293,11 @@ class ActionKindsEvent(PihomeEvent):
         from composites.AppMenu import appmodel
         hues = appmodel.CATEGORY_HUES
 
-        def hue(k):
-            h = am.kind_hue(k)
+        def hue(h):
             return hues.get(h, h if str(h).startswith("#") else hues[appmodel.CATEGORY_MORE])
-        kinds = [{"id": k, "label": am.kind_label(k), "glyph": am.kind_glyph(k), "hue": hue(k)}
-                 for k in am.all_kinds()]
+        # all_kinds() gives (id, label, glyph, category) tuples
+        kinds = [{"id": k, "label": label, "glyph": glyph, "hue": hue(cat)}
+                 for k, label, glyph, cat in am.all_kinds()]
         return _ok(f"{len(kinds)} kind(s)", kinds=kinds)
 
     def to_definition(self):
