@@ -108,6 +108,8 @@ class PanelMap(Widget):
         def at(x, y):
             px, py = f(x, y)
             return self.x + px, self.y + py
+        x0, _y0 = at(0, 0)
+        unit = abs(at(1, 0)[0] - x0)          # map units to pixels, for "dot" marks
         with self.canvas:
             Color(1, 1, 1, 0.05)
             RoundedRectangle(pos=self.pos, size=self.size, radius=[dp(12)])
@@ -115,9 +117,22 @@ class PanelMap(Widget):
                 flat = [c for p in pts for c in at(*p)]
                 Color(*(rgba or self.color))
                 Line(points=flat, width=dp(2.2), joint="round", cap="round")
-            for x, y, kind, rgba, label, dim in sorted(m["marks"], key=lambda mk: ("stop", "place", "vehicle").index(mk[2])):
+            for x, y, kind, rgba, label, dim in sorted(m["marks"], key=lambda mk: ("dot", "stop", "place", "vehicle").index(mk[2])):
                 cx, cy = at(x, y)
                 col = list(rgba or self.color)
+                if kind == "dot":
+                    # A filled dot, about a cell across (dim: a faint pinprick, or a faded stone).
+                    if rgba is None:
+                        r = max(dp(1.2), unit * 0.12)
+                        Color(1, 1, 1, 0.3)
+                    else:
+                        r = max(dp(2), unit * 0.42)
+                        Color(col[0], col[1], col[2], 0.35 if dim else 1)
+                    Ellipse(pos=(cx - r, cy - r), size=(2 * r, 2 * r))
+                    if label:
+                        Color(1, 1, 1, 0.9)
+                        Ellipse(pos=(cx - r * 0.35, cy - r * 0.35), size=(r * 0.7, r * 0.7))
+                    continue
                 if kind == "stop":
                     Color(0.12, 0.12, 0.13, 1)
                     Ellipse(pos=(cx - dp(3.5), cy - dp(3.5)), size=(dp(7), dp(7)))

@@ -795,6 +795,9 @@ class StatusWidget(HomeWidgetProvider):
   any flat units with y up, e.g. longitude x cos(latitude) and latitude; Home fits it to the
   card keeping its shape. Crop it to what matters: PRT's map panel sends only the stretch from
   the bus to your stop),
+  marks of kind `"dot"` are filled dots sized to the map's scale (a stone about a unit
+  across; no `color`: a faint pinprick), up to 200 of them besides the 30 other marks, for
+  drawing a small grid such as a game board (`screens/HexGame/hexmodel.py` `board_map`),
   `actions`? (up to 3 buttons in a row along the bottom, the same shape as a chip's peek
   `actions` plus an optional `label` (≤14 chars): labelled ones share the width, icon-only
   ones are round, `primary` fills with the key colour; a press calls `on_action(id)`, never
@@ -1229,6 +1232,7 @@ Use these as examples when building new screens:
 - **Home** (`screens/Home/`) — Animations, gestures, multiple widgets, wallpaper management
 - **Spotify** (`screens/Spotify/`) — Playing / Up next / Library from a Kivy-free view model (`spview.py`, tests in `tests/test_view.py`) drawn by `spwidgets.py`; an always-on service that polls only while the screen or a Home widget wants it (`want(key, fast, slow)`), caches covers under `cache/spotify_art/` and backs off on 429s; a Play on sheet for speakers; two-scan QR connect (trust PiHome's certificate, then approve in Spotify); a Home chip whose peek has previous/pause/next `actions`, and a Now playing panel with `art`
 - **Vestaboard** (`screens/Vestaboard/`) — a device on the LAN (local API, enablement token traded once for a key kept in `cache/`); text laid out on tiles by a Kivy-free model (`vbmodel.py`, tests in `tests/test_model.py`); one send queue in its service (latest wins, timed messages put the board back); events, a Then provider with a text `ask`, a "changed from the app" When trigger, a chip and a panel with quick-message actions
+- **HexGame** (`screens/HexGame/`) — a board game in the design language: Kivy-free game, store and payloads (`hexmodel.py`, one `HEX` store in `cache/` shared by the screen, a chip and a board panel), a computer player on a thread (`hexai.py`), aim-then-place with the knob, a New game sheet, and a "A game of Hex ends" automation (`hexrules.py`); tests in `tests/test_model.py`
 - **ShaderTest** (`screens/ShaderTest/`) — GLSL shader usage
 - **Cocktail** (`screens/Cocktail/`) — API-driven search, dynamic UI construction
 - **Settings** (`screens/Settings/`) — Config panel rendering from manifests

@@ -7,35 +7,64 @@
     "category": "fun",
     "settingsLabel": "Hex",
     "settingsIndex": 61,
-    "description": "Two-player hex connection strategy game",
+    "description": "Hex, the connection game: two players or against PiHome",
     "hidden": false,
     "requires_pin": false,
     "index": 61,
     "icon": "screens/HexGame/icon.png",
     "settings": [
-        { "type": "title", "title": "Player Names" },
+        {
+            "type": "title",
+            "title": "Players"
+        },
         {
             "type": "string",
-            "title": "Player 1 Name (Blue)",
-            "desc": "Connects left to right edges",
+            "title": "First player",
+            "desc": "Your name: Blue in a new game, and you when playing PiHome",
             "section": "hexgame",
             "key": "p1_name"
         },
         {
             "type": "string",
-            "title": "Player 2 Name (Red)",
-            "desc": "Connects top to bottom edges",
+            "title": "Second player",
+            "desc": "The other person's name (Red)",
             "section": "hexgame",
             "key": "p2_name"
         },
-        { "type": "title", "title": "Board" },
+        {
+            "type": "title",
+            "title": "Board"
+        },
         {
             "type": "options",
-            "title": "Board Size",
-            "desc": "Grid dimensions (larger = longer game)",
+            "title": "Board size",
+            "desc": "What a new game starts on: 7 is quick, 11 is the classic board",
             "section": "hexgame",
             "key": "board_size",
-            "options": ["7", "9", "11"]
+            "options": [
+                "7",
+                "9",
+                "11"
+            ]
+        }
+    ],
+    "widgets": [
+        {
+            "id": "hex.game",
+            "label": "Hex",
+            "description": "Whose turn it is in Hex, or this month's score between games",
+            "template": "stat",
+            "provider": "widgets.game_widget",
+            "priority": 80
+        },
+        {
+            "id": "hex.board",
+            "label": "Hex board",
+            "description": "The board itself, small, while a game is going",
+            "template": "panel",
+            "size": "panel",
+            "provider": "widgets.board_panel",
+            "priority": 80
         }
     ]
 }

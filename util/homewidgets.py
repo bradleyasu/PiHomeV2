@@ -583,7 +583,8 @@ def parse_chip_track(payload, key):
             "stops": t["stops"], "at": t["at"]}
 
 
-MAP_KINDS = ("stop", "place", "vehicle")
+MAP_KINDS = ("stop", "place", "vehicle", "dot")
+MAX_MAP_DOTS = 200        # "dot" marks: a small board, a grid of seats
 MAX_MAP_POINTS = 240
 MAX_MAP_MARKS = 30
 
@@ -592,7 +593,7 @@ def parse_map(value):
     """Panel ``map``: a small map drawn above the title.
 
     ``{"lines": [{"points": [[x, y], ...], "color"?}], "marks": [{"at": [x, y],
-    "kind": "stop"|"place"|"vehicle", "color"?, "label"?, "dim"?}]}``, in any flat
+    "kind": "stop"|"place"|"vehicle"|"dot", "color"?, "label"?, "dim"?}]}``, in any flat
     units with y up (e.g. longitude scaled by cos(latitude), latitude): Home fits
     it to the card, keeping its shape. -> {"lines": [(points, rgba|None)],
     "marks": [(x, y, kind, rgba|None, label, dim)]} or None."""
@@ -615,11 +616,16 @@ def parse_map(value):
     if not lines:
         return None
     marks = []
+    counts = {"dot": 0, "other": 0}
     for m in value.get("marks") or []:
-        if not isinstance(m, dict) or len(marks) >= MAX_MAP_MARKS:
+        if not isinstance(m, dict):
             continue
-        at = pt(m.get("at"))
         kind = m.get("kind") if m.get("kind") in MAP_KINDS else "stop"
+        group = "dot" if kind == "dot" else "other"
+        if counts[group] >= (MAX_MAP_DOTS if kind == "dot" else MAX_MAP_MARKS):
+            continue
+        counts[group] += 1
+        at = pt(m.get("at"))
         if at:
             marks.append((at[0], at[1], kind, parse_color(m.get("color")), ascii_text(m.get("label", ""))[:5],
                           m.get("dim") is True))

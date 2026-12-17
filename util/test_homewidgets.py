@@ -494,6 +494,14 @@ class PairAndMapTest(unittest.TestCase):
         self.assertIsNone(parse_map({"lines": []}))
         self.assertIsNone(panel_content(STATUS_OK, {"title": "T"})["map"])
 
+    def test_panel_map_dots_have_their_own_limit(self):
+        from util.homewidgets import MAX_MAP_DOTS, MAX_MAP_MARKS, parse_map
+        marks = [{"at": [i, 0], "kind": "dot"} for i in range(MAX_MAP_DOTS + 5)]
+        marks += [{"at": [i, 1], "kind": "stop"} for i in range(MAX_MAP_MARKS + 5)]
+        m = parse_map({"lines": [{"points": [[0, 0], [1, 1]]}], "marks": marks})
+        kinds = [mk[2] for mk in m["marks"]]
+        self.assertEqual((kinds.count("dot"), kinds.count("stop")), (MAX_MAP_DOTS, MAX_MAP_MARKS))
+
 
 if __name__ == "__main__":
     unittest.main()
