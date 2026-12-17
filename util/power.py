@@ -61,10 +61,11 @@ def plan(action, reason=""):
 
 def take():
     """The pending request, once: {"action", "reason", "ask"}. An entry with
-    none (an old ``{"type": "app", "app": "_shutdown"}``) means restart."""
+    none (``{"type": "app", "app": "_shutdown"}``, which is how the push hook
+    deploys) means what it always did: update, then restart."""
     global _pending
     req, _pending = _pending, None
-    return req or {"action": "restart", "reason": "", "ask": False}
+    return req or {"action": "update", "reason": "", "ask": False}
 
 
 def request(action, reason="", ask=True):

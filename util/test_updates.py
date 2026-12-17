@@ -73,12 +73,12 @@ class PowerTest(unittest.TestCase):
         self.assertEqual(power.plan("restart", "apps")["sub"], power.REASONS["apps"])
         self.assertEqual(power.plan("reboot", "Because")["sub"], "Because")
 
-    def test_take_defaults_to_restart(self):
+    def test_take_defaults_to_update(self):
         power._pending = None
-        self.assertEqual(power.take()["action"], "restart")
-        power._pending = {"action": "update", "reason": "", "ask": True}
+        self.assertEqual(power.take(), {"action": "update", "reason": "", "ask": False})
+        power._pending = {"action": "reboot", "reason": "", "ask": True}
+        self.assertEqual(power.take()["action"], "reboot")
         self.assertEqual(power.take()["action"], "update")
-        self.assertEqual(power.take()["action"], "restart")
 
 
 if __name__ == "__main__":

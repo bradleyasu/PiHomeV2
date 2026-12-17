@@ -493,9 +493,9 @@ class CharmWidget(Widget):
         self.close()
 
         def do_restart():
-            from interface.pihomescreenmanager import PIHOME_SCREEN_MANAGER
             PIHOME_LOGGER.info("CharmWidget: Restarting PiHome")
-            PIHOME_SCREEN_MANAGER.goto("_shutdown")
+            from util import power
+            power.request("restart", ask=False)
 
         MSGBOX_FACTORY.show("Restart PiHome?", "The app closes and opens again. It takes about a minute.",
                             0, MSGBOX_TYPES["WARNING"], MSGBOX_BUTTONS["YES_NO"],
