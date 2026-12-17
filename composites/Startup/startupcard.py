@@ -469,9 +469,10 @@ class StartupCard(FloatLayout):
         box = self._card()
         box.add_widget(_txt("STARTING", 12, color="muted", size_hint_y=None, height=dp(20)))
         box.add_widget(Widget(size_hint_y=None, height=dp(6)))
+        rows = {}
         for step in su.STARTUP.steps():
             row = StepRow(step)
-            self._rows[step["key"]] = row
+            rows[step["key"]] = row
             box.add_widget(row)
         box.add_widget(Widget())
         foot = BoxLayout(size_hint_y=None, height=dp(48), spacing=dp(14))
@@ -484,6 +485,8 @@ class StartupCard(FloatLayout):
         foot.add_widget(pill(C, "Skip", None, self.skip))
         box.add_widget(foot)
         self._set_panel("progress", box, "Safe start" if su.GUARD.safe else "Starting up", self._foot_text())
+        self._rows = rows           # after _set_panel, which clears the last panel's
+        self._update_progress()
         self._update_foot()
 
     def _update_progress(self):

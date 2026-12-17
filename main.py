@@ -189,7 +189,7 @@ class PiHome(App):
         pending = getattr(self, "_pending_background", None)
         if pending is not None:
             self._pending_background = None
-            Clock.schedule_once(lambda dt: self.start_background(safe=pending), 0)
+            Clock.schedule_once(lambda dt: self.start_background(safe=pending), 0.01)
     
     def reload_configuration(self):
         PIHOME_LOGGER.info("Configuration changes detected. Reloading services...")
@@ -453,7 +453,7 @@ class PiHome(App):
         else:
             STARTUP.done("services", "%d running" % started)
         # The widgets next frame, so the card shows each step.
-        Clock.schedule_once(lambda dt: self._load_widgets(), 0)
+        Clock.schedule_once(lambda dt: self._load_widgets(), 0.01)
 
     def _load_widgets(self):
         # Register the Home-screen widgets screens declare in their manifests

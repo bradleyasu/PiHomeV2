@@ -348,7 +348,9 @@ class PiHomeScreenManager(ScreenManager):
             self._load_one(self._pending_manifests.pop(0), self._load_failed)
             done = self._load_total - len(self._pending_manifests)
             STARTUP.running("apps", "%d of %d" % (done, self._load_total))
-            Clock.schedule_once(self._load_next, 0)
+            # Not 0: Kivy reruns 0-delay callbacks up to 20 times in one frame,
+            # and the card should draw between apps.
+            Clock.schedule_once(self._load_next, 0.01)
         else:
             self._finish_load(self._load_failed)
             self._after_load()
