@@ -84,6 +84,7 @@ class Startup:
         self._order = [k for k, _ in steps]
         self._listeners = []
         self.started = clock()
+        self.shown_at = None    # when the card appeared: its timings count from here
         self.ready_at = None
 
     def _set(self, key, state, value=None, detail=None, retry=None):
@@ -143,6 +144,15 @@ class Startup:
     def elapsed(self):
         return self._clock() - self.started
 
+    def shown(self):
+        """The card is on screen. Loading the apps alone can take 25 s on a
+        Pi 3, so its minimum and ceiling count from now, not from start."""
+        if self.shown_at is None:
+            self.shown_at = self._clock()
+
+    def on_screen(self):
+        return self._clock() - (self.shown_at if self.shown_at is not None else self.started)
+
     def progress(self):
         """0..1: finished steps, with running ones counting half."""
         steps = self.steps()
@@ -152,7 +162,7 @@ class Startup:
     def ready(self):
         """Time to show Home: everything finished (and shown a moment), or the
         ceiling passed."""
-        e = self.elapsed()
+        e = self.on_screen()
         return (self.all_finished() and e >= MIN_SHOW_S) or e >= CEILING_S
 
     def ready_in(self):
@@ -171,8 +181,8 @@ class Startup:
             return "Waiting for " + (" and ".join(names) if len(names) <= 2 else ", ".join(names[:-1]) + " and " + names[-1])
         p = self.progress()
         e = self.elapsed()
-        guess = e / p - e if p > 0.15 else CEILING_S - e
-        guess = max(1, min(CEILING_S - e, guess))
+        guess = e / p - e if p > 0.15 else CEILING_S - self.on_screen()
+        guess = max(1, min(CEILING_S - self.on_screen(), guess))
         return "About %d s to go" % max(1, int(round(guess)))
 
     def add_listener(self, fn):

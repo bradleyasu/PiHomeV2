@@ -255,6 +255,7 @@ class StartupCard(FloatLayout):
 
     # ── flow ──
     def begin(self):
+        su.STARTUP.shown()
         su.STARTUP.add_listener(self._changed)
         threading.Thread(target=self._load_news, daemon=True, name="startup-news").start()
         Animation(scrim=0.0, d=0.9, t="out_cubic").start(self)
