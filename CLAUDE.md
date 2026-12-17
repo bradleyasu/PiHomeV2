@@ -1181,6 +1181,25 @@ PiHome must run on Raspberry Pi 3+ (quad-core ARM, 1GB RAM). Keep these rules in
 
 ---
 
+## Startup
+
+Home's first entry shows the startup card (`composites/Startup/`): each step from
+`util/startup.py` `STARTUP` (network, Home Assistant, apps, background services, Home widgets,
+weather) and Home as soon as they've finished (25 s at most), never a fixed delay. A step that
+failed is explained with Try again / Go on; after an update, the commit titles since the last
+start show once ("Area: what changed" reads best) and go to Notifications.
+
+- **An app that raises while loading is left out**, not fatal (`load_screens`); Home and the
+  task screen still raise. Opening a screen that isn't loaded does nothing.
+- **Crash marker:** `GUARD` writes `cache/startup_guard.json` at start and removes it after a
+  minute, on SIGTERM or on a clean stop; an exception out of `app.run()` is saved with it. Found
+  at the next start = that start crashed: after one, the card asks before starting background
+  work; after two in a row, PiHome starts in **Safe start** (only `SAFE_SCREENS`, no screen
+  services, no Home widgets; MQTT and the HTTP server, which updates come through, still run).
+- A new always-on step reports with `STARTUP.running/done/failed/skipped(key, value)` from any
+  thread; add its key to `STEPS` and a sentence to `IMPACT`.
+- The boot image (`setup/splash.png`, shown by `fbi` before Kivy) is the card's first frame.
+
 ## Verifying a Screen
 
 Use `venv/bin/python` for every check — the system `python3` has no Kivy.
@@ -1259,6 +1278,7 @@ Use these as examples when building new screens:
 | Rule store create/list/remove events | `util/ruleevents.py` |
 | Home Assistant and AirPlay automations | `services/homeassistant/harules.py`, `services/airplay/airplayrules.py` |
 | Screen service loader | `util/screen_services.py` |
+| Startup steps, crash marker, Safe start, what's new | `util/startup.py` (drawn by `composites/Startup/startupcard.py`) |
 | Screen dependency auto-install | `util/dependencies.py` |
 | Main app | `main.py` |
 | Persistent state / cache / token files | `cache/` (project root, gitignored) |

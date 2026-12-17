@@ -13,6 +13,20 @@ from util.configuration import CONFIG
 from util.helpers import get_app, toast
 from util.phlog import PIHOME_LOGGER
 
+def _startup(state, value, detail=""):
+    """Report to the startup card (util/startup.py); quiet once it's done."""
+    try:
+        from util.startup import STARTUP, DONE
+        if STARTUP.state("weather") == DONE:
+            return
+        if state == "failed":
+            STARTUP.failed("weather", value, detail)
+        else:
+            getattr(STARTUP, state)("weather", value)
+    except Exception:
+        pass
+
+
 class Weather:
     """
     Weather interface with tomorrow.io api to fetch current weather information
@@ -71,18 +85,22 @@ class Weather:
         self.longitude = CONFIG.get("weather", "longitude", '0')
         if self.enabled == 1:
             if self.api_key != "":
+                _startup("running", "Asking")
                 self.register_weather_api_call(self.api_url.format(self.latitude, self.longitude, self.api_key), self.interval, self.update_weather)
                 self.register_weather_api_call(self.insight_api_url.format(self.latitude, self.longitude, self.api_key), self.interval, self.update_insights)
             else:
                 PIHOME_LOGGER.warn("[ WEATHER ] Weather is enabled but no API key is set.  Weather features are disabled.")
+                _startup("failed", "No API key", "Add the weather API key in Settings.")
                 Clock.schedule_once(lambda _: toast("Weather API key is not set, please configure in settings", "warn", 10), 15)
         else: 
             PIHOME_LOGGER.info("[ WEATHER ] Weather is disabled.")
+            _startup("skipped", "Off")
                 
     def register_weather_api_call(self, url, interval, on_resp):
         POLLER.register_api(url, interval, on_resp);
 
     def update_weather(self, weather_data):
+        _startup("done", "Updated")
         data = weather_data["data"]["timelines"]
         for value in data:
             if value["timestep"] == '1d':
@@ -150,3 +168,4 @@ class Weather:
 
 
 WEATHER = Weather()
+

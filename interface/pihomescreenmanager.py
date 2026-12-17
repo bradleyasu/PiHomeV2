@@ -1,3 +1,4 @@
+import traceback
 import json
 import os
 import platform
@@ -271,7 +272,11 @@ class PiHomeScreenManager(ScreenManager):
         # else:
         #     self.transition.direction = "up"
         
-        target = self.loaded_screens[screen_name]
+        target = self.loaded_screens.get(screen_name)
+        if target is None:
+            # Not loaded: it didn't start, or this is a Safe start.
+            PIHOME_LOGGER.warn("Screen {} isn't loaded".format(screen_name))
+            return
         if target.requires_pin and not pin_verified:
             if self._pinpad is not None:
                 return
@@ -331,50 +336,82 @@ class PiHomeScreenManager(ScreenManager):
         """
         if self.screens_loaded:
             return
+        from util.startup import STARTUP, GUARD, SAFE_SCREENS, apps_value
+        GUARD.note_step("loading apps")
+        STARTUP.running("apps", "Loading")
+        failed = []      # (label, error) of apps that didn't load
         screen_dir = "./screens/"
         for root, dirs, files in os.walk(screen_dir):
             for file in files:
                 if file == "manifest.json":
-                    with open(os.path.join(root, file), "r") as manifest:
-                        # read the manifest file
-                        metadata = json.load(manifest)
-                        # load the screen
-                        screen_module = metadata["module"]
-                        screen_label = metadata["label"]
-                        screen_name = metadata["name"]
-                        screen_id = metadata["id"]
-                        screen_hidden = metadata["hidden"]
-                        screen_requires_pin = metadata["requires_pin"]
-                        screen_icon = None
-                        if "icon" in metadata:
-                            screen_icon = metadata["icon"]
-
-                        # if there is an index, use it
-                        if "index" in metadata:
-                            index = metadata["index"]
-                        else:
-                            index = 9999
-
-                        # ensure the screen is not disabled
-                        if "disabled" in metadata and metadata["disabled"]:
-                            continue
-
-                        # dynamically import the class from the module
-                        module = __import__("screens.{}".format(screen_module), fromlist=[screen_module])
-                        screen = getattr(module, screen_name)(name=screen_id, label=screen_label, is_hidden=screen_hidden, requires_pin=screen_requires_pin)
-                        screen.app_index = index
-                        if screen_icon:
-                            screen.icon = screen_icon
-                        self.add_widget(screen)
-                        self.loaded_screens[screen_id] = screen
-                        PIHOME_LOGGER.info("[ PihomeScreenManager ] Loaded screen: {}".format(screen_id))
+                    try:
+                        self._load_screen(os.path.join(root, file), SAFE_SCREENS if GUARD.safe else None)
+                    except Exception as e:
+                        # One broken app must not stop PiHome starting (and with it,
+                        # updates). Home and the task screen are needed: those still raise.
+                        try:
+                            with open(os.path.join(root, file)) as f:
+                                meta = json.load(f)
+                        except Exception:
+                            meta = {}
+                        if meta.get("id") in ("_home", "_task"):
+                            raise
+                        label = str(meta.get("label") or os.path.basename(root))
+                        failed.append((label, "{}: {}".format(type(e).__name__, e)))
+                        PIHOME_LOGGER.error("[ PihomeScreenManager ] {} didn't load: {}\n{}".format(
+                            label, e, traceback.format_exc()))
         # sort the screens by their index
         self.loaded_screens = {k: v for k, v in sorted(self.loaded_screens.items(), key=lambda item: item[1].app_index)}
-
+        value = apps_value(len(self.loaded_screens), [f[0] for f in failed])
+        if GUARD.safe:
+            value = "Built-in only, Safe start"
+        if failed:
+            STARTUP.failed("apps", value, "; ".join("{}: {}".format(*f) for f in failed))
+        else:
+            STARTUP.done("apps", value)
 
         # goto the first screen in the loaded screens list
         self.goto(list(self.loaded_screens.keys())[0])
         self.screens_loaded = True
 
-        
+    def _load_screen(self, manifest_path, only=None):
+        """Import and add the one screen a manifest names (unless it's disabled,
+        or ``only`` is a set of ids and this isn't one: Safe start)."""
+        with open(manifest_path, "r") as manifest:
+            # read the manifest file
+            metadata = json.load(manifest)
+            # load the screen
+            screen_module = metadata["module"]
+            screen_label = metadata["label"]
+            screen_name = metadata["name"]
+            screen_id = metadata["id"]
+            screen_hidden = metadata["hidden"]
+            screen_requires_pin = metadata["requires_pin"]
+            screen_icon = None
+            if "icon" in metadata:
+                screen_icon = metadata["icon"]
+
+            # if there is an index, use it
+            if "index" in metadata:
+                index = metadata["index"]
+            else:
+                index = 9999
+
+            # ensure the screen is not disabled
+            if "disabled" in metadata and metadata["disabled"]:
+                return
+            if only is not None and screen_id not in only:
+                return
+
+            # dynamically import the class from the module
+            module = __import__("screens.{}".format(screen_module), fromlist=[screen_module])
+            screen = getattr(module, screen_name)(name=screen_id, label=screen_label, is_hidden=screen_hidden, requires_pin=screen_requires_pin)
+            screen.app_index = index
+            if screen_icon:
+                screen.icon = screen_icon
+            self.add_widget(screen)
+            self.loaded_screens[screen_id] = screen
+            PIHOME_LOGGER.info("[ PihomeScreenManager ] Loaded screen: {}".format(screen_id))
+
+
 PIHOME_SCREEN_MANAGER = PiHomeScreenManager(transition=NoTransition())

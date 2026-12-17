@@ -15,6 +15,23 @@ os.environ.setdefault("AWS_EC2_METADATA_DISABLED", "true")
 # CONFIG has no Kivy dependency — safe to import before Window creation.
 from util.configuration import CONFIG
 
+# The crash marker (util/startup.py): written now, cleared after a minute running
+# or on a deliberate stop. If the last start left it behind, it crashed, and the
+# startup card offers Safe start. systemd stops PiHome with SIGTERM: treat that as
+# deliberate, then exit as abruptly as the default handler would.
+import signal
+import threading
+from util.startup import STARTUP, GUARD, HEALTHY_S, current_version
+GUARD.begin(current_version())
+
+
+def _on_sigterm(signum, frame):
+    GUARD.clean_exit()
+    os._exit(0)
+
+
+signal.signal(signal.SIGTERM, _on_sigterm)
+
 # All Kivy Config.set calls MUST happen before any import that triggers
 # Window creation (kivy.graphics, kivy.core.window, kivy.uix, etc.).
 from kivy.config import Config
@@ -373,16 +390,67 @@ class PiHome(App):
         from util.dependencies import ensure_screen_dependencies
         ensure_screen_dependencies()
 
+        self._check_network()
+        Clock.schedule_once(lambda dt: GUARD.healthy(), HEALTHY_S)
+
+        # After a crash, the startup card asks first: Safe start or normal
+        # (it calls start_background). Otherwise start everything now.
+        self._background_started = False
+        if GUARD.safe:
+            self.start_background(safe=True)
+        elif GUARD.crashed:
+            STARTUP.running("services", "After you choose")
+            STARTUP.running("widgets", "After you choose")
+        else:
+            self.start_background()
+
+    def start_background(self, safe=False):
+        """Screen services, then Home widgets. ``safe``: skip both (Safe start),
+        so a broken app can't take PiHome down again; MQTT and the HTTP server,
+        which updates arrive through, are already running."""
+        if getattr(self, "_background_started", False):
+            return
+        self._background_started = True
+        GUARD.safe = safe
+        if safe:
+            STARTUP.skipped("services", "Off, Safe start")
+            STARTUP.skipped("widgets", "Off, Safe start")
+            PIHOME_LOGGER.warn("Safe start: screen services and Home widgets are off until the next restart")
+            return
+
         # Discover and start any per-screen background services declared in
         # screen manifests (screens/<Name>/services/). Always-on at boot,
         # independent of whether the user navigates to the owning screen.
         from util.screen_services import load_screen_services
-        load_screen_services()
+        GUARD.note_step("starting background services")
+        STARTUP.running("services", "Starting")
+        result = load_screen_services() or {"started": [], "failed": []}
+        started, failed = len(result["started"]), result["failed"]
+        if failed:
+            names = [f[0] for f in failed]
+            STARTUP.failed("services", "%d running, %s didn't start" % (started, names[0] if len(names) == 1 else "%d" % len(names)),
+                           "; ".join("%s: %s" % f for f in failed))
+        else:
+            STARTUP.done("services", "%d running" % started)
 
         # Register the Home-screen widgets screens declare in their manifests
         # ("widgets"). After services, so providers share their started singletons.
         from util.homewidgets import load_home_widgets
-        load_home_widgets()
+        GUARD.note_step("loading Home widgets")
+        STARTUP.running("widgets", "Loading")
+        STARTUP.done("widgets", "%d ready" % len(load_home_widgets()))
+        GUARD.note_step("running")
+
+    def _check_network(self):
+        """The Network row: this Pi's address, or no network (retried by the card)."""
+        def check():
+            from util.helpers import local_ip
+            try:
+                STARTUP.done("network", local_ip())
+            except Exception as e:
+                STARTUP.failed("network", "No network", str(e), retry=check)
+        STARTUP.running("network", "Checking")
+        threading.Thread(target=check, daemon=True, name="startup-network").start()
 
     def _init_mqtt(self):
         h = CONFIG.get('mqtt', 'host', "")
@@ -396,6 +464,7 @@ class PiHome(App):
 
     def on_stop(self):
         PIHOME_LOGGER.info("=================================== PIHOME SHUTDOWN ===================================")
+        GUARD.clean_exit()
         # Set shutdown flags and let daemon threads die automatically
         try:
             TIMER_DRAWER.shutdown()
@@ -429,8 +498,17 @@ class PiHome(App):
     #     self.profile.dump_stats('pihome.profile')
     #     self.profile.print_stats()
 
-# Start PiHome
+# Start PiHome. An exception that ends it is kept with the crash marker, so the
+# next start can say what went wrong.
 app = PiHome()
-app.run()
+try:
+    app.run()
+except KeyboardInterrupt:
+    GUARD.clean_exit()
+    raise
+except Exception:
+    import traceback
+    GUARD.record_error(traceback.format_exc())
+    raise
 # PiHome().run()
 

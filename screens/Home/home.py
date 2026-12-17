@@ -82,6 +82,7 @@ class HomeScreen(PiHomeScreen):
     bell_t = NumericProperty(0)
 
     is_first_run = True
+    _startup_card = None
 
     # ── HA favorites panel state ──────────────────────────────────────────────
     _quick        = None   # QuickControls sheet while open
@@ -130,10 +131,14 @@ class HomeScreen(PiHomeScreen):
                 get_app().menu_button.disable()
             except Exception:
                 pass
-            # Logo fades + scales in immediately
-            self._logo_intro()
-            # Main reveal after loading delay
-            Clock.schedule_once(lambda _: self.startup_animation(), 10)
+            # The startup card (composites/Startup/) shows what PiHome is doing
+            # and reveals Home when it's done. If it can't be built, the old
+            # logo and fixed delay still get Home on screen.
+            from composites.Startup.startupcard import attach
+            self._startup_card = attach(self, on_done=self._startup_card_done)
+            if self._startup_card is None:
+                self._logo_intro()
+                Clock.schedule_once(lambda _: self.startup_animation(), 10)
             self.is_first_run = False
 
         if self._run_event is None:
@@ -144,6 +149,16 @@ class HomeScreen(PiHomeScreen):
         self.ids.weather_widget.start()
         self.ids.timer_chip.start()
         return super().on_enter(*args)
+
+    def _startup_card_done(self):
+        self._startup_card = None
+        self.startup_animation()
+
+    def handle_back(self):
+        card = getattr(self, "_startup_card", None)
+        if card is not None:
+            return card.handle_back()
+        return False
 
     def _logo_intro(self):
         """Fade and scale the logo in on first load."""
@@ -535,6 +550,8 @@ class HomeScreen(PiHomeScreen):
         return NOTIFICATION_CENTER if NOTIFICATION_CENTER.panel_open else None
 
     def on_rotary_pressed(self):
+        if getattr(self, "_startup_card", None) is not None:
+            return self._startup_card.knob_press()
         if self.ids.context_strip.peek_open:
             self.ids.context_strip.close_peek()
             return
@@ -567,6 +584,8 @@ class HomeScreen(PiHomeScreen):
             PIHOME_LOGGER.error(f"Home: cannot open the app menu: {e}")
 
     def on_rotary_turn(self, direction, pressed):
+        if getattr(self, "_startup_card", None) is not None:
+            return True
         if self.ids.context_strip.peek_open:
             return
         pop = self._notif_popover()

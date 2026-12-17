@@ -79,7 +79,11 @@ def load_screen_services():
     Importing the module triggers the service's self-starting singleton. The import
     is idempotent: if the screen module already imported the service at top level,
     ``import_module`` returns the cached module and no second singleton is created.
+
+    Returns ``{"started": [dotted, ...], "failed": [(screen label, error), ...]}``
+    for the startup card.
     """
+    result = {"started": [], "failed": []}
     for screen_dir, manifest in _iter_screen_manifests():
         services = manifest.get("services") or []
         if not isinstance(services, list):
@@ -92,6 +96,7 @@ def load_screen_services():
             try:
                 module = importlib.import_module(dotted)
                 _register_shutdownable(module)
+                result["started"].append(dotted)
                 PIHOME_LOGGER.info(f"ScreenServices: started {dotted}")
             except Exception as e:
                 # A service whose pip dependency isn't installed yet (or any other
@@ -99,6 +104,8 @@ def load_screen_services():
                 # restart will make it available on a later boot, and well-behaved
                 # services degrade gracefully when their dependency is absent.
                 PIHOME_LOGGER.error(f"ScreenServices: failed to start {dotted}: {e}")
+                result["failed"].append((str(manifest.get("label") or screen_dir), f"{type(e).__name__}: {e}"))
+    return result
 
 
 def shutdown_screen_services():

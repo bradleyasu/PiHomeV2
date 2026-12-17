@@ -104,6 +104,10 @@ class HomeAssistant:
     def connect(self):
         try:
             self.configure_connection()
+            if not self.HA_TOKEN:
+                _startup("skipped", "Not set up")
+            else:
+                _startup("running", "Connecting")
 
             # this thread will monitor for event changes in home assistant
             self.event_thread = Thread(target=self._start_loop, daemon=True)
@@ -154,7 +158,13 @@ class HomeAssistant:
                 PIHOME_LOGGER.info("Home Assistant Connection Response: {}".format(response))
                 if "auth_ok" not in response:
                     PIHOME_LOGGER.error("Home Assistant authentication failed.")
+                    _startup("failed", "Token refused", "Home Assistant refused the access token. Check it in Settings.")
                     break
+                try:
+                    version = json.loads(response).get("ha_version") or ""
+                except Exception:
+                    version = ""
+                _startup("done", ("Connected, " + version) if version else "Connected")
 
                 message = {
                     "id": 1,
@@ -179,6 +189,7 @@ class HomeAssistant:
                 if self.is_shutting_down:
                     break
                 PIHOME_LOGGER.error(f"WebSocket error: {e}")
+                _startup("failed", "Didn't answer", f"{type(e).__name__}: {e}", retry=self.retry_now)
                 try:
                     self.set_state(self.PIHOME_CONNECTED_SENSOR, "off")
                 except Exception:
@@ -196,8 +207,18 @@ class HomeAssistant:
                 break
 
             PIHOME_LOGGER.info(f"Home Assistant: reconnecting in {backoff}s...")
-            await asyncio.sleep(backoff)
-            backoff = min(backoff * 2, max_backoff)
+            self._wake = asyncio.Event()
+            try:
+                await asyncio.wait_for(self._wake.wait(), timeout=backoff)
+                backoff = 1            # asked to try now (the startup card's Try again)
+            except asyncio.TimeoutError:
+                backoff = min(backoff * 2, max_backoff)
+
+    def retry_now(self):
+        """Cut the wait before the next reconnect short. Safe from any thread."""
+        wake, loop = getattr(self, "_wake", None), self.event_loop
+        if wake is not None and loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(wake.set)
 
     async def _send_message(self, message):
         await self.websocket.send(json.dumps(message))
@@ -427,3 +448,18 @@ class HomeAssistantListener:
 
 
 HOME_ASSISTANT = HomeAssistant()
+
+
+def _startup(state, value, detail="", retry=None):
+    """Report the connection to the startup card (util/startup.py). Once it has
+    connected, later drops aren't startup news."""
+    try:
+        from util.startup import STARTUP, DONE
+        if state == "failed" and STARTUP.state("homeassistant") == DONE and value == "Didn't answer":
+            return
+        if state == "failed":
+            STARTUP.failed("homeassistant", value, detail, retry=retry)
+        else:
+            getattr(STARTUP, state)("homeassistant", value)
+    except Exception:
+        pass
