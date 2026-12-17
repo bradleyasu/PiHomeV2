@@ -65,8 +65,7 @@ def _wrap(text, size, color="text", extra=True, max_lines=0):
     """A label that wraps to its width and takes the height its lines need."""
     lbl = Label(text=text, font_name="NunitoExtraBold" if extra else "Nunito", bold=not extra,
                 font_size=sp(size), color=C[color] if isinstance(color, str) else color,
-                halign="left", valign="top", size_hint_y=None, max_lines=max_lines,
-                shorten=bool(max_lines), shorten_from="right")
+                halign="left", valign="top", size_hint_y=None, max_lines=max_lines)
     lbl.bind(width=lambda w, v: setattr(w, "text_size", (v, None)),
              texture_size=lambda w, ts: setattr(w, "height", ts[1]))
     return lbl
@@ -544,7 +543,7 @@ class StartupCard(FloatLayout):
             h = _txt(head, 16, size_hint_y=None, height=dp(22), shorten=True, shorten_from="right")
             item.add_widget(h)
             if rest:
-                r = _wrap(rest, 13, color="muted", extra=False, max_lines=2)
+                r = _wrap(rest, 13, color="muted", extra=False, max_lines=3)
                 item.add_widget(r)
             item.bind(minimum_height=item.setter("height"))
             box.add_widget(item)
