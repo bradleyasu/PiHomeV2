@@ -85,6 +85,7 @@ class Startup:
         self._listeners = []
         self.started = clock()
         self.shown_at = None    # when the card appeared: its timings count from here
+        self.apps_at = None     # when the apps finished loading: so does the ceiling
         self.ready_at = None
 
     def _set(self, key, state, value=None, detail=None, retry=None):
@@ -103,6 +104,8 @@ class Startup:
             s.changed = self._clock()
             if old == (s.state, s.value, s.detail):
                 return
+            if key == "apps" and state in FINISHED and self.apps_at is None:
+                self.apps_at = self._clock()
             if self.ready_at is None and self.all_finished():
                 self.ready_at = self._clock()
         self._notify(key)
@@ -162,8 +165,12 @@ class Startup:
     def ready(self):
         """Time to show Home: everything finished (and shown a moment), or the
         ceiling passed."""
+        apps = self._steps.get("apps")
+        if apps is not None and apps.state not in FINISHED:
+            return False        # Home isn't loaded yet: nothing to hand over to
         e = self.on_screen()
-        return (self.all_finished() and e >= MIN_SHOW_S) or e >= CEILING_S
+        since = self._clock() - max(self.shown_at or self.started, self.apps_at or 0)
+        return (self.all_finished() and e >= MIN_SHOW_S) or since >= CEILING_S
 
     def ready_in(self):
         """Whole seconds from start to ready (for "Ready in 14 s")."""

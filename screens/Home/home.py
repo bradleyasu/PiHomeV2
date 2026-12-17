@@ -134,8 +134,13 @@ class HomeScreen(PiHomeScreen):
             # The startup card (composites/Startup/) shows what PiHome is doing
             # and reveals Home when it's done. If it can't be built, the old
             # logo and fixed delay still get Home on screen.
-            from composites.Startup.startupcard import attach
-            self._startup_card = attach(self, on_done=self._startup_card_done)
+            card = getattr(get_app(), "startup_card", None)
+            if card is None:
+                from composites.Startup.startupcard import attach
+                card = attach(self, on_done=self._startup_card_done)
+            else:
+                card.adopt(self._startup_card_done)
+            self._startup_card = card
             if self._startup_card is None:
                 self._logo_intro()
                 Clock.schedule_once(lambda _: self.startup_animation(), 10)
@@ -152,6 +157,10 @@ class HomeScreen(PiHomeScreen):
 
     def _startup_card_done(self):
         self._startup_card = None
+        try:
+            get_app().startup_card = None
+        except Exception:
+            pass
         self.startup_animation()
 
     def handle_back(self):

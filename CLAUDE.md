@@ -1198,7 +1198,12 @@ start show once ("Area: what changed" reads best) and go to Notifications.
   services, no Home widgets; MQTT and the HTTP server, which updates come through, still run).
 - A new always-on step reports with `STARTUP.running/done/failed/skipped(key, value)` from any
   thread; add its key to `STEPS` and a sentence to `IMPACT`.
-- The boot image (`setup/splash.png`, shown by `fbi` before Kivy) is the card's first frame.
+- **Order:** `util/fbsplash.py` writes the boot image (`setup/splash.png`) to the framebuffer as
+  `main.py` starts, so the console never shows; the card is added in `build()`, so it is the first
+  frame; the apps then load one a frame behind it (`PihomeScreenManager.on_parent`), and
+  `on_screens_loaded()` starts the task manager, screen services and Home widgets. Code that runs
+  at startup must not assume a screen is loaded (`goto` of one that isn't does nothing).
+- The card's 25 s limit counts from when the apps finish loading (a Pi 3 takes ~20 s for them).
 
 ## Verifying a Screen
 

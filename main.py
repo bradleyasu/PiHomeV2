@@ -1,6 +1,11 @@
 import os
 import sys
 
+# The boot image, straight onto the framebuffer, before anything slow loads
+# (util/fbsplash.py): it bridges the console gap until the startup card draws.
+from util import fbsplash
+fbsplash.show()
+
 if sys.platform == "linux":
     os.environ["KIVY_AUDIO"] = "ffpyplayer"
 os.environ["KIVY_VIDEO"] = "video_ffpyplayer"
@@ -169,10 +174,22 @@ class PiHome(App):
         # Screen's stencil-buffered Fbo on the Pi.
         self.layout.add_widget(self.menu_button)
 
-        # Startup TaskManager
-        TASK_MANAGER.start(PIHOME_SCREEN_MANAGER.loaded_screens[_TASK_SCREEN])
+        # The startup card, on top, in the very first frame: the apps load
+        # behind it one a frame (PihomeScreenManager.on_parent), then
+        # on_screens_loaded starts what needs them.
+        from composites.Startup.startupcard import attach_root
+        self.startup_card = attach_root(self.layout)
 
         return self.layout
+
+    def on_screens_loaded(self):
+        """Every app is loaded: the task manager, then the background work
+        on_start held back (unless the crash card is still asking)."""
+        TASK_MANAGER.start(PIHOME_SCREEN_MANAGER.loaded_screens[_TASK_SCREEN])
+        pending = getattr(self, "_pending_background", None)
+        if pending is not None:
+            self._pending_background = None
+            Clock.schedule_once(lambda dt: self.start_background(safe=pending), 0)
     
     def reload_configuration(self):
         PIHOME_LOGGER.info("Configuration changes detected. Reloading services...")
@@ -410,6 +427,9 @@ class PiHome(App):
         which updates arrive through, are already running."""
         if getattr(self, "_background_started", False):
             return
+        if not PIHOME_SCREEN_MANAGER.screens_loaded:
+            self._pending_background = safe      # on_screens_loaded runs it
+            return
         self._background_started = True
         GUARD.safe = safe
         if safe:
@@ -432,7 +452,10 @@ class PiHome(App):
                            "; ".join("%s: %s" % f for f in failed))
         else:
             STARTUP.done("services", "%d running" % started)
+        # The widgets next frame, so the card shows each step.
+        Clock.schedule_once(lambda dt: self._load_widgets(), 0)
 
+    def _load_widgets(self):
         # Register the Home-screen widgets screens declare in their manifests
         # ("widgets"). After services, so providers share their started singletons.
         from util.homewidgets import load_home_widgets

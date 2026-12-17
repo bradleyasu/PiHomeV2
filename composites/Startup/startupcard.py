@@ -43,6 +43,21 @@ C = {
 NEWS_S = 12
 
 
+def attach_root(layout):
+    """Put the card on top of the app's root layout, before any app loads.
+    Home takes it over when it appears (``adopt``). Returns it, or None if it
+    couldn't be built (Home then falls back to its old logo)."""
+    try:
+        card = StartupCard(on_done=None)
+        layout.add_widget(card)
+        card.begin()
+        return card
+    except Exception as e:
+        import traceback
+        PIHOME_LOGGER.error("Startup card failed, using the old intro: {}\n{}".format(e, traceback.format_exc()))
+        return None
+
+
 def attach(home, on_done):
     """Put the card over ``home``. Returns it, or None if it couldn't be built
     (Home then falls back to its old logo)."""
@@ -133,9 +148,9 @@ class StatusDisc(Widget):
         with self.canvas:
             if self.state == su.RUNNING:
                 Color(*with_alpha(C["text"], 0.14))
-                Line(circle=(cx, cy, r * 0.72), width=dp(1.5))
+                Line(circle=(cx, cy, r * 0.72), width=dp(1))
                 Color(*C["accent"])
-                Line(circle=(cx, cy, r * 0.72, self.angle, self.angle + 100), width=dp(1.5), cap="round")
+                Line(circle=(cx, cy, r * 0.72, self.angle, self.angle + 100), width=dp(1), cap="round")
             elif self.state in (su.DONE, su.FAILED):
                 col = C["good"] if self.state == su.DONE else C["danger"]
                 Color(*with_alpha(col, 0.2))
@@ -257,12 +272,18 @@ class StartupCard(FloatLayout):
         su.STARTUP.shown()
         su.STARTUP.add_listener(self._changed)
         threading.Thread(target=self._load_news, daemon=True, name="startup-news").start()
-        Animation(scrim=0.0, d=0.9, t="out_cubic").start(self)
         self._tick_ev = Clock.schedule_interval(self._tick, 0.25)
         if su.GUARD.crashed:
             self._show_crash()                 # after a crash: say so first
         else:
             self._show_progress()
+
+    def adopt(self, on_done):
+        """Home is here: let it show through, and reveal it when done."""
+        self.on_done = on_done
+        Animation(scrim=0.0, d=0.9, t="out_cubic").start(self)
+        if self._finished and on_done:
+            on_done()
 
     def _load_news(self):
         try:

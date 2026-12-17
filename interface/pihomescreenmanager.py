@@ -314,52 +314,84 @@ class PiHomeScreenManager(ScreenManager):
         # self.current = screen_name
 
     def on_parent(self, base_widget, parent):
-        # Add the app menu to the parent of the screen manager
-        self.load_screens()
-
-        # Create an App Menu for the screens
-        from composites.AppMenu.appmenu import AppMenu
-        self.app_menu = AppMenu(self.loaded_screens)
-        # We have to wait a second before adding the app menu to the parent becuase if we don't
-        # the app menu will be added to the parent before the screen manager is added to the parent
-        Clock.schedule_once(lambda dt: parent.add_widget(self.app_menu, index=1), 1)
-        Clock.schedule_once(lambda dt: parent.add_widget(PULSER), 2)
-        Clock.schedule_once(lambda dt: parent.add_widget(CHARM), 2)
-
-
-    def load_screens(self):
-        """
-        This function will load all screens into the screen manager dynamically.  It does this by searching 
-        through all subdirectories of the ./screens/ directory and looking for a 'manifest.json' file.  The manifest
-        will have metadata about the screen such as the name, the class, and the icon.  This function will then 
-        load the screen into the screen manager.
-        """
-        if self.screens_loaded:
+        if parent is None or self._load_started:
             return
-        from util.startup import STARTUP, GUARD, SAFE_SCREENS, apps_value
-        GUARD.note_step("loading apps")
-        STARTUP.running("apps", "Loading")
-        failed = []      # (label, error) of apps that didn't load
-        screen_dir = "./screens/"
-        for root, dirs, files in os.walk(screen_dir):
+        self._load_started = True
+        self._menu_parent = parent
+        # Load the apps one a frame, after the first frame is drawn: the startup
+        # card (composites/Startup/) is on screen from the start and shows them
+        # loading, instead of the console until everything has.
+        Clock.schedule_once(lambda dt: self._begin_load(), 0.1)
+
+    _load_started = False
+
+    def _manifest_paths(self):
+        paths = []
+        for root, dirs, files in os.walk("./screens/"):
             for file in files:
                 if file == "manifest.json":
-                    try:
-                        self._load_screen(os.path.join(root, file), SAFE_SCREENS if GUARD.safe else None)
-                    except Exception as e:
-                        # One broken app must not stop PiHome starting (and with it,
-                        # updates). Home and the task screen are needed: those still raise.
-                        try:
-                            with open(os.path.join(root, file)) as f:
-                                meta = json.load(f)
-                        except Exception:
-                            meta = {}
-                        if meta.get("id") in ("_home", "_task"):
-                            raise
-                        label = str(meta.get("label") or os.path.basename(root))
-                        failed.append((label, "{}: {}".format(type(e).__name__, e)))
-                        PIHOME_LOGGER.error("[ PihomeScreenManager ] {} didn't load: {}\n{}".format(
-                            label, e, traceback.format_exc()))
+                    paths.append(os.path.join(root, file))
+        return paths
+
+    def _begin_load(self):
+        from util.startup import STARTUP, GUARD
+        GUARD.note_step("loading apps")
+        STARTUP.running("apps", "Loading")
+        self._pending_manifests = [m for m in self._manifest_paths() if self._will_load(m, GUARD.safe)]
+        self._load_failed = []
+        self._load_total = len(self._pending_manifests)
+        Clock.schedule_once(self._load_next, 0)
+
+    def _load_next(self, dt):
+        from util.startup import STARTUP
+        if self._pending_manifests:
+            self._load_one(self._pending_manifests.pop(0), self._load_failed)
+            done = self._load_total - len(self._pending_manifests)
+            STARTUP.running("apps", "%d of %d" % (done, self._load_total))
+            Clock.schedule_once(self._load_next, 0)
+        else:
+            self._finish_load(self._load_failed)
+            self._after_load()
+
+    @staticmethod
+    def _will_load(manifest_path, safe):
+        """False for a disabled app, or one Safe start leaves out (so the
+        card's "4 of 30" counts only what loads). Unreadable: let it try."""
+        from util.startup import SAFE_SCREENS
+        try:
+            with open(manifest_path) as f:
+                meta = json.load(f)
+        except Exception:
+            return True
+        if meta.get("disabled"):
+            return False
+        return not safe or meta.get("id") in SAFE_SCREENS
+
+    def _load_one(self, manifest_path, failed):
+        """Load one app; a broken one is left out (noted in ``failed``). Home and
+        the task screen are needed: if either fails, PiHome stops, leaving the
+        crash marker with the error for the next start to show."""
+        from util.startup import GUARD, SAFE_SCREENS
+        try:
+            self._load_screen(manifest_path, SAFE_SCREENS if GUARD.safe else None)
+        except Exception as e:
+            try:
+                with open(manifest_path) as f:
+                    meta = json.load(f)
+            except Exception:
+                meta = {}
+            if meta.get("id") in ("_home", "_task"):
+                GUARD.record_error(traceback.format_exc())
+                PIHOME_LOGGER.error("[ PihomeScreenManager ] {} didn't load, stopping: {}\n{}".format(
+                    meta.get("id"), e, traceback.format_exc()))
+                os._exit(1)
+            label = str(meta.get("label") or os.path.basename(os.path.dirname(manifest_path)))
+            failed.append((label, "{}: {}".format(type(e).__name__, e)))
+            PIHOME_LOGGER.error("[ PihomeScreenManager ] {} didn't load: {}\n{}".format(
+                label, e, traceback.format_exc()))
+
+    def _finish_load(self, failed):
+        from util.startup import STARTUP, GUARD, apps_value
         # sort the screens by their index
         self.loaded_screens = {k: v for k, v in sorted(self.loaded_screens.items(), key=lambda item: item[1].app_index)}
         value = apps_value(len(self.loaded_screens), [f[0] for f in failed])
@@ -369,10 +401,55 @@ class PiHomeScreenManager(ScreenManager):
             STARTUP.failed("apps", value, "; ".join("{}: {}".format(*f) for f in failed))
         else:
             STARTUP.done("apps", value)
-
         # goto the first screen in the loaded screens list
         self.goto(list(self.loaded_screens.keys())[0])
         self.screens_loaded = True
+
+    def _after_load(self):
+        """The App menu, the overlays, and whatever the app waited on."""
+        parent = self._menu_parent
+        from composites.AppMenu.appmenu import AppMenu
+        self.app_menu = AppMenu(self.loaded_screens)
+        Clock.schedule_once(lambda dt: self._add_overlay(parent, self.app_menu, below_top=True), 1)
+        Clock.schedule_once(lambda dt: self._add_overlay(parent, PULSER), 2)
+        Clock.schedule_once(lambda dt: self._add_overlay(parent, CHARM), 2)
+        try:
+            from util.helpers import get_app
+            app = get_app()
+            if app is not None and hasattr(app, "on_screens_loaded"):
+                app.on_screens_loaded()
+        except Exception as e:
+            PIHOME_LOGGER.error("[ PihomeScreenManager ] after loading: {}\n{}".format(e, traceback.format_exc()))
+
+    @staticmethod
+    def _add_overlay(parent, widget, below_top=False):
+        """Add as before the startup card existed: the App menu just under the
+        corner button, the others on top. The card stays above all while up."""
+        from util.helpers import get_app
+        app = get_app()
+        card = getattr(app, "startup_card", None)
+        if card is not None and card.parent is not parent:
+            card = None
+        kids = [w for w in parent.children if w is not card]
+        if below_top:
+            btn = getattr(app, "menu_button", None)
+            pos = kids.index(btn) + 1 if btn in kids else 1
+        else:
+            pos = 0
+        parent.add_widget(widget, index=pos + (1 if card is not None else 0))
+
+    def load_screens(self):
+        """Load every app at once (the start loads them one a frame instead,
+        see on_parent). Each lives in screens/<Name>/ with a manifest.json."""
+        if self.screens_loaded:
+            return
+        from util.startup import STARTUP, GUARD
+        GUARD.note_step("loading apps")
+        STARTUP.running("apps", "Loading")
+        failed = []
+        for path in self._manifest_paths():
+            self._load_one(path, failed)
+        self._finish_load(failed)
 
     def _load_screen(self, manifest_path, only=None):
         """Import and add the one screen a manifest names (unless it's disabled,

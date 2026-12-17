@@ -39,12 +39,21 @@ class TrackerTest(unittest.TestCase):
     def test_timings_count_from_the_card(self):
         self.clock.t += 30                         # a slow Pi: Home appears 30 s in
         self.finish_all(except_key="weather")
-        self.assertTrue(self.s.ready())            # (past the ceiling, counted from start)
         self.s.shown()
         self.assertFalse(self.s.ready())           # the card gets its own time
         self.clock.t += su.CEILING_S - 1
         self.assertFalse(self.s.ready())
         self.clock.t += 1
+        self.assertTrue(self.s.ready())
+
+    def test_never_ready_while_apps_load(self):
+        self.s.shown()
+        self.s.running("apps", "3 of 30")
+        self.clock.t += 60
+        self.assertFalse(self.s.ready())
+        self.s.done("apps", "30 loaded")
+        self.assertFalse(self.s.ready())           # the ceiling starts now
+        self.clock.t += su.CEILING_S
         self.assertTrue(self.s.ready())
 
     def test_ceiling(self):
