@@ -401,7 +401,7 @@ class BluetoothConnectScreen(PiHomeScreen):
     def _restart(self):
         try:
             from events.rebootevent import RebootEvent
-            RebootEvent(action="restart_pihome").execute_safe()
+            RebootEvent(action="restart_pihome", ask=False).execute_safe()
         except Exception as e:
             PIHOME_LOGGER.error(f"Bluetooth: restart failed: {e}")
 

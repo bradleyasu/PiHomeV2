@@ -374,8 +374,10 @@ class StartupCard(FloatLayout):
         self._deadline = None
         self.sub.text = "Restarting"
         try:
-            from events.rebootevent import RebootEvent
-            RebootEvent(action="restart_pihome").execute_safe()
+            # Straight away: the card is above every screen, so the restart
+            # screen would be hidden under it.
+            from util import power
+            power.run("restart")
         except Exception as e:
             PIHOME_LOGGER.error("Startup: couldn't restart: {}".format(e))
 

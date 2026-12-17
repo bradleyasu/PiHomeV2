@@ -1205,6 +1205,27 @@ start show once ("Area: what changed" reads best) and go to Notifications.
   at startup must not assume a screen is loaded (`goto` of one that isn't does nothing).
 - The card's 25 s limit counts from when the apps finish loading (a Pi 3 takes ~20 s for them).
 
+## Updates, restart, reboot, shut down
+
+- **One screen for all of them:** `util/power.py` `request(action, reason, ask)` with `update`,
+  `restart`, `reboot` or `shutdown` opens the restart screen (`screens/ShutdownScreen/`, the
+  startup card run backwards). `ask=True` (anything not tapped on this device) counts down 5 s
+  with Not now / Cancel. Never run `systemctl restart`, `reboot` or `git pull` yourself; events:
+  `reboot` (`action`: reboot/shutdown/restart_pihome) and `update` (install/check/...).
+- **Checking:** `util/updates.py` `UPDATES` runs `git fetch` 90 s after start and every 6 h, and
+  compares with the channel: `latest` (the upstream branch) or `releases` (newest `v*` tag).
+  Settings > Updates: *Install updates* (Automatically at night, 3-4 AM after 30 min without a
+  touch / Ask me / Off) and *Follow*. Existing installs default to Latest; `setup/install.sh`
+  sets Releases for new ones. Dev Tools' version card shows the status; its Update opens the screen.
+- **Installing:** the screen writes `cache/update_request.json` and starts the `pihome-update`
+  systemd unit (written by the app, runs `util/updaterun.py`: standard library only, never
+  imports PiHome). It refuses local edits to tracked files, fast-forwards, installs
+  `requirements.txt` if it changed, restarts PiHome and waits for `cache/update_health.json`
+  (written a minute into a start). No word in 7 min, or a Safe start: it goes back to the last
+  good commit, skips that version and clears the crash marker. The outcome
+  (`cache/update_result.json`) is shown once at the next start; log in `cache/update.log`.
+  Tests: `util/test_updaterun.py` (real throwaway git repos), `util/test_updates.py`.
+
 ## Verifying a Screen
 
 Use `venv/bin/python` for every check — the system `python3` has no Kivy.

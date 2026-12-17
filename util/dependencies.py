@@ -30,7 +30,7 @@ _MANIFEST_GLOB = "./screens/*/manifest.json"
 # dependency is a process restart, so after any successful install we surface a
 # single batched restart prompt (or auto-restart, if configured).
 _RESTART_NID = "depinstall_restart"
-_RESTART_EVENT = {"type": "app", "app": "_shutdown"}
+_RESTART_EVENT = {"type": "reboot", "action": "restart_pihome", "reason": "apps", "ask": False}
 
 
 def _iter_screen_manifests():
@@ -151,7 +151,7 @@ def _request_restart():
         time.sleep(3)  # let the notification render/persist before we exit
         try:
             from events.rebootevent import RebootEvent
-            RebootEvent(action="restart_pihome").execute_safe()
+            RebootEvent(action="restart_pihome", reason="apps").execute_safe()
         except Exception as e:
             PIHOME_LOGGER.error(f"Dependencies: auto-restart failed: {e}")
     else:

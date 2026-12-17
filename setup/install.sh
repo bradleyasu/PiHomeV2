@@ -867,6 +867,13 @@ phase_install_service() {
     sudo systemctl enable pihome.service
     print_success "PiHome service enabled (starts on boot)"
 
+    # New installs follow releases (tagged versions); PiHome checks and
+    # installs them itself (util/updates.py). An existing setting is kept.
+    if ! grep -q "^\[updates\]" "$PIHOME_DIR/base.ini" 2>/dev/null; then
+        printf '\n[updates]\nchannel = Releases\nwhen = Automatically at night\n' | sudo tee -a "$PIHOME_DIR/base.ini" > /dev/null
+        print_success "Updates: releases, installed automatically at night"
+    fi
+
     mark_phase_complete "$phase_id"
 }
 

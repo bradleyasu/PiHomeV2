@@ -235,7 +235,8 @@ class DevTools(PiHomeScreen):
         self._ui["vitals"].show(v.vitals(d.get("mem") or {}, d.get("disk") or {}, d.get("load"),
                                          st.get("cores"), d.get("up"), d.get("app")))
         line, quote = v.version_text(st.get("version"))
-        facts = "%s, Python %s" % (st.get("os", ""), st.get("python", ""))
+        from util.updates import UPDATES
+        facts = "%s\n%s, Python %s" % (UPDATES.status(), st.get("os", ""), st.get("python", ""))
         self._ui["version"].show(line, quote, facts)
         self._ui["phone"].show(self._qr, "%s:%s" % (st.get("ip", "--"), SERVER_PORT), d.get("online"))
 
@@ -358,12 +359,12 @@ class DevTools(PiHomeScreen):
 
     def restart_pihome(self):
         PIHOME_LOGGER.info("DevTools: restarting PiHome")
-        self._power("restart_pihome")
+        self._power("restart")
 
     @staticmethod
     def _power(action):
-        from events.rebootevent import RebootEvent
-        RebootEvent(action=action).execute()
+        from util import power
+        power.request(action, ask=False)
 
     def _confirm(self, icon, title, sub, body, yes, do, danger=True):
         sheet = w.ConfirmSheet(self._c, icon, title, sub, body, yes, danger=danger)
@@ -387,11 +388,8 @@ class DevTools(PiHomeScreen):
                       "Shut down", lambda: self._power("shutdown"))
 
     def ask_update(self):
-        self._confirm("system_update", "Update PiHome?",
-                      "Gets the newest version, then restarts PiHome.",
-                      "Takes about a minute. If there's nothing new it just restarts.",
-                      "Update and restart", lambda: PIHOME_SCREEN_MANAGER.goto("_shutdown"),
-                      danger=False)
+        # The restart screen checks first, and says so when it's up to date.
+        self._power("update")
 
     def ask_clear_tasks(self):
         def clear():

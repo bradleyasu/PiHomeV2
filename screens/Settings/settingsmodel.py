@@ -154,7 +154,7 @@ def sections_from_manifests(manifests):
     out = []
     for dir_name, m in manifests:
         items = m.get("settings")
-        if not items or m.get("hidden"):
+        if not items or (m.get("hidden") and not m.get("settingsLabel")):
             continue
         label = m.get("settingsLabel") or m.get("label") or dir_name
         order = m.get("settingsIndex", 9999)

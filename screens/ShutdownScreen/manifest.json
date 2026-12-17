@@ -2,8 +2,32 @@
     "module": "ShutdownScreen.shutdownscreen",
     "name": "ShutdownScreen",
     "id": "_shutdown",
-    "label": "",
-    "description": "",
+    "label": "Restart",
+    "description": "Update, restart, reboot and shut down, with the steps and a way out",
     "hidden": true,
-    "requires_pin": false
+    "requires_pin": false,
+    "glyph": "system_update",
+    "category": "system",
+    "settingsLabel": "Updates",
+    "settingsIndex": 90,
+    "settingsSplit": true,
+    "settings": [
+        {"type": "title", "title": "Updates", "icon": "system_update"},
+        {
+            "type": "options",
+            "title": "Install updates",
+            "desc": "Automatically installs between 3 and 4 AM when nobody's using it. Ask me sends a notification with Install.",
+            "section": "updates",
+            "key": "when",
+            "options": ["Automatically at night", "Ask me", "Off"]
+        },
+        {
+            "type": "options",
+            "title": "Follow",
+            "desc": "Releases: versions that were tagged as ready. Latest: every change as soon as it's made.",
+            "section": "updates",
+            "key": "channel",
+            "options": ["Releases", "Latest"]
+        }
+    ]
 }

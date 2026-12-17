@@ -186,11 +186,35 @@ class PiHome(App):
         """Every app is loaded: the task manager, then the background work
         on_start held back (unless the crash card is still asking)."""
         TASK_MANAGER.start(PIHOME_SCREEN_MANAGER.loaded_screens[_TASK_SCREEN])
+        self._start_updates()
         pending = getattr(self, "_pending_background", None)
         if pending is not None:
             self._pending_background = None
             Clock.schedule_once(lambda dt: self.start_background(safe=pending), 0.01)
     
+    def _start_updates(self):
+        """Update checks (Safe start too: that's how a fix arrives), and what
+        the updater did last time, once."""
+        try:
+            from util.updates import UPDATES
+            UPDATES.start()
+            notice = UPDATES.take_result_notice()
+            if notice:
+                title, text, level = notice
+                from util.helpers import toast
+                toast(text, level, 15, title=title, icon="system_update", keep=True)
+        except Exception as e:
+            PIHOME_LOGGER.error("Updates didn't start: {}".format(e))
+
+    def _healthy(self):
+        """A minute in: the start went fine. Tell the crash guard and the updater."""
+        GUARD.healthy()
+        try:
+            from util.updates import UPDATES
+            UPDATES.report_health(GUARD.safe)
+        except Exception as e:
+            PIHOME_LOGGER.error("Updates: couldn't report health: {}".format(e))
+
     def reload_configuration(self):
         PIHOME_LOGGER.info("Configuration changes detected. Reloading services...")
         # Re-read base.ini into memory — Kivy's SettingsPanel wrote to it externally
@@ -408,7 +432,7 @@ class PiHome(App):
         ensure_screen_dependencies()
 
         self._check_network()
-        Clock.schedule_once(lambda dt: GUARD.healthy(), HEALTHY_S)
+        Clock.schedule_once(lambda dt: self._healthy(), HEALTHY_S)
 
         # After a crash, the startup card asks first: Safe start or normal
         # (it calls start_background). Otherwise start everything now.
@@ -488,6 +512,11 @@ class PiHome(App):
     def on_stop(self):
         PIHOME_LOGGER.info("=================================== PIHOME SHUTDOWN ===================================")
         GUARD.clean_exit()
+        try:
+            from util.updates import UPDATES
+            UPDATES.shutdown()
+        except Exception:
+            pass
         # Set shutdown flags and let daemon threads die automatically
         try:
             TIMER_DRAWER.shutdown()
