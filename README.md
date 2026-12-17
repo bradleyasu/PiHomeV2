@@ -1,61 +1,78 @@
-
 # PiHome
 
-![Home Screen](.github/images/2.png "Home Screen")
+**A home hub that isn't watching you.**
 
-PiHome is an open-source home kiosk and control panel for the Raspberry Pi. It replaces products like Amazon Echo Show and Google Nest Hub without any microphones, cameras pointed at you, or big-tech backends collecting your data. Everything runs locally on your Pi.
+PiHome is an open-source home hub for the Raspberry Pi and the official 7" touchscreen. It does what an Echo Show or Nest Hub does (the time, the weather, your lights, music, calendar and automations) without a microphone, a camera, a big tech account or a cloud. Everything runs on the Pi in your house, and nothing reports back.
 
-PiHome provides a touch-friendly interface on the official 7" Raspberry Pi display with weather, news, wallpapers, Home Assistant integration, 3D printer monitoring, and more. It's extensible through a manifest-driven screen system and a powerful event/webhook API.
+![The PiHome case, with the Home screen on its display](.github/images/case.jpg "PiHome")
 
-## Features
+[pihome.io](https://pihome.io) · [Install](#installation) · [Build your own app](#screens)
 
-- **Weather** - Real-time conditions and forecast via Tomorrow.io
-- **Dynamic Wallpapers** - Rotate backgrounds from Wallhaven, custom URLs, or the PiHome CDN
-- **AirPlay** - Receive audio from Apple devices via shairport-sync
-- **Home Assistant** - Monitor and control entities, set up reactive automations
-- **3D Printer Monitoring** - BambuLab printer status with live camera feed
-- **Spotify** - Playback control and now-playing display
-- **Pi-hole** - DNS ad-blocker control panel
-- **Timers & Tasks** - Scheduled and event-driven task management
-- **Transit Tracker** - Real-time bus departures (Pittsburgh Regional Transit)
-- **Cocktail Browser** - Search recipes from TheCocktailDB
-- **Whiteboard** - Freehand drawing canvas
-- **Control Center** - Up to 8 configurable quick-action buttons that execute shell commands
-- **Rotary Encoder** - Optional physical knob for volume, navigation, and per-screen actions
-- **Webhook & MQTT API** - Control PiHome from external services like IFTTT, Home Assistant automations, or custom scripts
-- **Web Interface** - Progressive Web App for remote access
-- **Dark/Light Themes** - Fully configurable color theming
+## Why PiHome
 
-![App Menu](.github/images/4.png "App Menu")
+- **No microphone, no camera.** It listens to taps and an optional knob, nothing else.
+- **No account, no cloud.** It talks to your devices on your network, not to a data center. Your settings stay in a file on the Pi.
+- **Yours to change.** Every app is one folder. Add your own, remove the ones you don't want, or talk to PiHome over HTTP, WebSocket or MQTT.
+
+## What it does
+
+| | |
+|---|---|
+| ![Home: the time over the wallpaper, with live widgets along the bottom](.github/images/home.png "Home") | ![Apps: recent apps, then every app by group](.github/images/apps.png "Apps") |
+| **Home.** The time, the weather and up to four live widgets from your apps, over a rotating wallpaper. | **Apps.** Every app on one screen, grouped, with your recent ones on top. The knob moves through them. |
+| ![Power: what is using power now, today's cost and the bill so far](.github/images/power.png "Power") | ![Automations: ideas to add with one tap](.github/images/automations.png "Automations") |
+| **Power.** What's running and what it costs, from an Emporia Vue monitor. | **Automations.** "When this happens, do that", set up on the screen in a few taps. No code, no YAML. |
+| ![A five minute timer being set](.github/images/timers.png "Timers") | ![A game of Hex in progress](.github/images/hex.png "Hex") |
+| **Timers.** Turn the knob, press to start. Name them, run several, start one from an automation. | **Hex.** A board game for two, or against PiHome. |
+
+### Apps
+
+| Group | Apps |
+|-------|------|
+| **Devices** | Home Assistant, LIFX, Nanoleaf, Bambu Lab printers, Power (Emporia Vue), Pi-hole, Vestaboard, Bluetooth (your own BLE hardware) |
+| **Music** | Spotify, AirPlay (via shairport-sync) |
+| **Your day** | Calendar (any iCal feed), Weather, Timers, Tasks, Transit and PRT buses, Whiteboard |
+| **Fun** | Hex, Battleship, Cocktails |
+| **System** | Settings, Themes, Automations, Dev Tools, and Updates |
+
+Apps are turned on and set up in **Settings**, on the screen. Many of them can also put a live widget on Home and offer triggers and actions to Automations.
+
+### Also built in
+
+- **Automations** from the Pi itself: time of day, sunrise and sunset, weather, calendar events, timers, Home Assistant states, AirPlay, the printer, power use, buses and Bluetooth buttons. Each can play a sound, show a message or question, start a timer, open an app, change a setting, or control Home Assistant and your devices.
+- **Updates that look after themselves.** PiHome checks GitHub, installs updates at night (or when you say), and goes back to the last good version if an update doesn't start.
+- **Notifications and toasts**, a quick panel, dark and light themes, and an on-screen keyboard.
+- **A web app** for your phone, and an **HTTP, WebSocket and MQTT API** so Home Assistant, scripts or anything on your network can send PiHome events.
+- **An optional rotary encoder** (the knob) for volume, moving through menus and each app's own controls.
 
 ## Requirements
 
-- [Raspberry Pi 3B+ or newer](https://www.raspberrypi.com/products/raspberry-pi-4-model-b/)
-- [Official 7" LCD Touch Screen](https://www.raspberrypi.com/products/raspberry-pi-touch-display/) (800x480)
-- [Raspberry Pi OS Lite](https://www.raspberrypi.com/software/) (no desktop environment)
-- Network connectivity (WiFi or Ethernet)
+- [Raspberry Pi 3B+ or newer](https://www.raspberrypi.com/products/) (a Pi 4 or 5 is quicker)
+- [Official 7" touchscreen](https://www.raspberrypi.com/products/raspberry-pi-touch-display/) (800x480)
+- [Raspberry Pi OS Lite](https://www.raspberrypi.com/software/) (no desktop needed)
+- A network connection (Wi-Fi or Ethernet)
+- Optional: a rotary encoder for the knob, and a DAC for better sound
 
 ## Installation
 
-1. Install Raspberry Pi OS Lite and connect to WiFi
-2. Optionally configure auto-login via `raspi-config`
-3. Run the installer:
+1. Flash Raspberry Pi OS Lite, with Wi-Fi and SSH set in the Imager.
+2. Run the installer on the Pi:
 
 ```bash
 curl -sSL https://pihome.io/install | bash
 ```
 
-The installer will set up all dependencies, build required libraries, and configure PiHome as a systemd service that starts on boot.
+3. Open **Settings** on the screen, turn on the apps you want and add their keys.
+
+The installer sets up everything PiHome needs and runs it as a systemd service that starts on every boot. It takes about twenty minutes on a Pi 3.
 
 ### Installer Options
 
-You can pass flags to customize the installation:
-
 ```bash
-# Skip AirPlay (shairport-sync) installation
+# Skip AirPlay (shairport-sync)
 curl -sSL https://pihome.io/install | bash -s -- --skip-airplay
 
-# Run install.sh directly with options
+# Or run install.sh directly
 sudo ./setup/install.sh --help
 sudo ./setup/install.sh --verbose        # Show command output
 sudo ./setup/install.sh --skip-airplay   # Skip AirPlay support
@@ -64,11 +81,7 @@ sudo ./setup/install.sh --clean          # Start fresh (ignore previous progress
 
 ### Service Management
 
-PiHome runs as a systemd service:
-
 ```bash
-sudo systemctl start pihome      # Start PiHome
-sudo systemctl stop pihome       # Stop PiHome
 sudo systemctl restart pihome    # Restart PiHome
 sudo systemctl status pihome     # Check status
 tail -f /usr/local/PiHome/pihome.log  # View live logs
@@ -76,62 +89,37 @@ tail -f /usr/local/PiHome/pihome.log  # View live logs
 
 ### Updating
 
-```bash
-pihome-update    # Pull latest changes from git
-```
+PiHome updates itself. Choose how in **Settings > Updates**:
 
-Or to update and restart in one step:
+- **Install updates:** *Automatically at night* (between 3 and 4 AM, when nobody has touched the screen for half an hour), *Ask me*, or *Off*.
+- **Follow:** *Releases* (tagged versions, the default for new installs) or *Latest* (every change on `master`).
+
+An update stops PiHome, installs the new version (and any new Python packages), and starts it again. If the new version doesn't start properly within a few minutes, PiHome goes back to the version that worked and skips that update. The result is shown on the screen the next time PiHome starts, and logged in `cache/update.log`.
+
+To update right away, use **Update** in Dev Tools, or send the `update` event:
 
 ```bash
-cd /usr/local/PiHome && ./update_and_restart.sh
+curl -X POST http://pihome:8989 -d '{"type": "update", "action": "install"}'
 ```
 
 ## Configuration
 
-PiHome is configured through the Settings screen (PIN-protected) or by editing `base.ini` directly. Configuration sections include:
+Everything is set on the screen in **Settings**, and saved in `base.ini` on the Pi. You can also edit `base.ini` directly; each app keeps its settings in its own section (`[weather]`, `[homeassistant]`, `[spotify]` and so on), described by the `settings` in its manifest. A few that aren't tied to one app:
 
 | Section | Purpose |
 |---------|---------|
 | `[window]` | Display resolution (default 800x480) |
-| `[security]` | PIN code for Settings access |
-| `[theme]` | Dark/light mode toggle |
-| `[weather]` | Tomorrow.io API key, coordinates |
-| `[wallpaper]` | Source (Wallhaven, Custom, CDN), search terms |
-| `[mqtt]` | Broker host, port, credentials, topic |
-| `[audio]` | Audio device selection |
-| `[lofi]` | Local audio folder paths and labels |
-| `[controlcenter]` | 8 configurable buttons (icon, label, shell command each) |
-| `[homeassistant]` | Host URL and long-lived access token |
-| `[bambulab]` | Printer IP, access code, serial, camera settings |
-| `[spotify]` | Client ID, secret, OAuth tokens |
-| `[pihole]` | API key, host IP |
-| `[bus]` | Transit API key, routes, stops |
-| `[ubereats]` | Session cookie, CSRF token, polling hours |
-| `[cocktaildb]` | TheCocktailDB API key |
+| `[security]` | PIN for Settings and other protected screens |
+| `[theme]` | Dark or light |
+| `[wallpaper]` | Source (Wallhaven, custom URLs, the PiHome CDN) and search terms |
+| `[mqtt]` | Broker host, port, credentials and topic |
+| `[updates]` | When to install updates, and which to follow |
+| `[dependencies]` | `auto_restart = 1` restarts by itself after an app's packages install |
 | `[logging]` | Log level and output path |
 
 ## Screens
 
-PiHome uses a manifest-driven screen discovery system. Each screen lives in its own directory under `screens/` and is automatically loaded if it contains a `manifest.json` file.
-
-### Built-in Screens
-
-| Screen | Description |
-|--------|-------------|
-| **Home** | Clock, weather, news, wallpaper, and control center |
-| **Home Assistant** | Entity monitoring and control with device cards |
-| **Timers** | Create and manage countdown timers |
-| **Task Manager** | View and manage scheduled/event-driven tasks |
-| **BambuLab** | 3D printer status, temperatures, and live camera feed |
-| **Spotify** | Playback control and now-playing display |
-| **Pi-hole** | DNS ad-blocker statistics and controls |
-| **Bus** | Real-time transit departures (Pittsburgh Regional Transit) |
-| **Uber Eats** | Live order tracking |
-| **Cocktails** | Recipe search from TheCocktailDB |
-| **Whiteboard** | Freehand drawing canvas |
-| **Bluetooth** | Pair custom BLE hardware and bind its commands to PiHome events |
-| **Settings** | Configuration panel (PIN-protected) |
-| **Dev Tools** | Development and debugging utilities |
+Every app in PiHome is a screen: one directory under `screens/` with a `manifest.json`, found and loaded at startup. No changes to `main.py` are needed, and removing the directory removes the app, its settings, its Home widgets and its automations. [CLAUDE.md](CLAUDE.md) is the full guide (written so Claude can build a screen with you), including Home widgets, automation triggers and actions.
 
 ### Creating a Custom Screen
 
@@ -151,7 +139,8 @@ PiHome uses a manifest-driven screen discovery system. Each screen lives in its 
     "id": "my_screen",
     "label": "My Screen",
     "description": "A custom screen",
-    "icon": "https://example.com/icon.png",
+    "glyph": "widgets",
+    "category": "devices",
     "hidden": false,
     "disabled": false,
     "requires_pin": false,
@@ -196,16 +185,20 @@ PiHome uses a manifest-driven screen discovery system. Each screen lives in its 
 | `id` | Yes | Unique screen identifier |
 | `label` | Yes | Display name in the app menu |
 | `description` | No | Metadata description |
-| `icon` | No | Icon URL or local path for the app menu |
+| `icon` | No | Image path, used for brand logos (`"iconStyle": "brand"`) or when there is no `glyph` |
+| `glyph` | No | MaterialIcons name for the app's icon in the app menu, switcher and Settings (e.g. `"bolt"`) |
+| `category` | No | App menu group and tile colour: `devices`, `media`, `plan`, `fun` or `system` |
 | `hidden` | No | If `true`, the screen loads but doesn't appear in the app menu (default: `false`) |
 | `disabled` | No | If `true`, the screen is not loaded at all (default: `false`) |
 | `requires_pin` | No | If `true`, PIN entry is required to access the screen (default: `false`) |
-| `index` | No | Sort order in the app menu (lower = first, default: `9999`) |
+| `index` | No | Sort order where a list still uses it (the app menu is alphabetical within each group) |
 | `settingsLabel` | No | Override the label shown in the Settings screen |
 | `settingsIndex` | No | Sort order in the Settings screen (default: `9999`) |
 | `settings` | No | Array of setting definitions (see below) |
 | `dependencies` | No | Array of pip requirement strings this screen needs (e.g. `["bleak>=0.22.3"]`). Missing ones are installed automatically at startup; a restart is required to use them |
 | `services` | No | Array of module names under `services/` to start at boot (e.g. `["ble_service"]`). Use for work that must run even when the screen is closed |
+| `widgets` | No | Live widgets this screen offers for Home (see CLAUDE.md) |
+| `actions` | No | Actions this screen adds to the "Then" step of Automations (see CLAUDE.md) |
 
 **Setting Types:**
 
@@ -1002,7 +995,7 @@ On non-Pi systems (macOS), keyboard keys simulate the encoder: Up/Down arrows fo
 
 ## 3D Printed Case
 
-![3D Print](.github/images/3d_print.png "3D Print")
+![The printed PiHome case](.github/images/3d_print.png "3D Print")
 
 PiHome includes 3D printable case files in the `3dprint/` directory:
 
@@ -1013,7 +1006,7 @@ PiHome includes 3D printable case files in the `3dprint/` directory:
 - `Stand.3mf` - Desktop stand
 - `Knob.3mf` - Rotary encoder knob
 
-Case design adapted from the [plexamp-pi](https://github.com/ardenpm/plexamp-pi) project by Paul Arden.
+Case design adapted from the [plexamp-pi](https://github.com/ardenpm/plexamp-pi) project by Paul Arden. You don't need the case: PiHome runs on any Pi with the official touchscreen.
 
 ## Project Structure
 
@@ -1046,13 +1039,6 @@ pihome/
 ├── setup/                   # Installation scripts and systemd service
 └── 3dprint/                 # 3D printable case files
 ```
-
-## Screenshots
-
-| | |
-|---|---|
-| ![Boot Screen](.github/images/1.png "Boot Screen") | ![Home Screen](.github/images/2.png "Home Screen") |
-| ![Weather](.github/images/3.png "Weather") | ![App Menu](.github/images/4.png "App Menu") |
 
 ## Contributing
 
