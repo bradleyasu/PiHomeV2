@@ -3,7 +3,9 @@
 Asleep (no API calls) unless at least one PRT automation is on. Then, outside
 quiet hours, every 30 seconds it reads the shared bus caches the Home widgets
 use, refreshing predictions when they are over 2 minutes old and bus positions
-(once a minute) only while a watched bus is due within 30 minutes.
+(once a minute) only while a stops-away rule watches a bus due within 30
+minutes. Minutes-away rules need predictions only. busrules.Tracker keeps
+each bus's last reading between checks, so a skipped limit still runs.
 """
 
 import threading
@@ -16,13 +18,12 @@ TICK = 30
 IDLE = 60
 VEHICLE_EVERY = 60
 PREDICT_EVERY = 120
-FORGET = 2 * 3600
 
 
 class BusRulesService:
     def __init__(self):
         self._stop = threading.Event()
-        self._fired = {}                 # (rule id, vid) -> when
+        self._tracker = busrules.Tracker()
         self._thread = threading.Thread(target=self._run, daemon=True, name="prt-rules")
         self._thread.start()
 
@@ -51,9 +52,9 @@ class BusRulesService:
             ctx = dw.context(all_directions=True)
         rows = ctx["rows_fn"]()
         now = time.time()
-        if not any(busrules.watching(r, rows, now) for r in rules):
-            return TICK
-        if CLIENT.vehicles_age(ctx["routes"]) > VEHICLE_EVERY:
+        watched = [r for r in rules if busrules.watching(r, rows, now)]
+        if any(busrules.needs_positions(r) for r in watched) \
+                and CLIENT.vehicles_age(ctx["routes"]) > VEHICLE_EVERY:
             dw.refresh_vehicles()
             ctx = dw.context(all_directions=True)
             rows = ctx["rows_fn"]()
@@ -61,18 +62,13 @@ class BusRulesService:
 
         def away(row, dep):
             probe = dict(row, catch=dep)
-            return dw.stops_away_for(probe, vehicles, patterns.get(row["rt"]))
+            return dw.stops_away_for(probe, vehicles, patterns.get(row["rt"]), passed=busrules.PASSED)
 
         now = time.time()
-        for rid_vid in [k for k, t in self._fired.items() if now - t > FORGET]:
-            self._fired.pop(rid_vid)
+        self._tracker.keep({str(r.get("id") or "") for r in rules})
         for rule in rules:
-            for row, dep, n in busrules.approaching(rule, rows, now, away):
-                key = (rule.get("id"), str(dep["vid"]))
-                if key in self._fired:
-                    continue
-                self._fired[key] = now
-                busrules.RULES.fire(rule, busrules.values(row, dep, n, now))
+            for _row, _dep, vals in self._tracker.step(rule, rows, now, away):
+                busrules.RULES.fire(rule, vals)
         return TICK
 
     def shutdown(self):

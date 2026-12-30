@@ -97,13 +97,15 @@ def bus_pattern(row, vehicles, patterns):
     return board.pick_pattern(patterns or [], row["dir"], row["stop_id"])
 
 
-def stops_away_for(row, vehicles, patterns):
-    """How many stops the bus you'd catch is from yours, or None without a live fix."""
+def stops_away_for(row, vehicles, patterns, passed=None):
+    """How many stops the bus you'd catch is from yours, None without a live fix,
+    or *passed* when it is already past your stop."""
     from screens.Bus import prtboard as board
     if not row or not row.get("catch") or vehicles is None or not patterns:
         return None
     pos = board.vehicle(vehicles, row["catch"].get("vid"))
-    return board.stops_away(bus_pattern(row, vehicles, patterns), row["stop_id"], *pos) if pos else None
+    return board.stops_away(bus_pattern(row, vehicles, patterns), row["stop_id"], *pos, passed=passed) \
+        if pos else None
 
 
 def track_for(row, vehicles, patterns):

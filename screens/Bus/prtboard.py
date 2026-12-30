@@ -116,7 +116,7 @@ def leave_rows(prds, stops, home_lat, home_lon, now, alerts=None, directions=Non
         g = groups.setdefault(key, {"stpnm": p.get("stpnm"), "deps": {}})
         vid = str(p.get("vid", ""))
         dep = {"t": t, "delayed": bool(p.get("dly")), "load": LOADS.get(p.get("psgld"), ""),
-               "vid": vid, "des": p.get("des", ""),
+               "vid": vid, "des": p.get("des", ""), "trip": str(p.get("tatripid") or ""),
                "tag": (tagger(key[0], rdir, key[2], vid) if tagger else "") or ""}
         g["deps"].setdefault((t, dep["vid"]), dep)
 
@@ -299,10 +299,11 @@ def _nearest_index(points, lat, lon):
                key=lambda i: (points[i][0] - lat) ** 2 + ((points[i][1] - lon) * k) ** 2)
 
 
-def stops_away(pattern, stop_id, lat, lon):
+def stops_away(pattern, stop_id, lat, lon, passed=None):
     """How many stops a bus at (lat, lon) has yet to reach up to and including
-    ``stop_id`` along ``pattern`` (0 = it is at your stop), or None if the stop
-    isn't on the pattern or the bus is already past it. Pure, unit-tested."""
+    ``stop_id`` along ``pattern`` (0 = it is at your stop), None if the stop
+    isn't on the pattern, or *passed* (None unless given) if the bus is already
+    past it. Pure, unit-tested."""
     if not pattern or not pattern.get("points"):
         return None
     points = pattern["points"]
@@ -313,7 +314,7 @@ def stops_away(pattern, stop_id, lat, lon):
     target = mine[0]
     bus = _nearest_index(points, lat, lon)
     if bus > target:
-        return None
+        return passed
     return sum(1 for i, _sid in stops if bus < i <= target)
 
 

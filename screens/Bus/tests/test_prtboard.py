@@ -138,6 +138,8 @@ class StopsAwayTest(unittest.TestCase):
 
     def test_past_or_unknown(self):
         self.assertIsNone(b.stops_away(self.PAT, "mine", 40.0091, -80.0))
+        self.assertEqual(b.stops_away(self.PAT, "mine", 40.0091, -80.0, passed=-1), -1)
+        self.assertIsNone(b.stops_away(self.PAT, "zzz", 40.003, -80.0, passed=-1))
         self.assertIsNone(b.stops_away(self.PAT, "zzz", 40.003, -80.0))
         self.assertIsNone(b.stops_away(None, "mine", 40.0, -80.0))
 
