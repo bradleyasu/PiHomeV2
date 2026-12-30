@@ -209,6 +209,39 @@ class OverviewTest(unittest.TestCase):
 
 
 
+class WindowFormTest(unittest.TestCase):
+    DEF = {"type": "x_alert", "state": {"type": "option", "required": True,
+                                        "options": {"A": "A"}},
+           "cooldown": {"type": "integer"}, "event": {"type": "event", "required": True}}
+
+    def test_added_before_wait_and_event_when_the_store_allows(self):
+        fields = m.form_fields(self.DEF)
+        names = [f["name"] for f in m.with_window(fields, {"can_window": True})]
+        self.assertEqual(names, ["state", "days", "hours", "start", "end", "cooldown", "event"])
+        self.assertEqual(m.with_window(fields, {"can_window": False}), fields)
+
+    def test_not_twice_when_the_event_declares_them(self):
+        from util import rulewindow
+        fields = m.form_fields(dict(self.DEF, **rulewindow.definition()))
+        names = [f["name"] for f in m.with_window(fields, {"can_window": True})]
+        self.assertEqual(names.count("days"), 1)
+
+    def test_defaults_and_times_asked_only_between(self):
+        fields = m.with_window(m.form_fields(self.DEF), {"can_window": True})
+        values = m.initial_values(fields)
+        self.assertEqual((values["days"], values["hours"]), ("", ""))
+        self.assertNotIn("start", [f["name"] for f in m.visible_fields(fields, values)])
+        values.update(state="A", hours="between")
+        self.assertEqual(m.missing(fields, values), ["From", "Until"])
+        rule = {"state": "A", "days": "weekdays", "hours": "between", "start": "07:00", "end": "09:00"}
+        self.assertEqual(m.initial_values(fields, rule)["start"], "07:00")
+
+    def test_window_values(self):
+        self.assertEqual(m.window_values({"days": "weekends", "hours": "", "start": "7am"}),
+                         {"days": "weekends", "hours": "", "start": "", "end": ""})
+        self.assertEqual(m.window_values({"hours": "between", "start": "7am", "end": "9am"})["end"], "9am")
+
+
 class ShowIfTest(unittest.TestCase):
     DEF = {
         "at": {"type": "option", "required": True, "options": {"time": "A set time", "sunset": "Sunset"},

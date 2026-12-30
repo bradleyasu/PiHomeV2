@@ -462,7 +462,7 @@ class CreateSheet(KitSheet):
             if k != self.source_key or self.parent is None:
                 return
             self._definition = definition or {}
-            self._fields = am.form_fields(self._definition)
+            self._fields = am.with_window(am.form_fields(self._definition), self._source())
             self._values = am.initial_values(self._fields, self._rule if keep_values else None)
             if self.step == STEP_WHEN:
                 self._render_fields()
@@ -731,7 +731,13 @@ class CreateSheet(KitSheet):
             source["create_event"], self._definition, self._fields, self._values,
             self._event, wait=self._wait,
             rule_id=(self._rule or {}).get("id") if self._editing else None)
-        self.on_save(self.source_key, payload)
+        window = None
+        if source.get("can_window"):
+            window = am.window_values(self._values)
+            for k in window:     # create events that don't declare them may not take them
+                if k not in (self._definition or {}):
+                    payload.pop(k, None)
+        self.on_save(self.source_key, payload, window)
 
     def _test(self):
         if self._event and self.on_test is not None:

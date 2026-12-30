@@ -14,6 +14,7 @@ This module is the one implementation of all of that:
   * upsert / list / remove / set_enabled with a single consistent response shape
   * per-rule ``enabled`` flag and ``last_fired`` timestamp
   * cooldown suppression
+  * an optional window: days and times a rule may run (util/rulewindow.py)
   * placeholder substitution (named ``$state`` and positional ``$1``)
   * correct main-thread dispatch of the bound event
 
@@ -38,6 +39,7 @@ import threading
 import time
 import uuid
 
+from util import rulewindow
 from util.phlog import PIHOME_LOGGER
 
 # key -> RuleStore / adapter. Enumerated by the Automations screen and the
@@ -165,7 +167,7 @@ class RuleStore:
 
     def __init__(self, key, label, path, glyph="", describe=None,
                  key_fn=None, create_event=None, register=True,
-                 examples=None, icon=None, category=None, owner=None):
+                 examples=None, icon=None, category=None, owner=None, windows=True):
         """
         key          -- stable identifier, e.g. "bambulab"
         label        -- display name for the Automations section header
@@ -185,6 +187,9 @@ class RuleStore:
                         store's rules. Leave them out to use the manifest of the
                         screen whose module created the store (``owner``, found
                         automatically), so automations look like their app.
+        windows      -- whether rules may be limited to days and times
+                        (util/rulewindow.py). Schedule turns it off: its rules
+                        already run at a set time.
         """
         self.key = key
         self.label = label
@@ -194,6 +199,7 @@ class RuleStore:
         self.examples = list(examples or [])
         self.icon = icon
         self.category = category
+        self.supports_window = bool(windows)
         # The module that built this store, e.g. screens.BambuLab.services.x:
         # the Automations screen finds the owning screen's manifest from it.
         self.owner = owner or sys._getframe(1).f_globals.get("__name__")
@@ -305,12 +311,21 @@ class RuleStore:
         if not rkey:
             return _err("rule has no usable key")
 
+        if self.supports_window:
+            error = rulewindow.normalize(stored)
+            if error:
+                return _err(error)
+
         with self._lock:
             previous = self._rules.get(rkey)
             # Preserve fire history across an update so editing a rule doesn't
             # reset its cooldown or make it look like it never ran.
             if previous:
                 stored["last_fired"] = previous.get("last_fired")
+                # A save that says nothing about days and times keeps them
+                # (create events that only copy their own fields, e.g. AirPlay's).
+                if self.supports_window and not rulewindow.mentions(rule):
+                    rulewindow.copy_from(previous, stored)
             self._rules[rkey] = stored
             self._save()
 
@@ -359,6 +374,18 @@ class RuleStore:
             rule = dict(self._rules[rkey])
         state = "enabled" if flag else "disabled"
         return _ok(f"{self.label} rule '{rid}' {state}", id=rid, rule=rule)
+
+    def set_window(self, rid, window):
+        """Set one rule's days and times from *window* (``days``, ``hours``,
+        ``start``, ``end``; missing ones mean every day / any time)."""
+        if not self.supports_window:
+            return _err(f"{self.label} rules can't be limited to days or times", 409)
+        rule = self.get(rid)
+        if rule is None:
+            return _err(f"{self.label} rule '{rid}' not found", 404)
+        updated = {k: v for k, v in rule.items() if k not in rulewindow.KEYS}
+        updated.update({k: (window or {}).get(k, "") for k in rulewindow.KEYS})
+        return self.upsert(updated)
 
     def _resolve_key(self, rid):
         """Map a user-supplied id onto the internal storage key. Caller holds the lock."""
@@ -468,7 +495,15 @@ class RuleStore:
             PIHOME_LOGGER.info(
                 f"{self.label} rule '{rid}': suppressed by cooldown ({cooldown}s)")
             return False
+        if self.supports_window and not rulewindow.in_window(rule, time.localtime()):
+            PIHOME_LOGGER.info(f"{self.label} rule '{rid}': skipped (outside its days or times)")
+            return False
         return True
+
+    def in_window(self, rule, when=None):
+        """Whether *rule* may run now (or at *when*): services that poll for a
+        trigger can skip the work outside a rule's days and times."""
+        return not self.supports_window or rulewindow.in_window(rule, when or time.localtime())
 
     def _touch(self, rule):
         """Record that a rule fired, persisting so cooldowns survive a restart."""
@@ -501,10 +536,13 @@ class RuleStore:
         """Human-readable text for this rule's TRIGGER."""
         if self._describe is not None:
             try:
-                return self._describe(rule)
+                text = self._describe(rule)
             except Exception as e:
                 PIHOME_LOGGER.error(f"RuleStore[{self.key}]: describe failed: {e}")
-        return rule.get("id", "")
+                text = rule.get("id", "")
+        else:
+            text = rule.get("id", "")
+        return text + rulewindow.text(rule) if self.supports_window else text
 
     def describe_action(self, rule):
         return describe_event(rule.get("event"))

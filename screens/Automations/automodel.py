@@ -60,6 +60,7 @@ def source_info(store, manifests):
         "screen_id": manifest.get("id"),
         "create_event": getattr(store, "create_event", None),
         "can_toggle": bool(getattr(store, "supports_enable", True)),
+        "can_window": bool(getattr(store, "supports_window", False)),
     }
 
 
@@ -120,6 +121,29 @@ def form_fields(definition):
         else:
             field["kind"] = FIELD_TEXT
         out.append(field)
+    return out
+
+
+def with_window(fields, source):
+    """*fields* plus the days and times a rule may run (util/rulewindow.py), for
+    a source whose store allows them and whose create event doesn't already ask.
+    The screen saves them on the stored rule itself (RuleStore.set_window), so
+    they work for create events that only copy their own fields."""
+    if not (source or {}).get("can_window"):
+        return fields
+    have = {f["name"] for f in fields}
+    from util import rulewindow
+    extra = [f for f in form_fields(rulewindow.definition()) if f["name"] not in have]
+    at = next((i for i, f in enumerate(fields) if f["kind"] in (FIELD_WAIT, FIELD_EVENT)), len(fields))
+    return fields[:at] + extra + fields[at:]
+
+
+def window_values(values):
+    """The window part of a form's *values*, for RuleStore.set_window."""
+    from util import rulewindow
+    out = {k: values.get(k) or "" for k in rulewindow.KEYS}
+    if out["hours"] != "between":
+        out["start"] = out["end"] = ""
     return out
 
 

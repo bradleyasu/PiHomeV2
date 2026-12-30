@@ -163,33 +163,6 @@ class RuleTest(unittest.TestCase):
         self.assertIsNotNone(br.validate({"route": "87", "by": "minutes"}))
         self.assertIsNotNone(br.validate({"route": "87", "by": "miles", "stops": 2}))
 
-    def test_between_times(self):
-        morning = dict(stops_rule(3), hours="between", start="07:00", end="09:30")
-        self.assertTrue(br.in_hours(morning, 7 * 60))
-        self.assertTrue(br.in_hours(morning, 9 * 60 + 29))
-        self.assertFalse(br.in_hours(morning, 9 * 60 + 30))
-        self.assertFalse(br.in_hours(morning, 6 * 60 + 59))
-        late = dict(stops_rule(3), hours="between", start="22:00", end="01:00")   # past midnight
-        self.assertTrue(br.in_hours(late, 23 * 60))
-        self.assertTrue(br.in_hours(late, 30))
-        self.assertFalse(br.in_hours(late, 12 * 60))
-        self.assertTrue(br.in_hours(stops_rule(3), 3 * 60))                       # no times: always
-        self.assertTrue(br.in_hours(dict(stops_rule(3), start="07:00", end="08:00"), 12 * 60))
-        self.assertEqual(br.describe(morning), "A 71A bus is 3 stops away between 7:00 AM and 9:30 AM")
-
-    def test_validate_times(self):
-        r = {"route": "87", "stops": 2, "hours": "between", "start": "7am", "end": "5:30 pm"}
-        self.assertIsNone(br.validate(r))
-        self.assertEqual((r["start"], r["end"]), ("07:00", "17:30"))
-        self.assertIsNotNone(br.validate({"route": "87", "stops": 2, "hours": "between", "start": "soon",
-                                          "end": "9am"}))
-        self.assertIsNotNone(br.validate({"route": "87", "stops": 2, "hours": "between", "start": "9am"}))
-        self.assertIsNotNone(br.validate({"route": "87", "stops": 2, "hours": "between", "start": "9am",
-                                          "end": "09:00"}))
-        any_time = {"route": "87", "stops": 2, "start": "7am", "end": "9am"}
-        self.assertIsNone(br.validate(any_time))
-        self.assertEqual((any_time["hours"], "start" in any_time), ("", False))
-
     def test_values(self):
         v = br.values(ROWS[0], ROWS[0]["deps"][0], 2, NOW)
         self.assertEqual((v["route"], v["stops"], v["minutes"]), ("71A", "2", "4"))

@@ -558,6 +558,14 @@ hook; the store already rejects a missing/malformed nested `event`.
   section — no screen imports another screen's service.
 - **Rules gain `enabled` and `last_fired`** automatically, defaulted in on load, so an
   existing rules file is read unchanged.
+- **Every rule may be limited to days and times** (`util/rulewindow.py`): optional `days`
+  (`weekdays`/`weekends`), `hours: "between"` with `start`/`end` (typed times, may cross
+  midnight). The store checks them on save, skips firing outside them (Run now still runs),
+  keeps them when an update doesn't mention them, and appends them to `describe()`. The
+  Automations create sheet adds the fields for every store and saves them with
+  `set_window()`, so your create event needn't declare them; `rule_events()` does anyway.
+  A service that polls for its trigger should skip a rule when `RULES.in_window(rule)` is
+  False (PRT does). Pass `windows=False` if your rules already run at a set time (Schedule).
 - **`fire()` is fire-and-forget** and safe from any thread. Use **`fire_and_wait()`** only
   when you must return the action's own response to the caller (e.g. a manual "run this now"
   over HTTP).

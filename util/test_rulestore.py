@@ -190,6 +190,62 @@ class TestFiring(StoreTestCase):
         self.assertFalse(self.store.fire({"id": "x", "enabled": True}))
 
 
+class TestWindow(StoreTestCase):
+    """Days and times a rule may run (util/rulewindow.py)."""
+
+    def _outside_now(self):
+        """Half an hour, starting on the hour two hours from now: never now."""
+        hour = (time.localtime().tm_hour + 2) % 24
+        return {"hours": "between", "start": "%02d:00" % hour, "end": "%02d:30" % hour}
+
+    def test_saved_normalised_and_described(self):
+        r = self.store.upsert({"id": "a", "state": "X", "event": _event(), "days": "Weekdays",
+                               "hours": "between", "start": "7am", "end": "9:30 am"})
+        self.assertEqual(r["code"], 200)
+        rule = self.store.get("a")
+        self.assertEqual((rule["days"], rule["start"], rule["end"]), ("weekdays", "07:00", "09:30"))
+        self.assertEqual(self.store.describe(rule), "On X on weekdays between 7:00 AM and 9:30 AM")
+
+    def test_bad_window_refused(self):
+        r = self.store.upsert({"id": "a", "state": "X", "event": _event(),
+                               "hours": "between", "start": "later"})
+        self.assertEqual(r["code"], 400)
+
+    def test_outside_window_does_not_fire_unless_forced(self):
+        self.store.upsert(dict({"id": "a", "state": "X", "event": _event()}, **self._outside_now()))
+        self.assertFalse(self.store.fire(self.store.get("a")))
+        self.assertFalse(self.store.in_window(self.store.get("a")))
+        self.assertTrue(self.store.fire(self.store.get("a"), force=True))      # Run now
+        self.assertEqual(len(self.dispatched), 1)
+
+    def test_update_without_window_keeps_it(self):
+        self.store.upsert({"id": "a", "state": "X", "event": _event(), "days": "weekends"})
+        self.store.upsert({"id": "a", "state": "Y", "event": _event()})        # e.g. AirPlay's create
+        self.assertEqual(self.store.get("a")["days"], "weekends")
+        self.store.upsert({"id": "a", "state": "Y", "event": _event(), "days": ""})
+        self.assertNotIn("days", self.store.get("a"))
+
+    def test_set_window(self):
+        self.store.upsert({"id": "a", "state": "X", "event": _event(), "cooldown": 60})
+        r = self.store.set_window("a", {"days": "weekdays", "hours": "between",
+                                        "start": "22:00", "end": "1am"})
+        self.assertEqual(r["code"], 200)
+        rule = self.store.get("a")
+        self.assertEqual((rule["end"], rule["cooldown"], rule["state"]), ("01:00", 60, "X"))
+        self.store.set_window("a", {})
+        self.assertFalse(any(k in self.store.get("a") for k in ("days", "hours", "start", "end")))
+        self.assertEqual(self.store.set_window("zz", {})["code"], 404)
+
+    def test_store_without_windows_leaves_its_fields_alone(self):
+        RULE_STORES.pop("test", None)
+        store = self._make_store(windows=False, describe=lambda r: "At 10")
+        store.upsert({"id": "s", "event": _event(), "days": "daily", "hours": "x"})
+        self.assertEqual(store.get("s")["days"], "daily")                       # Schedule's own field
+        self.assertEqual(store.describe(store.get("s")), "At 10")
+        self.assertTrue(store.fire(store.get("s")))
+        self.assertEqual(store.set_window("s", {})["code"], 409)
+
+
 class TestRuleTimers(StoreTestCase):
 
     def test_a_rules_timer_gets_the_rules_id(self):

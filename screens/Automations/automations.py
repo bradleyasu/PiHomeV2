@@ -471,9 +471,17 @@ class AutomationsScreen(PiHomeScreen):
         self._close_sheet()
         self._render()
 
-    def _send(self, source_key, payload, existing):
-        """Send a create event; on an edit, tidy up the rule it replaced."""
+    def _send(self, source_key, payload, existing, window=None):
+        """Send a create event; on an edit, tidy up the rule it replaced. Then
+        set the rule's days and times on the store (*window*), since some create
+        events only copy their own fields."""
         store = next((s for i, s in self._sources() if i["key"] == source_key), None)
+        if window is not None:
+            from util import rulewindow
+            error = rulewindow.normalize(dict(window))
+            if error:
+                toast("Check the times: " + error.replace("'", ""), "warning", 4)
+                return False
         try:
             from events.pihomeevent import PihomeEventFactory
             response = PihomeEventFactory.create_event_from_dict(payload).execute() or {}
@@ -484,14 +492,23 @@ class AutomationsScreen(PiHomeScreen):
         if response.get("code") != 200:
             toast(body.get("message") or "Could not save", "warning", 4)
             return False
+        new_id = am.saved_id(body) or (existing or {}).get("id")
         if existing is not None and store is not None:
             old = am.replaced_rule_to_remove(existing.get("id"), body)
             if old:
                 store.remove(old)
-            new_id = am.saved_id(body) or existing.get("id")
             if existing.get("enabled") is False and getattr(store, "supports_enable", True):
                 store.set_enabled(new_id, False)
-        toast("Automation saved", "success", 2)
+        saved = "Automation saved"
+        if window is not None and store is not None and getattr(store, "supports_window", False):
+            result = store.set_window(new_id, window) if new_id else {"code": 404, "body": {}}
+            if result.get("code") != 200:
+                saved = None
+                toast("Saved, but not its days and times", "warning", 5)
+                PIHOME_LOGGER.warn(f"Automations: window not saved for {source_key}/{new_id}: "
+                                   f"{(result.get('body') or {}).get('message')}")
+        if saved:
+            toast(saved, "success", 2)
         self._detail_key = None
         self._close_sheet()
         self._render()
@@ -561,7 +578,7 @@ class AutomationsScreen(PiHomeScreen):
                             source_key=source_key, step=step)
         sheet.on_close = self._close_sheet
         sheet.on_test = self._test_event
-        sheet.on_save = lambda key, payload, r=rule: self._send(key, payload, r)
+        sheet.on_save = lambda key, payload, window=None, r=rule: self._send(key, payload, r, window)
         self._show_sheet(sheet)
 
     def _definition(self, source_key, done):

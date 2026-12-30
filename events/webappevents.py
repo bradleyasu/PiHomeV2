@@ -201,27 +201,48 @@ def _store_missing(key):
 
 
 class AutomationSetEvent(PihomeEvent):
-    """Turn one automation on or off, as the Automations screen's switch does."""
+    """Turn one automation on or off, as the Automations screen's switch does, and/or
+    set the days and times it may run: send any of days, hours, start, end
+    (util/rulewindow.py; missing ones mean every day / any time). With only those,
+    it is left on or off as it was."""
 
     type = "automation_set"
 
-    def __init__(self, store=None, id=None, enabled=True, **kwargs):
+    def __init__(self, store=None, id=None, enabled=None, **kwargs):
         super().__init__()
+        from util import rulewindow
         self.store, self.id, self.enabled = store, id, enabled
+        self.window = {k: kwargs[k] for k in rulewindow.KEYS if k in kwargs}
 
     def execute(self):
         store = _store(self.store)
         if store is None:
             return _store_missing(self.store)
-        if not getattr(store, "supports_enable", True):
-            return _err(f"{store.label} rules can't be turned off", 409)
-        result = store.set_enabled(self.id, self.enabled)
+        enabled = self.enabled
+        if enabled is None and not self.window:
+            enabled = True                       # the old meaning: turn it on
+        result = None
+        if self.window:
+            if not getattr(store, "supports_window", False):
+                return _err(f"{store.label} rules can't be limited to days or times", 409)
+            result = store.set_window(str(self.id or ""), self.window)
+            if result.get("code") != 200:
+                return result
+        if enabled is not None:
+            if not getattr(store, "supports_enable", True):
+                return _err(f"{store.label} rules can't be turned off", 409)
+            result = store.set_enabled(self.id, enabled)
         _refresh_automations()
         return result
 
     def to_definition(self):
-        return {"type": self.type, "store": self.type_def("string"), "id": self.type_def("string"),
-                "enabled": self.type_def("boolean")}
+        from util import rulewindow
+        out = {"type": self.type, "store": self.type_def("string"), "id": self.type_def("string"),
+               "enabled": self.type_def("boolean")}
+        out.update(rulewindow.definition())
+        for k in ("start", "end"):
+            out[k] = dict(out[k], required=False)
+        return out
 
 
 class AutomationRunEvent(PihomeEvent):

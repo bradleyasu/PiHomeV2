@@ -14,12 +14,14 @@ Assign them to module-level names in an ``events/`` file: the event factory
 finds classes by their ``type``.
 
 ``fields(td)`` returns the trigger's fields in form order, built with
-``td`` (``PihomeEvent.type_def``); ``id``, ``cooldown`` and ``event`` are added
-around them. ``validate(rule)`` returns an error string or None, and may
+``td`` (``PihomeEvent.type_def``); ``id``, the window (``days``, ``hours``,
+``start``, ``end``: util/rulewindow.py, when the store allows one), ``cooldown``
+and ``event`` are added around them. ``validate(rule)`` returns an error string or None, and may
 normalise the rule in place (it receives the rule about to be stored).
 """
 
 from events.pihomeevent import PihomeEvent
+from util import rulewindow
 
 
 def rule_events(prefix, store, fields, validate=None, doc="", wait_default=0,
@@ -46,6 +48,12 @@ def rule_events(prefix, store, fields, validate=None, doc="", wait_default=0,
             out = {"type": self.type,
                    "id": td("string", False, "Rule id; resend the same id to update the rule")}
             out.update(fields(td))
+            try:
+                windows = getattr(store(), "supports_window", False)
+            except Exception:
+                windows = False
+            if windows:
+                out.update({k: v for k, v in rulewindow.definition().items() if k not in out})
             out["cooldown"] = td("integer", False, "Minimum seconds between runs", unit="s")
             out["event"] = td("event", True, "The PiHome event to run", label=event_label)
             return out

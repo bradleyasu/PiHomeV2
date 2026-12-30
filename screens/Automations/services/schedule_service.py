@@ -24,6 +24,7 @@ RULES = RuleStore(
     create_event="schedule_alert",
     icon="schedule",
     category="plan",
+    windows=False,          # its rules run at a set time, and "days" is its own field
     examples=[
         {"at": "time", "time": "22:00", "days": "daily",
          "event": {"type": "toast", "message": "Time to wind down", "level": "info", "timeout": 10}},
