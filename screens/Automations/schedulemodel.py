@@ -6,9 +6,9 @@ A rule: ``at`` ("time" | "sunrise" | "sunset"), ``time`` ("22:00", "7:30 am"),
 screens/Automations/tests/test_schedulemodel.py.
 """
 
-import re
 from datetime import datetime, timedelta
 
+from util.clocktime import clock_text, parse_time  # noqa: F401 (used here and by callers)
 from util.suntimes import sun_time
 
 DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
@@ -22,27 +22,6 @@ OFFSETS = {"-60": "1 hour before", "-30": "30 min before", "-15": "15 min before
 # A rule fires if PiHome is up within this long after it was due (a restart or
 # a slow tick shouldn't skip it; a long outage shouldn't replay it hours late).
 GRACE = timedelta(minutes=5)
-
-
-def parse_time(text):
-    """'22:00', '7:30', '7:30 pm', '7pm', '0730' -> (hour, minute), or None."""
-    s = str(text or "").strip().lower().replace(".", "")
-    m = re.fullmatch(r"(\d{1,2})(?::?(\d{2}))?\s*(am|pm|a|p)?", s)
-    if not m:
-        return None
-    hour, minute, half = int(m.group(1)), int(m.group(2) or 0), m.group(3)
-    if half:
-        if not 1 <= hour <= 12:
-            return None
-        hour = hour % 12 + (12 if half.startswith("p") else 0)
-    if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        return None
-    return hour, minute
-
-
-def clock_text(hour, minute):
-    suffix = "AM" if hour < 12 else "PM"
-    return "%d:%02d %s" % (hour % 12 or 12, minute, suffix)
 
 
 def runs_on(days, day):

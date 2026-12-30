@@ -38,7 +38,9 @@ class BusRulesService:
             self._stop.wait(wait)
 
     def check(self):
-        rules = [r for r in busrules.RULES.list()["body"]["rules"] if r.get("enabled", True)]
+        lt = time.localtime()
+        rules = [r for r in busrules.RULES.list()["body"]["rules"]
+                 if r.get("enabled", True) and busrules.in_hours(r, lt.tm_hour * 60 + lt.tm_min)]
         if not rules:
             return IDLE
         from screens.Bus.widgets import departures_widget as dw
